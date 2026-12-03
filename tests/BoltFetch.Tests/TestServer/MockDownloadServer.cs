@@ -65,6 +65,8 @@ public sealed class MockDownloadServer : IAsyncDisposable
     private int _contentRequests;
     private int _tokenCounter;
     private int _drops;
+    private int _stalls;
+    private int _fileRequests;
 
     private MockDownloadServer(
         MockServerOptions options,
@@ -195,6 +197,20 @@ public sealed class MockDownloadServer : IAsyncDisposable
 
         if (path == "/file")
         {
+            if (Options.HangFileRequestsAfter is { } hangAfter
+                && Interlocked.Increment(ref _fileRequests) > hangAfter)
+            {
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ctx.RequestAborted); // başlık göndermeden asılı kal
+                }
+                catch (OperationCanceledException)
+                {
+                }
+
+                return;
+            }
+
             if (Options.RedirectStatusCode is null)
             {
                 await ServeEntityAsync(ctx);
@@ -356,7 +372,10 @@ public sealed class MockDownloadServer : IAsyncDisposable
 
         var length = end - start + 1;
         response.StatusCode = status;
-        response.ContentLength = length;
+        if (!(Options.OmitContentLength && status == StatusCodes.Status200OK))
+        {
+            response.ContentLength = length;
+        }
 
         if (isHead || length <= 0)
         {
@@ -385,7 +404,27 @@ public sealed class MockDownloadServer : IAsyncDisposable
 
         var chunkSize = 16 * 1024;
         TimeSpan? delay = null;
-        if (Options.BytesPerSecond is { } bps and > 0)
+        var effectiveBps = Options.BytesPerSecond;
+        if (Options.SlowRangeStarts is { } slowStarts && slowStarts.Contains(start))
+        {
+            effectiveBps = Options.SlowBytesPerSecond;
+        }
+
+        if (Options.StallRangeStart is { } stallStart && stallStart == start
+            && Interlocked.Increment(ref _stalls) <= Options.StallCount)
+        {
+            try
+            {
+                await response.StartAsync(token); // başlıklar gider, gövde baytı gelmez
+                await Task.Delay(Options.StallFor, token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+
+        if (effectiveBps is { } bps and > 0)
         {
             chunkSize = (int)Math.Clamp(bps / 10, 1, chunkSize);
             delay = TimeSpan.FromSeconds((double)chunkSize / bps);
@@ -412,6 +451,7 @@ public sealed class MockDownloadServer : IAsyncDisposable
             if (willDrop)
             {
                 await response.Body.FlushAsync(token);
+                await Task.Delay(50, token); // RST'den önce istemci başlık/gövdeyi görsün (test kararlılığı)
                 ctx.Abort();
             }
         }

@@ -39,6 +39,12 @@ public enum BoltFetchErrorCode
 
     /// <summary>Yazma sırasında disk doldu (ERROR_DISK_FULL / ENOSPC).</summary>
     DiskFull,
+
+    /// <summary>Geçici ağ/IO hataları yeniden deneme sınırını aştı.</summary>
+    RetriesExhausted,
+
+    /// <summary>Hedef dosyaya yazma sırasında (disk dolu dışında) G/Ç hatası.</summary>
+    DiskWriteFailed,
 }
 
 public sealed class BoltFetchException : Exception

@@ -42,4 +42,10 @@ public sealed class DownloadRequest
     public string? ExpectedSha256 { get; init; }
 
     public bool ForceResume { get; init; }
+
+    /// <summary>
+    /// false (varsayılan): hedef ad doluysa "ad (1).uzantı", "ad (2).uzantı"... ile benzersiz ad seçilir, mevcut dosyaya dokunulmaz.
+    /// true: mevcut dosyanın üzerine yazılır.
+    /// </summary>
+    public bool OverwriteExisting { get; init; }
 }

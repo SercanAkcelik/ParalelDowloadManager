@@ -5,11 +5,14 @@ using BoltFetch.Storage;
 namespace BoltFetch.Engine;
 
 /// <summary>Yönlendirmeleri manuel (RedirectPolicy ile) izleyen yanıt; Dispose yanıtı kapatır.</summary>
-public sealed class RedirectedResponse(HttpResponseMessage response, Uri finalUri) : IDisposable
+public sealed class RedirectedResponse(HttpResponseMessage response, Uri finalUri, bool headersKept = true) : IDisposable
 {
     public HttpResponseMessage Response { get; } = response;
 
     public Uri FinalUri { get; } = finalUri;
+
+    /// <summary>Nihai istekte kullanıcı başlıkları/cookie hâlâ gönderiliyor muydu (zincirde düşmediyse true).</summary>
+    public bool HeadersKept { get; } = headersKept;
 
     public void Dispose() => Response.Dispose();
 }
@@ -152,7 +155,8 @@ public sealed class HttpProbe(HttpMessageInvoker client)
             response.Headers.Date,
             FilenameSanitizer.Resolve(disposition, redirected.FinalUri, request.Uri),
             encoding,
-            response.Version);
+            response.Version,
+            redirected.HeadersKept);
     }
 
     /// <summary>
@@ -160,12 +164,25 @@ public sealed class HttpProbe(HttpMessageInvoker client)
     /// ve bir kez düşünce sonraki adımlarda geri gelmez. Başarısız durumlar çağırana bırakılır
     /// (yalnız yönlendirme hataları fırlatılır). Range başlığı kullanıcı başlığı sayılmaz, her adımda korunur.
     /// </summary>
-    public async Task<RedirectedResponse> SendFollowingRedirectsAsync(
+    public Task<RedirectedResponse> SendFollowingRedirectsAsync(
         DownloadRequest request, HttpMethod method, (long From, long ToInclusive)? range, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var current = request.Uri;
-        var keepHeaders = true;
+        return SendFollowingRedirectsAsync(request, method, range, request.Uri, keepHeaders: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// Önceden çözülmüş nihai URL'den (probe'un <see cref="ProbeResult.FinalUri"/> değeri) başlar. <paramref name="keepHeaders"/>
+    /// probe zincirinde başlıkların korunup korunmadığını taşır (<see cref="ProbeResult.FinalHeadersKept"/>);
+    /// böylece cross-host sonrası düşen başlıklar worker isteklerinde geri gelmez (G1).
+    /// </summary>
+    public async Task<RedirectedResponse> SendFollowingRedirectsAsync(
+        DownloadRequest request, HttpMethod method, (long From, long ToInclusive)? range,
+        Uri startUri, bool keepHeaders, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(startUri);
+        var current = startUri;
         var followed = 0;
 
         while (true)
@@ -193,7 +210,7 @@ public sealed class HttpProbe(HttpMessageInvoker client)
             var response = await client.SendAsync(message, cancellationToken).ConfigureAwait(false);
             if (!RedirectPolicy.IsRedirect(response.StatusCode))
             {
-                return new RedirectedResponse(response, current);
+                return new RedirectedResponse(response, current, keepHeaders);
             }
 
             try

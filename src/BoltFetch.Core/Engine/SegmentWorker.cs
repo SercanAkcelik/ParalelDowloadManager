@@ -1,0 +1,368 @@
+using System.Buffers;
+using System.Net;
+using BoltFetch.Storage;
+
+namespace BoltFetch.Engine;
+
+/// <summary>Geçici (yeniden denenebilir) hata: 5xx, bozuk Content-Range, erken kapanan akış vb.</summary>
+internal sealed class TransientFailureException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>403/410: imzalı URL süresi dolmuş olabilir; re-probe gerekir (G2).</summary>
+internal sealed class ReProbeRequiredException(int generation, HttpStatusCode status)
+    : Exception($"Sunucu {(int)status} döndü; bağlantı yenilenmeli.")
+{
+    public int Generation { get; } = generation;
+
+    public HttpStatusCode Status { get; } = status;
+}
+
+/// <summary>
+/// Bir bağlantı slotu: sırayla segment alır (başta Pending, sonra çalınan) ve her biri için
+/// K4 doğrulaması, K2 kırpma, K1 çift ofset, G2 re-probe ve geçici hatalarda üstel geri çekilmeli yeniden deneme uygular.
+/// </summary>
+internal sealed class SegmentWorker(DownloadSession session, WorkerActivity activity)
+{
+    private readonly TimeProvider _time = session.Options.TimeProvider;
+    private long _attemptPersistedBytes;
+
+    public async Task RunAsync(CancellationToken ct)
+    {
+        var usedAny = false;
+        while (!ct.IsCancellationRequested && session.Manager.TryAcquire(out var segment, out _))
+        {
+            if (!usedAny)
+            {
+                usedAny = true;
+                session.AddConnectionUsed();
+            }
+
+            activity.Segment = segment;
+            try
+            {
+                await RunSegmentAsync(segment!, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                activity.Segment = null;
+                session.Speed.ResetWorker(activity.Id);
+            }
+        }
+    }
+
+    private async Task RunSegmentAsync(Segment segment, CancellationToken ct)
+    {
+        var options = session.Options;
+        var failures = 0;
+        var reProbes = 0;
+        var furthest = segment.PersistedOffset; // sıralı modda önceki denemelerin ulaştığı en ileri ofset
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            Exception? transient = null;
+            int? refreshGeneration = null;
+            _attemptPersistedBytes = 0;
+
+            try
+            {
+                await AttemptAsync(segment, ct).ConfigureAwait(false);
+                return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (ReProbeRequiredException rp)
+            {
+                if (MadeProgress(segment, ref furthest))
+                {
+                    reProbes = 0;
+                }
+
+                if (++reProbes > options.MaxReProbes)
+                {
+                    throw new BoltFetchException(
+                        BoltFetchErrorCode.HttpStatus,
+                        $"Sunucu yenilenen bağlantılarda da {(int)rp.Status} döndürmeye devam ediyor.",
+                        rp.Status);
+                }
+
+                refreshGeneration = rp.Generation;
+            }
+            catch (Exception ex) when (IsTransient(ex))
+            {
+                transient = ex;
+            }
+
+            if (refreshGeneration is { } generation)
+            {
+                try
+                {
+                    await session.Refresher.RefreshAsync(generation, ct).ConfigureAwait(false);
+                    continue;
+                }
+                catch (Exception ex) when (IsTransient(ex) && !ct.IsCancellationRequested)
+                {
+                    transient = ex; // probe geçici hata verdi: normal yeniden deneme yoluna düş
+                }
+            }
+
+            if (MadeProgress(segment, ref furthest))
+            {
+                failures = 0;
+            }
+
+            if (++failures > options.MaxRetries)
+            {
+                throw new BoltFetchException(
+                    BoltFetchErrorCode.RetriesExhausted,
+                    $"Segment {segment.Id} {options.MaxRetries} yeniden denemeden sonra da indirilemedi: {transient!.Message}",
+                    inner: transient);
+            }
+
+            session.AddRetry();
+            var delay = TimeSpan.FromTicks(Math.Min(
+                options.RetryMaxDelay.Ticks,
+                options.RetryBaseDelay.Ticks * (1L << Math.Min(failures - 1, 20))));
+            await Task.Delay(delay, _time, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Range modunda: bu denemede diske bir şey yazıldı mı. Sıralı modda her deneme baştan başladığından, yalnız önceki
+    /// denemelerin ulaştığı en ileri ofseti AŞARSA ilerleme sayılır (aksi halde sürekli kopan sunucuda sonsuz döngü olurdu).
+    /// </summary>
+    private bool MadeProgress(Segment segment, ref long furthest)
+    {
+        if (session.RangeMode)
+        {
+            return _attemptPersistedBytes > 0;
+        }
+
+        var persisted = segment.PersistedOffset;
+        if (persisted > furthest)
+        {
+            furthest = persisted;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsTransient(Exception ex) =>
+        ex is TransientFailureException or HttpRequestException or IOException or OperationCanceledException or TimeoutException;
+
+    private async Task AttemptAsync(Segment segment, CancellationToken ct)
+    {
+        var manager = session.Manager;
+        if (!session.RangeMode)
+        {
+            manager.Reset(segment); // Range yok: yeniden denemede baştan; aynı baytlar aynı ofsetlere yazılır.
+        }
+
+        manager.RewindToPersisted(segment); // alınıp yazılmamış boşluk asla atlanmasın
+        var (start, end) = manager.GetRemaining(segment);
+        if (session.RangeMode && start >= end)
+        {
+            manager.Complete(segment); // istenecek bayt kalmadı
+            return;
+        }
+
+        using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var attempt = activity.BeginAttempt(attemptCts, _time);
+        try
+        {
+            await DownloadRangeAsync(segment, start, end, attemptCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && attempt.WasStalled)
+        {
+            throw new TransientFailureException("Bağlantı durdu (watchdog: bayt gelmedi).");
+        }
+        finally
+        {
+            activity.EndAttempt();
+        }
+    }
+
+    private async Task DownloadRangeAsync(Segment segment, long start, long end, CancellationToken token)
+    {
+        var manager = session.Manager;
+        var url = session.Refresher.Current;
+        var sent = _time.GetTimestamp();
+
+        using var redirected = await session.Probe.SendFollowingRedirectsAsync(
+            session.Request,
+            HttpMethod.Get,
+            session.RangeMode ? (start, end - 1) : null,
+            url.Uri,
+            url.HeadersKept,
+            token).ConfigureAwait(false);
+        session.RecordConnectOverhead(_time.GetElapsedTime(sent));
+
+        var response = redirected.Response;
+        ValidateResponse(response, start, end, url.Generation);
+
+        var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        await using (stream.ConfigureAwait(false))
+        {
+            var buffer = ArrayPool<byte>.Shared.Rent(StorageConstants.WriteBufferSize);
+            var count = 0;
+            var bufferStart = start; // buffer[0]'ın dosya ofseti (== PersistedOffset)
+            var received = start;
+            var currentEnd = end;
+            var unknownLength = !session.RangeMode && session.TotalBytes is null;
+            var bucket = session.Bucket;
+            var readCap = bucket is null
+                ? buffer.Length
+                : (int)Math.Clamp(bucket.BytesPerSecond / 8, 4096, buffer.Length);
+
+            async ValueTask FlushAsync()
+            {
+                if (count == 0)
+                {
+                    return;
+                }
+
+                try
+                {
+                    await session.Writer.WriteAsync(bufferStart, buffer.AsMemory(0, count), CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (IOException ex)
+                {
+                    throw new BoltFetchException(BoltFetchErrorCode.DiskWriteFailed, $"Dosyaya yazılamadı: {ex.Message}", inner: ex);
+                }
+
+                manager.ReportPersisted(segment, bufferStart + count);
+                _attemptPersistedBytes += count;
+                bufferStart += count;
+                count = 0;
+            }
+
+            try
+            {
+                while (unknownLength || received < currentEnd)
+                {
+                    var want = Math.Min(Math.Min(buffer.Length - count, readCap), unknownLength ? int.MaxValue : currentEnd - received);
+                    var read = await stream.ReadAsync(buffer.AsMemory(count, (int)want), token).ConfigureAwait(false);
+                    if (read == 0)
+                    {
+                        if (unknownLength)
+                        {
+                            break;
+                        }
+
+                        throw new TransientFailureException($"Akış erken bitti ({received}/{currentEnd}).");
+                    }
+
+                    activity.Touch(_time);
+                    session.Speed.Record(activity.Id, read);
+                    if (bucket is not null)
+                    {
+                        activity.Throttled = true; // kısıtlama beklemesi durma sayılmaz (K6)
+                        try
+                        {
+                            await bucket.ConsumeAsync(read, token).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            activity.Throttled = false;
+                        }
+
+                        activity.Touch(_time);
+                    }
+
+                    var accepted = manager.ReportReceived(segment, received + read, out currentEnd);
+                    count += (int)(accepted - received); // K2: yeni End'i aşan baytlar kesilir
+                    received = accepted;
+
+                    if (count == buffer.Length || received >= currentEnd)
+                    {
+                        await FlushAsync().ConfigureAwait(false);
+                    }
+                }
+
+                await FlushAsync().ConfigureAwait(false);
+                if (unknownLength)
+                {
+                    manager.CompleteUnknownLength(segment);
+                }
+                else
+                {
+                    manager.Complete(segment);
+                }
+            }
+            catch
+            {
+                // Hata/iptal yolunda alınmış ama yazılmamış veriyi kaybetme (PersistedOffset'e dönüşür).
+                await FlushAsync().ConfigureAwait(false);
+                throw;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+    }
+
+    private void ValidateResponse(HttpResponseMessage response, long start, long end, int generation)
+    {
+        var status = response.StatusCode;
+        if (status is HttpStatusCode.Forbidden or HttpStatusCode.Gone)
+        {
+            throw new ReProbeRequiredException(generation, status);
+        }
+
+        if (status == HttpStatusCode.RequestedRangeNotSatisfiable && session.RangeMode)
+        {
+            throw new BoltFetchException(
+                BoltFetchErrorCode.RemoteFileChanged, "Sunucu aralığı karşılayamadı (416): uzak dosya değişmiş olabilir.", status);
+        }
+
+        if ((int)status >= 500 || status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests)
+        {
+            throw new TransientFailureException($"Sunucu {(int)status} {response.ReasonPhrase} döndü.");
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new BoltFetchException(
+                BoltFetchErrorCode.HttpStatus, $"Sunucu {(int)status} {response.ReasonPhrase} döndü.", status);
+        }
+
+        if (session.RangeMode)
+        {
+            switch (RangeResponseValidator.Validate(response, start, end, session.TotalBytes))
+            {
+                case RangeValidationResult.Ok:
+                    return;
+                case RangeValidationResult.NotPartial:
+                    throw new BoltFetchException(
+                        BoltFetchErrorCode.RangeNotHonored,
+                        $"Sunucu Range isteğini yok saydı (durum {(int)status}); parçalı indirme güvenli değil.", status);
+                case RangeValidationResult.EncodingNotIdentity:
+                    throw new BoltFetchException(
+                        BoltFetchErrorCode.ContentEncodingNotIdentity,
+                        "Sunucu Content-Encoding uyguladı; bayt aralıkları güvenilir değil.", status);
+                case RangeValidationResult.TotalChanged:
+                    throw new BoltFetchException(
+                        BoltFetchErrorCode.RemoteFileChanged, "Uzak dosyanın toplam boyutu indirme sırasında değişti.", status);
+                default:
+                    throw new TransientFailureException("Content-Range istenen aralıkla uyumsuz.");
+            }
+        }
+
+        // Sıralı mod: düz 200 beklenir.
+        var encoding = string.Join(", ", response.Content.Headers.ContentEncoding);
+        if (!string.IsNullOrWhiteSpace(encoding) && !string.Equals(encoding.Trim(), "identity", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new BoltFetchException(
+                BoltFetchErrorCode.ContentEncodingNotIdentity, "Sunucu Content-Encoding uyguladı; indirme güvenilir değil.", status);
+        }
+
+        if (session.TotalBytes is { } total && response.Content.Headers.ContentLength is { } length && length != total)
+        {
+            throw new BoltFetchException(
+                BoltFetchErrorCode.RemoteFileChanged, "Uzak dosyanın boyutu probe'dan farklı.", status);
+        }
+    }
+}

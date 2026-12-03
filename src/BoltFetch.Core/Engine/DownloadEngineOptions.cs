@@ -1,0 +1,52 @@
+using BoltFetch.Storage;
+
+namespace BoltFetch.Engine;
+
+/// <summary>Motorun ayarlanabilir iç parametreleri (varsayılanlar üretim değerleridir; testler kısaltır).</summary>
+public sealed class DownloadEngineOptions
+{
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
+    /// <summary>Bölme için en az kalan bayt ve ilk bölmedeki en küçük segment (K3).</summary>
+    public long MinSplitBytes { get; init; } = SegmentManager.DefaultMinSplitBytes;
+
+    /// <summary>Bölme eşiğinde bağlantı maliyeti çarpanı k (K3). 0 = yalnız MinSplitBytes.</summary>
+    public double ConnectionCostFactor { get; init; } = 2;
+
+    /// <summary>K6(a): bu süre hiç bayt gelmezse istek iptal edilip yeniden denenir.</summary>
+    public TimeSpan StallTimeout { get; init; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>K6(b): worker hızı medyanın bu oranının altındaysa "yavaş" sayılır.</summary>
+    public double SlowRatio { get; init; } = 0.10;
+
+    /// <summary>K6(b): yavaşlığın sürmesi gereken süre.</summary>
+    public TimeSpan SlowDuration { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Yavaşlık kuralı için en az bu kadar worker aynı anda indiriyor olmalı (medyan anlamlı olsun).</summary>
+    public int SlowRuleMinWorkers { get; init; } = 3;
+
+    /// <summary>403/410 sonrası re-probe için en uzun bekleme (G2); aşılırsa geçici hata sayılır.</summary>
+    public TimeSpan ProbeTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>İlerlemesiz ardışık geçici hata sınırı (segment başına).</summary>
+    public int MaxRetries { get; init; } = 5;
+
+    public TimeSpan RetryBaseDelay { get; init; } = TimeSpan.FromMilliseconds(100);
+
+    public TimeSpan RetryMaxDelay { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Aynı segment için ilerlemesiz ardışık 403/410 + re-probe sınırı.</summary>
+    public int MaxReProbes { get; init; } = 3;
+
+    /// <summary>Watchdog/progress/snapshot döngüsü aralığı.</summary>
+    public TimeSpan ProgressInterval { get; init; } = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>Durum sink'ine (journal) anlık görüntü verme aralığı.</summary>
+    public TimeSpan SnapshotInterval { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Disk bilgisi sağlayıcısı (test için); null = sistem.</summary>
+    public IDriveInfoProvider? DriveInfo { get; init; }
+
+    /// <summary>Faz 5 journal'ı için genişletme noktası; varsayılan no-op.</summary>
+    public IDownloadStateSink StateSink { get; init; } = NullDownloadStateSink.Instance;
+}

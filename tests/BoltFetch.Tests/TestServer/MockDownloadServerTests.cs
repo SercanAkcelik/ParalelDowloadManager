@@ -319,20 +319,26 @@ public sealed class MockDownloadServerTests
         });
         using var client = CreateClient();
 
-        using var response = await client.GetAsync(server.FileUri, HttpCompletionOption.ResponseHeadersRead);
-        Assert.Equal(100_000, response.Content.Headers.ContentLength);
-        await using var stream = await response.Content.ReadAsStreamAsync();
-
         long read = 0;
-        await Assert.ThrowsAnyAsync<IOException>(async () =>
+        var dropped = false;
+        try
         {
+            using var response = await client.GetAsync(server.FileUri, HttpCompletionOption.ResponseHeadersRead);
+            Assert.Equal(100_000, response.Content.Headers.ContentLength);
+            await using var stream = await response.Content.ReadAsStreamAsync();
             var buffer = new byte[4096];
             int n;
             while ((n = await stream.ReadAsync(buffer)) > 0)
             {
                 read += n;
             }
-        });
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            dropped = true; // RST yüzünden başlıklar bile görünmeyebilir; bağlantı koptu sayılır
+        }
+
+        Assert.True(dropped, "bağlantı kopması beklenirdi");
         Assert.True(read <= 10_000, $"Beklenenden fazla bayt: {read}");
     }
 

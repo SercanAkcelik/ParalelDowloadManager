@@ -1,0 +1,149 @@
+using BoltFetch.Models;
+using BoltFetch.Storage;
+using BoltFetch.Telemetry;
+using BoltFetch.Throttling;
+
+namespace BoltFetch.Engine;
+
+/// <summary>Bir indirme boyunca worker'ların paylaştığı durum (motorun iç ayrıntısı).</summary>
+internal sealed class DownloadSession(
+    DownloadRequest request,
+    DownloadEngineOptions options,
+    HttpProbe probe,
+    UrlRefresher refresher,
+    RandomAccessFileWriter writer,
+    SegmentManager manager,
+    SharedTokenBucket? bucket,
+    SpeedTracker speed,
+    long? totalBytes,
+    bool rangeMode)
+{
+    private readonly Lock _ttfbGate = new();
+    private double _ttfbSeconds;
+    private int _retries;
+    private int _stalls;
+    private int _slowMarks;
+    private int _connectionsUsed;
+
+    public DownloadRequest Request { get; } = request;
+
+    public DownloadEngineOptions Options { get; } = options;
+
+    public HttpProbe Probe { get; } = probe;
+
+    public UrlRefresher Refresher { get; } = refresher;
+
+    public RandomAccessFileWriter Writer { get; } = writer;
+
+    public SegmentManager Manager { get; } = manager;
+
+    public SharedTokenBucket? Bucket { get; } = bucket;
+
+    public SpeedTracker Speed { get; } = speed;
+
+    public long? TotalBytes { get; } = totalBytes;
+
+    /// <summary>true: Range'li bölünebilir indirme; false: tek bağlantı, Range'siz sıralı GET.</summary>
+    public bool RangeMode { get; } = rangeMode;
+
+    public int Retries => Volatile.Read(ref _retries);
+
+    public int Stalls => Volatile.Read(ref _stalls);
+
+    public int SlowMarks => Volatile.Read(ref _slowMarks);
+
+    public int ConnectionsUsed => Volatile.Read(ref _connectionsUsed);
+
+    public void AddRetry() => Interlocked.Increment(ref _retries);
+
+    public void AddStall() => Interlocked.Increment(ref _stalls);
+
+    public void AddSlowMark() => Interlocked.Increment(ref _slowMarks);
+
+    public void AddConnectionUsed() => Interlocked.Increment(ref _connectionsUsed);
+
+    /// <summary>Bağlantı kurma + ilk bayt gecikmesi (K3 bölme eşiği için); üstel ortalama.</summary>
+    public TimeSpan ConnectOverhead
+    {
+        get { lock (_ttfbGate) { return TimeSpan.FromSeconds(_ttfbSeconds); } }
+    }
+
+    public void RecordConnectOverhead(TimeSpan sample)
+    {
+        lock (_ttfbGate)
+        {
+            _ttfbSeconds = _ttfbSeconds <= 0 ? sample.TotalSeconds : (_ttfbSeconds * 0.7) + (sample.TotalSeconds * 0.3);
+        }
+    }
+}
+
+/// <summary>Tek bir bağlantı denemesinin iptal/durma durumu; her deneme kendi nesnesini taşır (eski deneme bayrağı yenisine sızmaz).</summary>
+internal sealed class AttemptState(CancellationTokenSource cts)
+{
+    public readonly CancellationTokenSource Cts = cts;
+    public int StalledFlag;
+
+    public bool WasStalled => Volatile.Read(ref StalledFlag) != 0;
+}
+
+/// <summary>Watchdog'un izlediği worker durumu.</summary>
+internal sealed class WorkerActivity(int id)
+{
+    private AttemptState? _attempt;
+    private long _lastByteTimestamp;
+
+    public int Id { get; } = id;
+
+    /// <summary>Şu an bir bağlantı denemesinde (istek + okuma) mi? Backoff/bekleme sırasında false.</summary>
+    public volatile bool InAttempt;
+
+    /// <summary>Hız kovasını bekliyor: watchdog durma kararı vermez.</summary>
+    public volatile bool Throttled;
+
+    public volatile Segment? Segment;
+
+    public TimeSpan? SlowSince;
+
+    public long LastByteTimestamp => Volatile.Read(ref _lastByteTimestamp);
+
+    public void Touch(TimeProvider time) => Volatile.Write(ref _lastByteTimestamp, time.GetTimestamp());
+
+    public AttemptState BeginAttempt(CancellationTokenSource cts, TimeProvider time)
+    {
+        var state = new AttemptState(cts);
+        Volatile.Write(ref _attempt, state);
+        Throttled = false;
+        Touch(time);
+        InAttempt = true;
+        return state;
+    }
+
+    public void EndAttempt()
+    {
+        InAttempt = false;
+        Throttled = false;
+        Volatile.Write(ref _attempt, null);
+    }
+
+    /// <summary>Watchdog: mevcut denemeyi durma nedeniyle iptal eder.</summary>
+    /// <returns>Bu çağrı iptali başlattıysa true (aynı denemede tekrar sayılmaz).</returns>
+    public bool CancelStalled()
+    {
+        var attempt = Volatile.Read(ref _attempt);
+        if (attempt is null || Interlocked.Exchange(ref attempt.StalledFlag, 1) != 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            attempt.Cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Deneme tam bu sırada bitti.
+        }
+
+        return true;
+    }
+}

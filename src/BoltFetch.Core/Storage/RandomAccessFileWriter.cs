@@ -35,17 +35,18 @@ public sealed class RandomAccessFileWriter : IAsyncDisposable
         var fullPath = Path.GetFullPath(path);
         var details = StoragePreflight.Check(fullPath, totalBytes, alreadyAllocatedBytes, driveInfo);
 
+        // FSCTL_SET_SPARSE, overlapped (FileOptions.Asynchronous) bir handle üzerinde lpOverlapped=NULL ile
+        // çağrılırsa tanımsız davranıştır; bu yüzden sparse önce ayrı bir SENKRON handle ile uygulanır.
+        var sparse = false;
+        if (details.SupportsSparse && OperatingSystem.IsWindows())
+        {
+            sparse = TryApplySparse(fullPath);
+        }
+
         var handle = File.OpenHandle(
             PathHelper.ToLongPath(fullPath), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, FileOptions.Asynchronous);
         try
         {
-            var sparse = false;
-            if (details.SupportsSparse && OperatingSystem.IsWindows())
-            {
-                sparse = (File.GetAttributes(fullPath) & FileAttributes.SparseFile) != 0
-                    || NativeMethods.TrySetSparse(handle);
-            }
-
             var sink = new FileHandleSink(handle);
             var writer = new RandomAccessFileWriter(sink, sparse);
             try
@@ -70,6 +71,14 @@ public sealed class RandomAccessFileWriter : IAsyncDisposable
         }
     }
 
+    private static bool TryApplySparse(string fullPath)
+    {
+        using var syncHandle = File.OpenHandle(
+            PathHelper.ToLongPath(fullPath), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, FileOptions.None);
+        return (File.GetAttributes(fullPath) & FileAttributes.SparseFile) != 0
+            || NativeMethods.TrySetSparse(syncHandle);
+    }
+
     /// <summary>Verilen ofsete yazar. Disk dolarsa <see cref="BoltFetchErrorCode.DiskFull"/> fırlatır.</summary>
     public async ValueTask WriteAsync(long fileOffset, ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
     {
@@ -83,6 +92,13 @@ public sealed class RandomAccessFileWriter : IAsyncDisposable
         {
             throw DiskFullException(ex);
         }
+    }
+
+    /// <summary>Dosya uzunluğunu ayarlar (ör. bilinmeyen boyutlu indirmede kısa gövde sonrası kırpma).</summary>
+    public void SetLength(long length)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        Translate(() => _sink.SetLength(length));
     }
 
     /// <summary>Yazılanları diske zorlar (FlushFileBuffers / fsync).</summary>

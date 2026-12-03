@@ -1,0 +1,438 @@
+using BoltFetch.Models;
+
+namespace BoltFetch.Engine;
+
+public enum SegmentState
+{
+    Pending,
+    Active,
+    Completed,
+    Failed,
+}
+
+/// <summary>
+/// Yarı-açık [Start, End) indirme parçası. Alanlar yalnız <see cref="SegmentManager"/> kilidi altında değişir;
+/// dışarıdan okuma anlıktır (64-bit okuma atomik) — tutarlı görüntü için <see cref="SegmentManager.GetSegments"/> kullanın.
+/// </summary>
+public sealed class Segment
+{
+    internal Segment(int id, long start, long end, long persisted, SegmentState state)
+    {
+        Id = id;
+        Start = start;
+        End = end;
+        ReceivedOffset = persisted;
+        PersistedOffset = persisted;
+        State = state;
+    }
+
+    public int Id { get; }
+
+    public long Start { get; }
+
+    public long End { get; internal set; }
+
+    /// <summary>Ağdan alınıp belleğe konmuş son bayt + 1 (K1). Bölme yalnız buradan hesaplanır.</summary>
+    public long ReceivedOffset { get; internal set; }
+
+    /// <summary>Diske yazılmış son bayt + 1 (K1). Journal yalnız bunu kaydeder.</summary>
+    public long PersistedOffset { get; internal set; }
+
+    public SegmentState State { get; internal set; }
+
+    /// <summary>Yavaşlık kuralı tarafından işaretlendi: <see cref="SegmentManager.TryAcquire"/> bunu önce çalar.</summary>
+    public bool IsSlow { get; internal set; }
+}
+
+/// <summary>Tutarlı (kilit altında alınmış) segment görüntüsü.</summary>
+public readonly record struct SegmentInfo(
+    int Id, long Start, long End, long ReceivedOffset, long PersistedOffset, SegmentState State, bool IsSlow);
+
+/// <summary>Segment durum özeti (progress için).</summary>
+public readonly record struct SegmentSummary(int Total, int Pending, int Active, int Completed, int Failed);
+
+/// <summary>
+/// K1/K2/K3: segmentleri tek kilit altında yönetir. Bölme, durum geçişi ve ofset ilerletme aynı kilittedir.
+/// Segmentler her zaman Start'a göre sıralı, çakışmasız ve [0, Total) kümesini boşluksuz kaplar.
+/// </summary>
+public sealed class SegmentManager
+{
+    public const long DefaultMinSplitBytes = 1024 * 1024;
+
+    private readonly Lock _gate = new();
+    private readonly List<Segment> _segments;
+    private readonly bool _splittable;
+    private readonly long _minSplitBytes;
+    private double _costFactor = 2;
+    private long _connectionCostBytes;
+    private int _nextId;
+    private long _stealCount;
+
+    private SegmentManager(List<Segment> segments, bool splittable, long minSplitBytes)
+    {
+        _segments = segments;
+        _splittable = splittable;
+        _minSplitBytes = Math.Max(1, minSplitBytes);
+        _nextId = segments.Count;
+    }
+
+    /// <summary>Toplam boyutu <paramref name="connections"/> eşit parçaya böler (her biri >= minSplit; küçük dosyada daha az).</summary>
+    public static SegmentManager CreateInitial(long totalBytes, int connections, long minSplitBytes = DefaultMinSplitBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(totalBytes);
+        ArgumentOutOfRangeException.ThrowIfLessThan(connections, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(minSplitBytes, 2);
+        var min = minSplitBytes;
+        var list = new List<Segment>();
+        if (totalBytes > 0)
+        {
+            var count = (int)Math.Clamp(totalBytes / min, 1, connections);
+            var size = totalBytes / count;
+            var extra = totalBytes % count;
+            long pos = 0;
+            for (var i = 0; i < count; i++)
+            {
+                var len = size + (i < extra ? 1 : 0);
+                list.Add(new Segment(i, pos, pos + len, pos, SegmentState.Pending));
+                pos += len;
+            }
+        }
+
+        return new SegmentManager(list, splittable: true, min);
+    }
+
+    /// <summary>Bölünmeyen tek segment: Range desteklenmiyor ya da toplam boyut bilinmiyor (sıralı mod).</summary>
+    public static SegmentManager CreateSingle(long? totalBytes)
+    {
+        var list = new List<Segment>();
+        if (totalBytes is not 0)
+        {
+            list.Add(new Segment(0, 0, totalBytes ?? long.MaxValue, 0, SegmentState.Pending));
+        }
+
+        return new SegmentManager(list, splittable: false, DefaultMinSplitBytes);
+    }
+
+    /// <summary>Journal anlık görüntüsünden devam: ReceivedOffset = PersistedOffset başlar; tamamlananlar Completed olur.</summary>
+    public static SegmentManager FromSnapshot(IReadOnlyList<SegmentRecord> records, long minSplitBytes = DefaultMinSplitBytes)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+        ArgumentOutOfRangeException.ThrowIfLessThan(minSplitBytes, 2);
+        var list = new List<Segment>(records.Count);
+        long expectedStart = 0;
+        for (var i = 0; i < records.Count; i++)
+        {
+            var r = records[i];
+            if (r.Start != expectedStart || r.End <= r.Start || r.PersistedOffset < r.Start || r.PersistedOffset > r.End)
+            {
+                throw new ArgumentException($"Geçersiz segment kaydı #{i}: [{r.Start}, {r.End}) persisted={r.PersistedOffset}.", nameof(records));
+            }
+
+            list.Add(new Segment(
+                i, r.Start, r.End, r.PersistedOffset,
+                r.PersistedOffset == r.End ? SegmentState.Completed : SegmentState.Pending));
+            expectedStart = r.End;
+        }
+
+        return new SegmentManager(list, splittable: true, minSplitBytes);
+    }
+
+    /// <summary>Çalma bölme eşiğindeki bağlantı maliyeti çarpanı k (varsayılan 2).</summary>
+    public double ConnectionCostFactor
+    {
+        get { lock (_gate) { return _costFactor; } }
+        set { lock (_gate) { _costFactor = Math.Max(0, value); } }
+    }
+
+    /// <summary>Tahmini yeni bağlantı maliyeti, bayt cinsinden (RTT x medyan worker hızı). Dışarıdan güncellenir.</summary>
+    public void UpdateConnectionCost(TimeSpan connectionOverhead, double medianBytesPerSecond)
+    {
+        var cost = connectionOverhead.TotalSeconds * Math.Max(0, medianBytesPerSecond);
+        lock (_gate)
+        {
+            _connectionCostBytes = double.IsFinite(cost) ? (long)Math.Min(cost, long.MaxValue / 4) : 0;
+        }
+    }
+
+    /// <summary>Bölme için gereken en az kalan bayt: max(MinSplit, k x maliyet).</summary>
+    public long SplitThreshold
+    {
+        get { lock (_gate) { return ThresholdLocked(); } }
+    }
+
+    public long StealCount => Interlocked.Read(ref _stealCount);
+
+    public bool IsSplittable => _splittable;
+
+    private long ThresholdLocked() =>
+        Math.Max(_minSplitBytes, (long)Math.Min(_costFactor * _connectionCostBytes, long.MaxValue / 4));
+
+    /// <summary>
+    /// Worker'a iş verir: önce Pending segment (Active olur); yoksa en çok kalan alana sahip Active segmenti böler.
+    /// Yavaş işaretli segmentler (eşiği geçiyorsa) önceliklidir.
+    /// </summary>
+    public bool TryAcquire(out Segment? segment, out bool stolen)
+    {
+        lock (_gate)
+        {
+            foreach (var s in _segments)
+            {
+                if (s.State == SegmentState.Pending)
+                {
+                    s.State = SegmentState.Active;
+                    segment = s;
+                    stolen = false;
+                    return true;
+                }
+            }
+
+            segment = null;
+            stolen = false;
+            if (!_splittable)
+            {
+                return false;
+            }
+
+            var threshold = ThresholdLocked();
+            var victimIndex = -1;
+            long best = 0;
+            var bestSlow = false;
+            for (var i = 0; i < _segments.Count; i++)
+            {
+                var s = _segments[i];
+                if (s.State != SegmentState.Active)
+                {
+                    continue;
+                }
+
+                var remaining = s.End - s.ReceivedOffset;
+                var candidateMid = s.ReceivedOffset + remaining / 2;
+                if (remaining < threshold || candidateMid <= s.Start || candidateMid >= s.End)
+                {
+                    continue; // bölme boş segment üretirdi
+                }
+
+                if (victimIndex < 0 || (s.IsSlow && !bestSlow) || (s.IsSlow == bestSlow && remaining > best))
+                {
+                    victimIndex = i;
+                    best = remaining;
+                    bestSlow = s.IsSlow;
+                }
+            }
+
+            if (victimIndex < 0)
+            {
+                return false;
+            }
+
+            var victim = _segments[victimIndex];
+            var mid = victim.ReceivedOffset + best / 2;
+            var created = new Segment(_nextId++, mid, victim.End, mid, SegmentState.Active);
+            victim.End = mid;
+            _segments.Insert(victimIndex + 1, created);
+            _stealCount++;
+            segment = created;
+            stolen = true;
+            return true;
+        }
+    }
+
+    /// <summary><see cref="TryAcquire"/> sarmalayıcısı: Pending varsa onu, yoksa çalınan segmenti verir.</summary>
+    public bool TrySteal(out Segment? segment) => TryAcquire(out segment, out _);
+
+    /// <summary>Güncel End (K2: worker her okuma döngüsünde okur).</summary>
+    public long GetEnd(Segment segment)
+    {
+        lock (_gate) { return segment.End; }
+    }
+
+    /// <summary>Kalınan yer: (ReceivedOffset, End) birlikte.</summary>
+    public (long Received, long End) GetRemaining(Segment segment)
+    {
+        lock (_gate) { return (segment.ReceivedOffset, segment.End); }
+    }
+
+    /// <summary>
+    /// ReceivedOffset'i ilerletir; End'i aşan kısım kırpılır (K2). Kabul edilen yeni ofseti döndürür;
+    /// <paramref name="end"/> aynı kilitte okunan güncel End'dir.
+    /// </summary>
+    public long ReportReceived(Segment segment, long newReceivedOffset, out long end)
+    {
+        lock (_gate)
+        {
+            if (newReceivedOffset < segment.ReceivedOffset)
+            {
+                throw new ArgumentOutOfRangeException(nameof(newReceivedOffset), "ReceivedOffset geri gidemez.");
+            }
+
+            end = segment.End;
+            var accepted = Math.Min(newReceivedOffset, end);
+            segment.ReceivedOffset = accepted;
+            return accepted;
+        }
+    }
+
+    public long ReportReceived(Segment segment, long newReceivedOffset) => ReportReceived(segment, newReceivedOffset, out _);
+
+    /// <summary>PersistedOffset'i ilerletir (diske yazıldıktan SONRA çağrılır). ReceivedOffset'i aşamaz.</summary>
+    public void ReportPersisted(Segment segment, long newPersistedOffset)
+    {
+        lock (_gate)
+        {
+            if (newPersistedOffset < segment.PersistedOffset || newPersistedOffset > segment.ReceivedOffset)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(newPersistedOffset),
+                    $"PersistedOffset {newPersistedOffset} geçersiz (persisted={segment.PersistedOffset}, received={segment.ReceivedOffset}).");
+            }
+
+            segment.PersistedOffset = newPersistedOffset;
+        }
+    }
+
+    /// <summary>Segment sonuna kadar alınıp diske yazılmışsa Completed yapar.</summary>
+    public void Complete(Segment segment)
+    {
+        lock (_gate)
+        {
+            if (segment.PersistedOffset != segment.End)
+            {
+                throw new InvalidOperationException(
+                    $"Segment {segment.Id} tamamlanamaz: persisted={segment.PersistedOffset}, end={segment.End}.");
+            }
+
+            segment.State = SegmentState.Completed;
+        }
+    }
+
+    /// <summary>Toplam boyutu bilinmeyen tek segment akış sonunda: End = alınan bayt sayısı, Completed.</summary>
+    public long CompleteUnknownLength(Segment segment)
+    {
+        lock (_gate)
+        {
+            if (segment.PersistedOffset != segment.ReceivedOffset)
+            {
+                throw new InvalidOperationException("Tamponda yazılmamış veri var.");
+            }
+
+            segment.End = segment.ReceivedOffset;
+            segment.State = SegmentState.Completed;
+            return segment.End;
+        }
+    }
+
+    /// <summary>Yalnız sıralı (bölünmeyen) modda: başarısız denemeden sonra segmenti başa sarar.</summary>
+    public void Reset(Segment segment)
+    {
+        lock (_gate)
+        {
+            if (_splittable)
+            {
+                throw new InvalidOperationException("Reset yalnız bölünmeyen modda kullanılabilir.");
+            }
+
+            segment.ReceivedOffset = segment.Start;
+            segment.PersistedOffset = segment.Start;
+        }
+    }
+
+    /// <summary>Yeni denemenin başında: alınıp yazılmamış (kaybolan) baytlar varsa ReceivedOffset'i PersistedOffset'e geri sarar.</summary>
+    public void RewindToPersisted(Segment segment)
+    {
+        lock (_gate) { segment.ReceivedOffset = segment.PersistedOffset; }
+    }
+
+    public void Fail(Segment segment)
+    {
+        lock (_gate) { segment.State = SegmentState.Failed; }
+    }
+
+    /// <summary>Segmenti yavaş olarak işaretler (yalnız Active ve henüz işaretsizse).</summary>
+    public bool MarkSlow(Segment segment)
+    {
+        lock (_gate)
+        {
+            if (segment.State != SegmentState.Active || segment.IsSlow)
+            {
+                return false;
+            }
+
+            segment.IsSlow = true;
+            return true;
+        }
+    }
+
+    public bool AllCompleted
+    {
+        get
+        {
+            lock (_gate)
+            {
+                foreach (var s in _segments)
+                {
+                    if (s.State != SegmentState.Completed)
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+    }
+
+    /// <summary>Tüm segmentlerin tutarlı kopyası (Start sırasıyla).</summary>
+    public IReadOnlyList<SegmentInfo> GetSegments()
+    {
+        lock (_gate)
+        {
+            var result = new SegmentInfo[_segments.Count];
+            for (var i = 0; i < result.Length; i++)
+            {
+                var s = _segments[i];
+                result[i] = new SegmentInfo(s.Id, s.Start, s.End, s.ReceivedOffset, s.PersistedOffset, s.State, s.IsSlow);
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>Journal için: yalnız PersistedOffset (K1).</summary>
+    public IReadOnlyList<SegmentRecord> Snapshot()
+    {
+        lock (_gate)
+        {
+            var result = new List<SegmentRecord>(_segments.Count);
+            foreach (var s in _segments)
+            {
+                result.Add(new SegmentRecord { Start = s.Start, End = s.End, PersistedOffset = s.PersistedOffset });
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>Toplam alınan / diske yazılan bayt ve segment özeti (tek kilit).</summary>
+    public (long Received, long Persisted, SegmentSummary Summary) GetProgress()
+    {
+        lock (_gate)
+        {
+            long received = 0, persisted = 0;
+            int pending = 0, active = 0, completed = 0, failed = 0;
+            foreach (var s in _segments)
+            {
+                received += s.ReceivedOffset - s.Start;
+                persisted += s.PersistedOffset - s.Start;
+                switch (s.State)
+                {
+                    case SegmentState.Pending: pending++; break;
+                    case SegmentState.Active: active++; break;
+                    case SegmentState.Completed: completed++; break;
+                    default: failed++; break;
+                }
+            }
+
+            return (received, persisted, new SegmentSummary(_segments.Count, pending, active, completed, failed));
+        }
+    }
+}

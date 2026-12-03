@@ -68,4 +68,23 @@ public sealed class MockServerOptions
 
     /// <summary>Doluysa içerik uç noktası HEAD isteklerine bu durum kodunu (ör. 405/501) gövdesiz döndürür.</summary>
     public int? HeadStatusCode { get; init; }
+
+    /// <summary>Doluysa Range başlangıcı bu kümede olan yanıtlar <see cref="SlowBytesPerSecond"/> hızıyla akıtılır (belirli worker'ı yavaşlatmak için).</summary>
+    public IReadOnlySet<long>? SlowRangeStarts { get; init; }
+
+    /// <summary><see cref="SlowRangeStarts"/> için hız (bayt/sn).</summary>
+    public int SlowBytesPerSecond { get; init; } = 50 * 1024;
+
+    /// <summary>Doluysa bu Range başlangıcına sahip ilk <see cref="StallCount"/> yanıt başlıkları gönderdikten sonra <see cref="StallFor"/> boyunca hiç bayt göndermez.</summary>
+    public long? StallRangeStart { get; init; }
+
+    public TimeSpan StallFor { get; init; } = TimeSpan.FromSeconds(30);
+
+    public int StallCount { get; init; } = 1;
+
+    /// <summary>true ise 200 yanıtlarında Content-Length gönderilmez (chunked; toplam boyut bilinmez).</summary>
+    public bool OmitContentLength { get; init; }
+
+    /// <summary>Doluysa /file'a gelen bu sayıdan sonraki istekler başlık göndermeden asılı kalır (re-probe zaman aşımı testi).</summary>
+    public int? HangFileRequestsAfter { get; init; }
 }
