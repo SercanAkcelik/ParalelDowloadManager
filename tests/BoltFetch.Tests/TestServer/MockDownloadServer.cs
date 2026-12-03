@@ -294,6 +294,13 @@ public sealed class MockDownloadServer : IAsyncDisposable
         var response = ctx.Response;
         var isHead = HttpMethods.IsHead(request.Method);
 
+        if (isHead && Options.HeadStatusCode is { } headStatus)
+        {
+            response.StatusCode = headStatus;
+            response.ContentLength = 0;
+            return;
+        }
+
         if (Options.AcceptRanges)
         {
             response.Headers.AcceptRanges = "bytes";
@@ -319,6 +326,10 @@ public sealed class MockDownloadServer : IAsyncDisposable
         }
 
         response.ContentType = "application/octet-stream";
+        if (Options.ContentDisposition is { } disposition)
+        {
+            response.Headers.ContentDisposition = disposition;
+        }
 
         long start = 0;
         long end = entity.Length - 1;

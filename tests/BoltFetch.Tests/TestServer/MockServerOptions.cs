@@ -62,4 +62,10 @@ public sealed class MockServerOptions
 
     /// <summary>true ise varlık gzip'lenmiş olarak Content-Encoding: gzip ile sunulur (Range gzip baytları üzerinde işler).</summary>
     public bool Gzip { get; init; }
+
+    /// <summary>Doluysa Content-Disposition başlığı bu ham değerle gönderilir.</summary>
+    public string? ContentDisposition { get; init; }
+
+    /// <summary>Doluysa içerik uç noktası HEAD isteklerine bu durum kodunu (ör. 405/501) gövdesiz döndürür.</summary>
+    public int? HeadStatusCode { get; init; }
 }

@@ -9,7 +9,7 @@ Her fazın genel kabul şartı: `dotnet build -warnaserror` temiz, `dotnet test`
 | Faz | Konu | Durum |
 |-----|------|-------|
 | 1 | SDK, çözüm iskeleti, Kestrel test sunucusu | ✅ Onaylandı |
-| 2 | Probe, RedirectPolicy, FilenameSanitizer, Range doğrulama | ⏳ Bekliyor |
+| 2 | Probe, RedirectPolicy, FilenameSanitizer, Range doğrulama | ✅ Onaylandı |
 | 3 | Storage: RandomAccessFileWriter, boş alan/FAT32/sparse | ⏳ Bekliyor |
 | 4 | Work-stealing motoru: SegmentManager, SegmentWorker, TokenBucket, watchdog | ⏳ Bekliyor |
 | 5 | ResumeJournal, If-Range, SHA-256, Ctrl+C | ⏳ Bekliyor |
@@ -95,3 +95,4 @@ Durum değerleri: ⏳ Bekliyor · 🔨 Uygulamada · 🔍 İncelemede · ✅ Ona
 - Spectre.Console'un trim/AOT uyarıları Faz 6'da kontrol edilecek; sorun çıkarsa yalnız CLI projesinde bastırma veya sade renderer'a düşüş.
 - Yayımlamadan önce "BoltFetch" adının GitHub/NuGet uygunluğu kontrol edilecek.
 - (Faz 1 notu) MockDownloadServer If-Range desteklemiyor; Faz 5'te eklenecek. `ExpectedSha256` yalnız başlangıç boyutuna aittir. Çözüm dosyası `BoltFetch.sln` (klasik format).
+- (Faz 2 notu) HEAD isteği 303'te HEAD kalır, diğerleri GET. `KeepHeadersOnRedirect` downgrade dahil her durumda korur. Kısa/uzun 206 aralığı `RangeMismatch`. Gerçek H2/H3 yolu yalnız kodla doğrulandı (mock sunucu HTTP/1.1).

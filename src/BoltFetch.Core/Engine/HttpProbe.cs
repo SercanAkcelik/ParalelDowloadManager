@@ -1,0 +1,215 @@
+using System.Net;
+using BoltFetch.Models;
+using BoltFetch.Storage;
+
+namespace BoltFetch.Engine;
+
+/// <summary>Yönlendirmeleri manuel (RedirectPolicy ile) izleyen yanıt; Dispose yanıtı kapatır.</summary>
+public sealed class RedirectedResponse(HttpResponseMessage response, Uri finalUri) : IDisposable
+{
+    public HttpResponseMessage Response { get; } = response;
+
+    public Uri FinalUri { get; } = finalUri;
+
+    public void Dispose() => Response.Dispose();
+}
+
+/// <summary>Sunucu yeteneklerini ve dosya bilgisini keşfeder: önce HEAD, olmazsa <c>Range: bytes=0-0</c> GET.</summary>
+public sealed class HttpProbe(HttpMessageInvoker client)
+{
+    public async Task<ProbeResult> ProbeAsync(DownloadRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        ProbeResult? headResult = null;
+        try
+        {
+            using var head = await SendFollowingRedirectsAsync(request, HttpMethod.Head, null, cancellationToken).ConfigureAwait(false);
+            if (head.Response.IsSuccessStatusCode)
+            {
+                headResult = BuildResult(head, request);
+                // Accept-Ranges açıkça bildirildiyse (bytes/none) ek istek gerekmez.
+                if (head.Response.Headers.AcceptRanges.Count > 0 && headResult.TotalBytes is not null)
+                {
+                    return headResult;
+                }
+            }
+        }
+        catch (HttpRequestException)
+        {
+            // HEAD başarısız: GET ile dene.
+        }
+
+        try
+        {
+            return await ProbeWithRangeGetAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException) when (headResult is not null)
+        {
+            return headResult;
+        }
+        catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.HttpStatus && headResult is not null)
+        {
+            return headResult;
+        }
+    }
+
+    private async Task<ProbeResult> ProbeWithRangeGetAsync(DownloadRequest request, CancellationToken ct)
+    {
+        using var get = await SendFollowingRedirectsAsync(request, HttpMethod.Get, (0, 0), ct).ConfigureAwait(false);
+        var response = get.Response;
+
+        // 416: boş dosya (Content-Range: bytes */0). Toplamı oradan al.
+        if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+        {
+            return BuildResult(get, request);
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new BoltFetchException(
+                BoltFetchErrorCode.HttpStatus,
+                $"Sunucu {(int)response.StatusCode} {response.ReasonPhrase} döndü.",
+                response.StatusCode);
+        }
+
+        // Gövde okunmaz; using bitince yanıt (ve 200 dönmüşse tam gövde akışı) hemen kapanır.
+        return BuildResult(get, request);
+    }
+
+    private static ProbeResult BuildResult(RedirectedResponse redirected, DownloadRequest request)
+    {
+        var response = redirected.Response;
+        var content = response.Content.Headers;
+        var status = response.StatusCode;
+
+        long? total = null;
+        var supportsRanges = false;
+
+        if (response.Content.Headers.NonValidated.TryGetValues("Content-Range", out var crValues))
+        {
+            var cr = crValues.ToString();
+            if (status == HttpStatusCode.PartialContent)
+            {
+                supportsRanges = true;
+                if (RangeResponseValidator.TryParseContentRange(cr, out _, out _, out var t))
+                {
+                    total = t;
+                }
+            }
+            else if (status == HttpStatusCode.RequestedRangeNotSatisfiable
+                && cr.AsSpan().Trim().StartsWith("bytes */", StringComparison.OrdinalIgnoreCase)
+                && long.TryParse(cr.AsSpan().Trim()["bytes */".Length..], System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var t416))
+            {
+                total = t416;
+            }
+        }
+
+        if (total is null && status != HttpStatusCode.PartialContent)
+        {
+            total = content.ContentLength;
+        }
+
+        foreach (var value in response.Headers.AcceptRanges)
+        {
+            if (value.Equals("bytes", StringComparison.OrdinalIgnoreCase))
+            {
+                supportsRanges = true;
+            }
+        }
+
+        string? etag = null;
+        var weak = false;
+        if (response.Headers.NonValidated.TryGetValues("ETag", out var etagValues))
+        {
+            var raw = etagValues.ToString().Trim();
+            if (raw.StartsWith("W/", StringComparison.OrdinalIgnoreCase))
+            {
+                weak = true;
+            }
+            else if (raw.Length > 0)
+            {
+                etag = raw;
+            }
+        }
+
+        string? disposition = null;
+        if (content.NonValidated.TryGetValues("Content-Disposition", out var cd))
+        {
+            disposition = cd.ToString();
+        }
+
+        var encoding = content.ContentEncoding.Count > 0 ? string.Join(", ", content.ContentEncoding) : null;
+
+        return new ProbeResult(
+            redirected.FinalUri,
+            total,
+            supportsRanges,
+            etag,
+            weak,
+            content.LastModified,
+            response.Headers.Date,
+            FilenameSanitizer.Resolve(disposition, redirected.FinalUri),
+            encoding,
+            response.Version);
+    }
+
+    /// <summary>
+    /// İsteği yönlendirmeleri manuel izleyerek gönderir (G1). Başlık/cookie politikası her adımda uygulanır
+    /// ve bir kez düşünce sonraki adımlarda geri gelmez. Başarısız durumlar çağırana bırakılır
+    /// (yalnız yönlendirme hataları fırlatılır). Range başlığı kullanıcı başlığı sayılmaz, her adımda korunur.
+    /// </summary>
+    public async Task<RedirectedResponse> SendFollowingRedirectsAsync(
+        DownloadRequest request, HttpMethod method, (long From, long ToInclusive)? range, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var current = request.Uri;
+        var keepHeaders = true;
+        var followed = 0;
+
+        while (true)
+        {
+            using var message = new HttpRequestMessage(method, current);
+            ConnectionFactory.ApplyVersion(message, request.HttpVersion);
+            if (keepHeaders)
+            {
+                foreach (var (name, value) in request.Headers)
+                {
+                    message.Headers.TryAddWithoutValidation(name, value);
+                }
+
+                if (!string.IsNullOrEmpty(request.Cookie))
+                {
+                    message.Headers.TryAddWithoutValidation("Cookie", request.Cookie);
+                }
+            }
+
+            if (range is { } r)
+            {
+                message.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(r.From, r.ToInclusive);
+            }
+
+            var response = await client.SendAsync(message, cancellationToken).ConfigureAwait(false);
+            if (!RedirectPolicy.IsRedirect(response.StatusCode))
+            {
+                return new RedirectedResponse(response, current);
+            }
+
+            try
+            {
+                RedirectPolicy.EnsureWithinLimit(followed, request.MaxRedirects);
+                response.Headers.NonValidated.TryGetValues("Location", out var location);
+                var next = RedirectPolicy.ResolveLocation(current, location.ToString());
+                keepHeaders &= RedirectPolicy.ShouldKeepHeaders(current, next, request.KeepHeadersOnRedirect);
+                method = RedirectPolicy.NextMethod(response.StatusCode, method);
+                current = next;
+                followed++;
+            }
+            finally
+            {
+                response.Dispose();
+            }
+        }
+    }
+}
