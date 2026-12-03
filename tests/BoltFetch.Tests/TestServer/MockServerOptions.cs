@@ -1,0 +1,65 @@
+namespace BoltFetch.Tests.TestServer;
+
+/// <summary>Mock sunucunun davranışını seçen ayarlar. Senaryolar birbiriyle birleştirilebilir.</summary>
+public sealed class MockServerOptions
+{
+    /// <summary>İçerik üretim seed'i.</summary>
+    public int Seed { get; init; } = 42;
+
+    /// <summary>İçeriğin bayt cinsinden boyutu.</summary>
+    public long Size { get; init; } = 256 * 1024;
+
+    /// <summary>Accept-Ranges: bytes başlığı gönderilsin mi (Range işlenmesini de açar).</summary>
+    public bool AcceptRanges { get; init; } = true;
+
+    /// <summary>true ise Range yok sayılır; Accept-Ranges ilan edilse bile 200 + tam içerik döner.</summary>
+    public bool IgnoreRange { get; init; }
+
+    /// <summary>ETag değeri (tırnaklı, ör. "\"v1\""). null ise ETag gönderilmez.</summary>
+    public string? ETag { get; init; } = "\"mock-etag-v1\"";
+
+    /// <summary>true ise ETag başına W/ eklenir (zayıf ETag).</summary>
+    public bool WeakETag { get; init; }
+
+    /// <summary>Last-Modified değeri. null ise gönderilmez.</summary>
+    public DateTimeOffset? LastModified { get; init; } = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    /// <summary>
+    /// Doluysa Date başlığı = LastModified + bu değer olur (Date - Last-Modified farkı ayarlanır).
+    /// null ise sunucunun gerçek saati kullanılır. LastModified null ise etkisizdir.
+    /// </summary>
+    public TimeSpan? DateMinusLastModified { get; init; }
+
+    /// <summary>Doluysa bu sayıda içerik isteğinden sonra toplam boyut <see cref="ChangedSize"/> olur (gzip'te etkisiz).</summary>
+    public int? SizeChangesAfterRequests { get; init; }
+
+    /// <summary>Boyut değişimi sonrası toplam boyut.</summary>
+    public long ChangedSize { get; init; } = 300 * 1024;
+
+    /// <summary>Doluysa /file bu durum koduyla (301/302/303/307/308) yönlendirir; içerik /signed/{token} altında sunulur.</summary>
+    public int? RedirectStatusCode { get; init; }
+
+    /// <summary>Toplam redirect cevabı sayısı (/file dahil). 1 = /file doğrudan imzalı URL'ye yönlendirir.</summary>
+    public int RedirectHops { get; init; } = 1;
+
+    /// <summary>true ise zincirin son halkası ikinci dinleyiciye (farklı port) işaret eder. Redirect gerektirir.</summary>
+    public bool CrossHost { get; init; }
+
+    /// <summary>Doluysa her token bu kadar içerik isteğinden sonra <see cref="ExpiredStatusCode"/> döner. Redirect gerektirir.</summary>
+    public int? TokenValidRequests { get; init; }
+
+    /// <summary>Süresi dolan token için dönen durum kodu (403 veya 410).</summary>
+    public int ExpiredStatusCode { get; init; } = 403;
+
+    /// <summary>Doluysa gövde bu hızla (bayt/sn) akıtılır.</summary>
+    public int? BytesPerSecond { get; init; }
+
+    /// <summary>Doluysa gövdenin bu kadar baytından sonra bağlantı abort edilir.</summary>
+    public long? DropAfterBytes { get; init; }
+
+    /// <summary>Abort en fazla kaç yanıtta uygulanır. null = her yanıtta.</summary>
+    public int? MaxDrops { get; init; }
+
+    /// <summary>true ise varlık gzip'lenmiş olarak Content-Encoding: gzip ile sunulur (Range gzip baytları üzerinde işler).</summary>
+    public bool Gzip { get; init; }
+}
