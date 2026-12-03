@@ -1,8 +1,20 @@
 # BoltFetch
 
-BoltFetch, çok bağlantılı (work-stealing segmentli), devam ettirilebilir ve güvenli bir komut satırı indirme yöneticisidir. Hedef: .NET 10, Native AOT uyumlu çekirdek.
+BoltFetch, çok bağlantılı (work-stealing segmentli), devam ettirilebilir ve güvenli bir komut satırı indirme yöneticisidir. .NET 10 ile yazılmıştır; çekirdek (`BoltFetch.Core`) Native AOT uyumludur ve CLI tek bir yerel `boltfetch.exe` olarak yayımlanabilir.
 
 Mimari kurallar için `TASARIM.md`, faz takibi için `PLAN.md` dosyalarına bakın.
+
+## Özellikler
+
+- Paralel Range istekleriyle indirme; yavaşlayan bağlantının kuyruğunu boşta kalan bağlantı "çalar" (work-stealing).
+- Devam ettirme: `.part` + `.idm.meta` journal'ı; journal'daki ofset hiçbir zaman diske yazılandan büyük değildir.
+- `If-Range` ile uzak dosyanın değişmediğinin doğrulanması; güvenilir doğrulayıcı yoksa otomatik resume yapılmaz.
+- SHA-256 / SHA-512 doğrulama (`--sha256`, `--hash`); uyuşmazlıkta dosya nihai ada taşınmaz.
+- Toplam hız sınırı (`--max-speed`), HTTP/1.1, HTTP/2 ve (QUIC varsa) HTTP/3 seçimi.
+- Süresi dolan imzalı URL'lerde (403/410) otomatik yeniden probe.
+- Dosya adı temizleme (path traversal, Windows ayrılmış adları), FAT32 / boş alan ön kontrolleri.
+- `probe` ile sunucu yeteneklerini inceleme, `benchmark` ile aria2c / curl karşılaştırması.
+- Canlı Spectre ilerleme çubuğu; çıktı yönlendirilmişse ya da `--quiet` ile sade çıktı.
 
 ## Derleme ve test
 
@@ -12,6 +24,106 @@ Gereksinim: .NET SDK 10.0.404 (`global.json` ile sabitlenmiştir).
 dotnet build -warnaserror
 dotnet test
 ```
+
+### Native AOT yayını
+
+```
+dotnet publish src/BoltFetch.Cli -c Release -r win-x64
+```
+
+Çıktı: `src/BoltFetch.Cli/bin/Release/net10.0/win-x64/publish/boltfetch.exe`.
+Native AOT için MSVC bağlayıcısı (Visual Studio "Desktop development with C++" iş yükü) gerekir. `vswhere.exe` PATH'te
+değilse `C:\Program Files (x86)\Microsoft Visual Studio\Installer` dizinini PATH'e ekleyin.
+
+## Kullanım
+
+```
+boltfetch download <url> [-o yol] [-c 8] [-H "Ad: Değer"]... [-b cookie] [--sha256 HEX | --hash [sha256:|sha512:]HEX]
+                         [--http 1|2|3] [--max-speed 500K|10M|1.5MB] [--keep-headers-on-redirect]
+                         [--force-resume] [--no-resume] [--overwrite] [--quiet] [--verbose]
+boltfetch resume   <url> [-o yol] [ağ/aktarım seçenekleri]
+boltfetch probe    <url> [-H ...] [-b ...] [--http ...] [--keep-headers-on-redirect]
+boltfetch benchmark <url> [-n 8] [--runs 3] [--tools boltfetch,aria2c,curl]
+```
+
+### download
+
+```
+boltfetch download https://example.com/big.iso -o D:\Indirilenler\ -c 16
+boltfetch download https://example.com/a.zip --sha256 3f2a... --max-speed 5M
+boltfetch download https://api.example.com/f -H "Authorization: Bearer TOKEN" -o f.bin
+```
+
+`-o` bir dizinse (sonu `\` ya da `/`, ya da var olan dizin) dosya adı sunucudan (temizlenerek) alınır. Hedef doluysa
+`ad (1).uzantı` seçilir; `--overwrite` üzerine yazar. `--max-speed` birimleri 1024 tabanlıdır (K = 1024).
+Ctrl+C ilk basışta tamponları yazıp journal'ı bırakarak duraklatır ve devam komutunu yazar; ikinci basış zorla çıkar.
+
+### resume
+
+```
+boltfetch resume https://example.com/big.iso -o D:\Indirilenler\big.iso
+```
+
+Devam edilecek journal yoksa hata verir (çıkış kodu 7). Güvenilir doğrulayıcı yoksa `--force-resume` gerekir.
+
+### probe
+
+```
+boltfetch probe https://example.com/big.iso
+```
+
+Nihai URL, boyut, Range desteği, ETag (güçlü/zayıf), Last-Modified, Date, `If-Range` için kullanılacak doğrulayıcı,
+resume güvenliği, Content-Encoding, dosya adı, HTTP sürümü ve yönlendirmede başlıkların korunup korunmadığını tablo olarak yazar.
+
+### benchmark
+
+```
+boltfetch benchmark https://example.com/100MB.bin -n 8 --runs 3
+```
+
+BoltFetch (süreç içi), `aria2c -x N -s N -k1M` ve tek bağlantılı `curl` karşılaştırılır. Önce 1 ısınma turu yapılır
+(ölçüme dahil değil), her turda araç sırası karıştırılır, çıktılar `%TEMP%\BoltFetchBench\{guid}` altına yazılır; her tur
+sonunda boyut + SHA-256 tüm araçlar arasında karşılaştırılır (uyuşmazlık tabloda belirtilir) ve dosyalar silinir.
+PATH'te bulunmayan araç tabloda "bulunamadı" olarak görünür. Hız MiB/s (1 MiB = 1.048.576 bayt) cinsindendir.
+
+## Güvenlik davranışları
+
+- **Yönlendirmede başlık düşürme:** Farklı host, farklı port ya da https→http yönlendirmesinde `-H` başlıklarının
+  tamamı (`Authorization`, `X-Api-Key` vb.) ve `-b` cookie'si düşürülür. `--keep-headers-on-redirect` bu davranışı bilinçli olarak
+  kapatır (https→http düşürmede bile korur; kendi sorumluluğunuzdadır). `303` her zaman `GET` ile izlenir.
+- **If-Range ve 60 sn kuralı:** Güçlü ETag varsa `If-Range` ile kullanılır; zayıf ETag (`W/"..."`) asla kullanılmaz.
+  ETag yoksa `Last-Modified` yalnızca `Date - Last-Modified >= 60 sn` ise güçlü sayılır. Aksi halde otomatik resume reddedilir
+  (çıkış kodu 7); `--force-resume` ile zorlanabilir ve uyarı yazılır.
+- **Hash:** `--sha256`/`--hash` verilirse indirme bitince dosya doğrulanır; uyuşmazlıkta `.part` ve journal silinir, dosya
+  nihai ada taşınmaz (çıkış kodu 6). `--sha256` ve `--hash` birlikte verilemez.
+- **Dosya adı:** `Content-Disposition` ve URL'den gelen ad temizlenir (`..`, mutlak yol, `CON`/`NUL` vb., geçersiz karakterler).
+- **İçerik kodlaması:** `Content-Encoding` `identity` değilse bayt aralıkları güvenilir olmadığından indirme reddedilir.
+
+## Çıkış kodları
+
+| Kod | Anlam | Karşılık gelen hatalar |
+|-----|-------|------------------------|
+| 0 | Başarı | |
+| 1 | Beklenmeyen hata | `Unknown` ve sınıflandırılamayan istisnalar (`--verbose` ile ayrıntı) |
+| 2 | Kullanım hatası | Geçersiz seçenek/URL/başlık, `InvalidHash`, `Http3NotSupported` |
+| 3 | Ağ / HTTP | `HttpStatus`, `TooManyRedirects`, `InvalidRedirect`, `RangeNotHonored`, `ContentEncodingNotIdentity`, `RetriesExhausted`, `ProbeTimeout`, `HttpRequestException` |
+| 4 | Uzak dosya değişti | `RemoteFileChanged` |
+| 5 | Disk / dosya sistemi | `InsufficientDiskSpace`, `FileTooLargeForFileSystem`, `DiskFull`, `DiskWriteFailed`, `UnsafePath`, G/Ç ve erişim hataları |
+| 6 | Hash uyuşmazlığı | `HashMismatch` |
+| 7 | Resume mümkün değil / güvenli değil | `ResumeNotSafe`, `NothingToResume`, `CorruptJournal` |
+| 8 | Hedef meşgul | `DownloadInProgress` (aynı hedefte başka süreç) |
+| 130 | İptal (Ctrl+C) | |
+
+Hata mesajları tek satır Türkçe özet (+ gerekirse "İpucu") şeklindedir; yığın izi yalnızca `--verbose` ile yazılır.
+
+## Sınırlamalar
+
+- HTTP/2 ve HTTP/3 yolları yalnızca kodla doğrulanmıştır; test sunucusu HTTP/1.1 konuşur (gerçek bir sunucuda `probe`
+  H2'yi gösterir, H3 bu makinede MsQuic yok diye denenememiştir). `--http 3` QUIC yoksa anlaşılır bir hata ile (kod 2) durur.
+- Canlı ilerleme çubuğu yalnızca etkileşimli konsolda çizilir; yönlendirilmiş çıktıda sade satırlar yazılır.
+- `Content-Encoding: gzip` gibi kodlanmış yanıtlar desteklenmez.
+- Windows odaklıdır (sparse dosya, uzun yol desteği); Linux/macOS denenmemiştir.
+- `benchmark` yalnızca PATH'te bulunan `aria2c` ve `curl` ile çalışır; hiçbir şey kurmaz.
 
 ## Lisans
 

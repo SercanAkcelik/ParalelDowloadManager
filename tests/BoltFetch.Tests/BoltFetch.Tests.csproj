@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\BoltFetch.Core\BoltFetch.Core.csproj" />
+    <ProjectReference Include="..\..\src\BoltFetch.Cli\BoltFetch.Cli.csproj" />
   </ItemGroup>
 
   <ItemGroup>

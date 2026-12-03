@@ -4,7 +4,7 @@ using BoltFetch.Models;
 namespace BoltFetch.Engine;
 
 /// <summary>G3: resume/If-Range için hangi doğrulayıcıya güvenilebileceğini belirler.</summary>
-internal static class ResumeValidator
+public static class ResumeValidator
 {
     /// <summary>Last-Modified, Date'ten en az bu kadar eskiyse güçlü sayılır (RFC 9110 §8.8.2.2).</summary>
     public static readonly TimeSpan MinLastModifiedAge = TimeSpan.FromSeconds(60);
