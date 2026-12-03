@@ -10,7 +10,7 @@ Her fazın genel kabul şartı: `dotnet build -warnaserror` temiz, `dotnet test`
 |-----|------|-------|
 | 1 | SDK, çözüm iskeleti, Kestrel test sunucusu | ✅ Onaylandı |
 | 2 | Probe, RedirectPolicy, FilenameSanitizer, Range doğrulama | ✅ Onaylandı |
-| 3 | Storage: RandomAccessFileWriter, boş alan/FAT32/sparse | ⏳ Bekliyor |
+| 3 | Storage: RandomAccessFileWriter, boş alan/FAT32/sparse | ✅ Onaylandı |
 | 4 | Work-stealing motoru: SegmentManager, SegmentWorker, TokenBucket, watchdog | ⏳ Bekliyor |
 | 5 | ResumeJournal, If-Range, SHA-256, Ctrl+C | ⏳ Bekliyor |
 | 6 | CLI (System.CommandLine + Spectre), benchmark, Native AOT publish | ⏳ Bekliyor |

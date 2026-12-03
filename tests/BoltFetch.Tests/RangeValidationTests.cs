@@ -215,7 +215,9 @@ public class RangeValidationTests
 
         Assert.StartsWith("/signed/", r.FinalUri.AbsolutePath, StringComparison.Ordinal);
         Assert.Equal(server.Options.Size, r.TotalBytes);
-        Assert.Equal(r.FinalUri.Segments[^1], r.FileName);
+        // İmzalı CDN URL'sinin son segmenti (token) değil, orijinal istek URL'sinin adı kullanılır.
+        Assert.Equal("file", r.FileName);
+        Assert.NotEqual(r.FinalUri.Segments[^1], r.FileName);
     }
 
     [Fact]

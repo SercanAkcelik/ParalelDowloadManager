@@ -17,10 +17,10 @@ public static class FilenameSanitizer
     };
 
     /// <summary>
-    /// Öncelik: Content-Disposition <c>filename*</c> (RFC 5987) → <c>filename</c> → URL yolunun son segmenti → "download".
+    /// Öncelik: Content-Disposition <c>filename*</c> (RFC 5987) → <c>filename</c> → orijinal istek URL'sinin son segmenti (varsa ve anlamlıysa) → nihai URL'nin son segmenti → "download".
     /// Sonuç her zaman <see cref="Sanitize"/>'dan geçmiştir.
     /// </summary>
-    public static string Resolve(string? contentDisposition, Uri uri)
+    public static string Resolve(string? contentDisposition, Uri uri, Uri? originalUri = null)
     {
         ArgumentNullException.ThrowIfNull(uri);
         var (star, plain) = ParseContentDisposition(contentDisposition);
@@ -37,23 +37,34 @@ public static class FilenameSanitizer
             }
         }
 
-        var segment = uri.AbsolutePath.Split('/').LastOrDefault(static s => s.Length > 0);
-        if (segment is not null)
-        {
-            string decoded;
-            try
-            {
-                decoded = Uri.UnescapeDataString(segment);
-            }
-            catch (UriFormatException)
-            {
-                decoded = segment;
-            }
+        return LastSegmentName(originalUri) ?? LastSegmentName(uri) ?? DefaultName;
+    }
 
-            return Sanitize(decoded);
+    private static string? LastSegmentName(Uri? uri)
+    {
+        if (uri is null)
+        {
+            return null;
         }
 
-        return DefaultName;
+        var segment = uri.AbsolutePath.Split('/').LastOrDefault(static s => s.Length > 0);
+        if (segment is null)
+        {
+            return null;
+        }
+
+        string decoded;
+        try
+        {
+            decoded = Uri.UnescapeDataString(segment);
+        }
+        catch (UriFormatException)
+        {
+            decoded = segment;
+        }
+
+        var cleaned = Sanitize(decoded);
+        return cleaned == DefaultName && decoded.Trim() != DefaultName ? null : cleaned;
     }
 
     /// <summary>Tek bir adı güvenli hâle getirir (dizin bileşeni içermez, boş dönmez, ≤255 karakter).</summary>

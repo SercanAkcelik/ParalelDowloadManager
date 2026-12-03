@@ -30,6 +30,15 @@ public enum BoltFetchErrorCode
 
     /// <summary>Uzak dosya indirme sırasında değişti (toplam boyut farklı).</summary>
     RemoteFileChanged,
+
+    /// <summary>Hedef sürücüde yeterli boş alan yok (ön kontrol).</summary>
+    InsufficientDiskSpace,
+
+    /// <summary>Dosya, hedef dosya sisteminin (örn. FAT32) tek dosya boyut sınırını aşıyor.</summary>
+    FileTooLargeForFileSystem,
+
+    /// <summary>Yazma sırasında disk doldu (ERROR_DISK_FULL / ENOSPC).</summary>
+    DiskFull,
 }
 
 public sealed class BoltFetchException : Exception

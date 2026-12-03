@@ -150,7 +150,7 @@ public sealed class HttpProbe(HttpMessageInvoker client)
             weak,
             content.LastModified,
             response.Headers.Date,
-            FilenameSanitizer.Resolve(disposition, redirected.FinalUri),
+            FilenameSanitizer.Resolve(disposition, redirected.FinalUri, request.Uri),
             encoding,
             response.Version);
     }
