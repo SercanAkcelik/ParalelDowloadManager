@@ -4,10 +4,10 @@ namespace BoltFetch.Tests.TestServer;
 public sealed class MockServerOptions
 {
     /// <summary>İçerik üretim seed'i.</summary>
-    public int Seed { get; init; } = 42;
+    public int Seed { get; set; } = 42;
 
     /// <summary>İçeriğin bayt cinsinden boyutu.</summary>
-    public long Size { get; init; } = 256 * 1024;
+    public long Size { get; set; } = 256 * 1024;
 
     /// <summary>Accept-Ranges: bytes başlığı gönderilsin mi (Range işlenmesini de açar).</summary>
     public bool AcceptRanges { get; init; } = true;
@@ -16,13 +16,13 @@ public sealed class MockServerOptions
     public bool IgnoreRange { get; init; }
 
     /// <summary>ETag değeri (tırnaklı, ör. "\"v1\""). null ise ETag gönderilmez.</summary>
-    public string? ETag { get; init; } = "\"mock-etag-v1\"";
+    public string? ETag { get; set; } = "\"mock-etag-v1\"";
 
     /// <summary>true ise ETag başına W/ eklenir (zayıf ETag).</summary>
     public bool WeakETag { get; init; }
 
     /// <summary>Last-Modified değeri. null ise gönderilmez.</summary>
-    public DateTimeOffset? LastModified { get; init; } = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    public DateTimeOffset? LastModified { get; set; } = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     /// <summary>
     /// Doluysa Date başlığı = LastModified + bu değer olur (Date - Last-Modified farkı ayarlanır).
@@ -52,7 +52,7 @@ public sealed class MockServerOptions
     public int ExpiredStatusCode { get; init; } = 403;
 
     /// <summary>Doluysa gövde bu hızla (bayt/sn) akıtılır.</summary>
-    public int? BytesPerSecond { get; init; }
+    public int? BytesPerSecond { get; set; }
 
     /// <summary>Doluysa gövdenin bu kadar baytından sonra bağlantı abort edilir.</summary>
     public long? DropAfterBytes { get; init; }
@@ -87,4 +87,7 @@ public sealed class MockServerOptions
 
     /// <summary>Doluysa /file'a gelen bu sayıdan sonraki istekler başlık göndermeden asılı kalır (re-probe zaman aşımı testi).</summary>
     public int? HangFileRequestsAfter { get; init; }
+
+    /// <summary>true ise If-Range hiçbir zaman eşleşmez: Range'li istek tam 200 yanıt alır (doğrulayıcı probe'dan sonra değişti simülasyonu).</summary>
+    public bool IfRangeAlwaysMismatch { get; set; }
 }

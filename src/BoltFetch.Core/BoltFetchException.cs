@@ -45,6 +45,27 @@ public enum BoltFetchErrorCode
 
     /// <summary>Hedef dosyaya yazma sırasında (disk dolu dışında) G/Ç hatası.</summary>
     DiskWriteFailed,
+
+    /// <summary>İlk probe (sunucu keşfi) <c>ProbeTimeout</c> içinde yanıtlanmadı.</summary>
+    ProbeTimeout,
+
+    /// <summary>Aynı hedef için başka bir indirme (süreç) zaten çalışıyor; kilit alınamadı.</summary>
+    DownloadInProgress,
+
+    /// <summary>Doğrulayıcı (güçlü ETag / yeterince eski Last-Modified) yok; otomatik resume güvenli değil (--force-resume gerekir).</summary>
+    ResumeNotSafe,
+
+    /// <summary>İndirilen dosyanın özeti beklenen değerle uyuşmuyor.</summary>
+    HashMismatch,
+
+    /// <summary>Beklenen hash değeri geçersiz biçimde (uzunluk/hex/algoritma).</summary>
+    InvalidHash,
+
+    /// <summary>Resume istendi (ResumeMode.Required) ama devam edilecek journal/.part yok.</summary>
+    NothingToResume,
+
+    /// <summary>Journal (.idm.meta) bozuk, sürümü desteklenmiyor ya da .part ile tutarsız.</summary>
+    CorruptJournal,
 }
 
 public sealed class BoltFetchException : Exception

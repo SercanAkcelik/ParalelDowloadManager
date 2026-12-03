@@ -8,6 +8,19 @@ public enum HttpVersionPreference
     Http3 = 3,
 }
 
+/// <summary>Var olan journal/.part ile devam etme politikası.</summary>
+public enum ResumeMode
+{
+    /// <summary>Eşleşen journal ve .part varsa devam edilir, yoksa baştan başlanır.</summary>
+    Auto = 0,
+
+    /// <summary>Var olan .part/journal silinip baştan başlanır.</summary>
+    Never,
+
+    /// <summary>Devam edilecek journal yoksa hata (CLI <c>resume</c> komutu).</summary>
+    Required,
+}
+
 /// <summary>Bir indirmenin kullanıcı girdileri.</summary>
 public sealed class DownloadRequest
 {
@@ -41,7 +54,22 @@ public sealed class DownloadRequest
     /// <summary>Beklenen SHA-256 (hex); null = doğrulama yok.</summary>
     public string? ExpectedSha256 { get; init; }
 
+    /// <summary>
+    /// Beklenen özet: <c>sha256:HEX</c>, <c>sha512:HEX</c> ya da yalnız hex (64 hane = SHA-256, 128 hane = SHA-512).
+    /// <see cref="ExpectedSha256"/> ile birlikte verilemez.
+    /// </summary>
+    public string? ExpectedHash { get; init; }
+
+    /// <summary>true ise beklenen değer verilmese de tamamlanan dosyanın SHA-256 değeri hesaplanır (büyük dosyada maliyetli).</summary>
+    public bool ComputeHash { get; init; }
+
+    /// <summary>
+    /// Doğrulayıcı olmadan (güçlü ETag / yeterince eski Last-Modified yok) resume'a yine de izin verir (G3);
+    /// uyarı <see cref="DownloadResult.Warnings"/> içine yazılır.
+    /// </summary>
     public bool ForceResume { get; init; }
+
+    public ResumeMode ResumeMode { get; init; } = ResumeMode.Auto;
 
     /// <summary>
     /// false (varsayılan): hedef ad doluysa "ad (1).uzantı", "ad (2).uzantı"... ile benzersiz ad seçilir, mevcut dosyaya dokunulmaz.

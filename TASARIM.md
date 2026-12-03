@@ -94,7 +94,7 @@ C:\dev\BoltFetch\
 - ETag yok/zayıfsa `Last-Modified` yalnızca `Date - Last-Modified >= 60s` ise güçlü sayılır. Aksi halde otomatik resume yok; kullanıcı uyarılır (`--force-resume`).
 
 ### G4. Eşzamanlı kilit ve uzun yollar
-- `.part` ve `.idm.meta` `FileShare.None` ile açılır/tutulur.
+- `.part` writer tarafından `FileShare.None` ile tutulur; eşzamanlı başlatma kilidi ayrı `{final}.part.lock` dosyasıdır (`FileShare.None` + `DeleteOnClose`). `.idm.meta` atomik değiştirme (tmp + `File.Move`) ile yazıldığı için açık tutulmaz.
 - `app.manifest` içinde `longPathAware=true` + `\?\` normalleştirme yardımcısı.
 
 ## 4. Araçlar, CLI ve Benchmark

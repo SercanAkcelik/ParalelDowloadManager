@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using BoltFetch.Models;
+using BoltFetch.Security;
 using BoltFetch.Storage;
 using BoltFetch.Telemetry;
 using BoltFetch.Throttling;
@@ -8,12 +9,10 @@ namespace BoltFetch.Engine;
 
 /// <summary>
 /// Orkestrasyon: probe → hedef yol → .part → segmentler/worker'lar (work-stealing) → boyut kontrolü → atomik taşıma.
-/// Resume/journal/hash Faz 5'te <see cref="IDownloadStateSink"/> ve segment yöneticisi üzerinden araya girer.
+/// Resume/journal (<see cref="ResumeJournal"/>), If-Range ve hash doğrulaması bu akışa dahildir.
 /// </summary>
 public sealed class DownloadEngine(DownloadEngineOptions? options = null)
 {
-    private const string PartSuffix = ".part";
-
     private readonly DownloadEngineOptions _options = options ?? new DownloadEngineOptions();
 
     public async Task<DownloadResult> DownloadAsync(
@@ -21,12 +20,13 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfLessThan(request.Connections, 1);
+        var expectedHash = ParseExpectedHash(request); // ağa çıkmadan önce hatalı girdiyi yakala
         var time = _options.TimeProvider;
         var startTimestamp = time.GetTimestamp();
 
         using var invoker = new HttpMessageInvoker(ConnectionFactory.CreateHandler(request), disposeHandler: true);
         var probe = new HttpProbe(invoker);
-        var info = await probe.ProbeAsync(request, cancellationToken).ConfigureAwait(false);
+        var info = await ProbeWithTimeoutAsync(probe, request, cancellationToken).ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(info.ContentEncoding)
             && !string.Equals(info.ContentEncoding.Trim(), "identity", StringComparison.OrdinalIgnoreCase))
@@ -38,17 +38,89 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
 
         var total = info.TotalBytes;
         var rangeMode = info.SupportsRanges && total is > 0;
-        var finalPath = ChooseFinalPath(request, info.FileName);
-        var partPath = finalPath + PartSuffix;
+        var finalPath = SelectTarget(request, info.FileName);
+        var partPath = ResumeJournal.PartPathFor(finalPath);
+        var warnings = new List<string>();
 
-        var writer = RandomAccessFileWriter.Open(partPath, total ?? 0, driveInfo: _options.DriveInfo);
+        // Kilit sırası: önce journal kilidi, sonra .part yazıcısı; bırakma ters sırada.
+        using var journal = ResumeJournal.Acquire(finalPath, _options.TimeProvider);
+        var resume = PrepareResume(request, info, rangeMode, finalPath, journal, warnings);
+
+        RandomAccessFileWriter writer;
+        long existingPartLength = resume is null ? 0 : new FileInfo(partPath).Length;
+        writer = RandomAccessFileWriter.Open(partPath, total ?? 0, existingPartLength, _options.DriveInfo);
         try
         {
-            var result = await RunAsync(request, info, probe, writer, total, rangeMode, progress, startTimestamp, cancellationToken)
-                .ConfigureAwait(false);
-            await writer.DisposeAsync().ConfigureAwait(false); // taşımadan önce kilit/handle bırakılır
+            SegmentManager manager;
+            ResumeValidatorKind kind;
+            string? ifRange;
+            if (resume is not null)
+            {
+                manager = SegmentManager.FromSnapshot(resume.Segments, _options.MinSplitBytes);
+                kind = resume.ValidatorKind;
+                ifRange = ResumeValidator.IfRangeValue(kind, resume.ETag, resume.LastModified);
+            }
+            else
+            {
+                manager = rangeMode
+                    ? SegmentManager.CreateInitial(total!.Value, request.Connections, _options.MinSplitBytes)
+                    : SegmentManager.CreateSingle(total);
+                kind = ResumeValidator.Classify(info, time);
+                ifRange = ResumeValidator.IfRangeValue(kind, info.ETag, info.LastModified);
+            }
+
+            if (rangeMode)
+            {
+                var meta = resume ?? new DownloadMetadata
+                {
+                    Url = request.Uri.AbsoluteUri,
+                    FinalUrl = info.FinalUri.AbsoluteUri,
+                    TotalBytes = total!.Value,
+                    ETag = info.ETag,
+                    IsWeakETag = info.IsWeakETag,
+                    LastModified = info.LastModified,
+                    Date = info.Date,
+                    ValidatorKind = kind,
+                    FileName = Path.GetFileName(finalPath),
+                };
+                journal.Begin(meta, manager.Snapshot());
+            }
+
+            var sink = new CompositeStateSink(journal, _options.StateSink);
+            var result = await RunAsync(
+                request, info, probe, writer, manager, sink, total, rangeMode, ifRange, resume is not null,
+                progress, startTimestamp, cancellationToken).ConfigureAwait(false);
+            await writer.DisposeAsync().ConfigureAwait(false); // doğrulama/taşıma öncesi kilit/handle bırakılır
+
+            string? hashHex = null;
+            string? hashAlgorithm = null;
+            if (expectedHash is { } expected || request.ComputeHash)
+            {
+                var kindToUse = expectedHash?.Kind ?? HashKind.Sha256;
+                hashHex = await HashVerifier.ComputeHexAsync(partPath, kindToUse, null, cancellationToken).ConfigureAwait(false);
+                hashAlgorithm = kindToUse == HashKind.Sha256 ? "sha256" : "sha512";
+                if (expectedHash is { } exp && !string.Equals(exp.Hex, hashHex, StringComparison.Ordinal))
+                {
+                    // Bozuk veri resume edilmemeli: .part ve journal silinir, nihai ada taşınmaz.
+                    journal.Delete();
+                    ResumeJournal.DiscardFiles(finalPath, includePart: true);
+                    throw new BoltFetchException(
+                        BoltFetchErrorCode.HashMismatch,
+                        $"{hashAlgorithm.ToUpperInvariant()} uyuşmuyor: beklenen {exp.Hex}, hesaplanan {hashHex}. Dosya taşınmadı ve geçici dosyalar silindi.");
+                }
+            }
+
             var movedTo = MoveToFinal(partPath, finalPath, request.OverwriteExisting);
-            return result with { FilePath = movedTo };
+            journal.Delete(); // yalnız nihai dosya yerine taşındıktan SONRA
+            return result with
+            {
+                FilePath = movedTo,
+                Resumed = resume is not null,
+                Sha256Hex = hashAlgorithm == "sha256" ? hashHex : null,
+                Hash = hashHex,
+                HashAlgorithm = hashAlgorithm,
+                Warnings = warnings,
+            };
         }
         finally
         {
@@ -56,21 +128,171 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         }
     }
 
+    private static ExpectedHash? ParseExpectedHash(DownloadRequest request)
+    {
+        if (request.ExpectedHash is not null && request.ExpectedSha256 is not null)
+        {
+            throw new ArgumentException("ExpectedHash ve ExpectedSha256 birlikte verilemez.", nameof(request));
+        }
+
+        if (request.ExpectedSha256 is { } sha256)
+        {
+            return HashVerifier.Parse(sha256, HashKind.Sha256);
+        }
+
+        return request.ExpectedHash is { } any ? HashVerifier.Parse(any) : null;
+    }
+
+    /// <summary>
+    /// Kilit altında journal durumunu değerlendirir. Devam edilecekse doğrulanmış meta'yı döndürür; baştan başlanacaksa
+    /// eski artıkları temizler ve null döndürür. Uyuşmazlıklar <see cref="BoltFetchException"/> olur (RemoteFileChanged → journal silinir).
+    /// </summary>
+    private DownloadMetadata? PrepareResume(
+        DownloadRequest request, ProbeResult info, bool rangeMode, string finalPath, ResumeJournal journal, List<string> warnings)
+    {
+        var partPath = ResumeJournal.PartPathFor(finalPath);
+        var mode = request.ResumeMode;
+
+        if (mode == ResumeMode.Never)
+        {
+            ResumeJournal.DiscardFiles(finalPath, includePart: true);
+            return null;
+        }
+
+        var (status, meta) = ResumeJournal.TryLoad(finalPath); // kilit altında yeniden oku (yarış)
+        if (status == JournalLoadStatus.Ok && !string.Equals(meta!.Url, request.Uri.AbsoluteUri, StringComparison.Ordinal))
+        {
+            // Yalnız OverwriteExisting ile aynı hedefe farklı bir indirme gelirse buraya düşer.
+            status = JournalLoadStatus.Missing;
+            meta = null;
+        }
+
+        switch (status)
+        {
+            case JournalLoadStatus.Missing:
+                if (mode == ResumeMode.Required)
+                {
+                    throw new BoltFetchException(BoltFetchErrorCode.NothingToResume, $"'{finalPath}' için devam edilecek indirme (journal) bulunamadı.");
+                }
+
+                ResumeJournal.DiscardFiles(finalPath, includePart: true); // sahipsiz .part güvenilmez
+                return null;
+
+            case JournalLoadStatus.Corrupt:
+                if (mode == ResumeMode.Required)
+                {
+                    throw new BoltFetchException(
+                        BoltFetchErrorCode.CorruptJournal, $"Journal bozuk ({ResumeJournal.MetaPathFor(finalPath)}); güvenli devam edilemiyor.");
+                }
+
+                warnings.Add("Journal bozuktu; yarım dosya güvenilmediği için indirme baştan başlatıldı.");
+                ResumeJournal.DiscardFiles(finalPath, includePart: true);
+                return null;
+        }
+
+        // Journal yapısal olarak sağlam: .part ile tutarlı mı?
+        long partLength = -1;
+        if (File.Exists(PathHelper.ToLongPath(partPath)))
+        {
+            partLength = new FileInfo(PathHelper.ToLongPath(partPath)).Length;
+        }
+
+        if (partLength != meta!.TotalBytes)
+        {
+            var reason = partLength < 0 ? ".part dosyası yok" : $".part boyutu ({partLength}) journal'daki toplamla ({meta.TotalBytes}) uyuşmuyor";
+            if (mode == ResumeMode.Required)
+            {
+                throw new BoltFetchException(
+                    partLength < 0 ? BoltFetchErrorCode.NothingToResume : BoltFetchErrorCode.CorruptJournal,
+                    $"Devam edilemiyor: {reason}.");
+            }
+
+            warnings.Add($"Journal ile .part tutarsız ({reason}); indirme baştan başlatıldı.");
+            ResumeJournal.DiscardFiles(finalPath, includePart: true);
+            return null;
+        }
+
+        if (!rangeMode)
+        {
+            throw new BoltFetchException(
+                BoltFetchErrorCode.RangeNotHonored, "Sunucu artık bayt aralığı (Range) desteklediğini bildirmiyor; devam edilemiyor.");
+        }
+
+        if (info.TotalBytes != meta.TotalBytes)
+        {
+            Invalidate("toplam boyut değişti");
+        }
+
+        switch (meta.ValidatorKind)
+        {
+            case ResumeValidatorKind.StrongETag:
+                if (!string.Equals(info.ETag, meta.ETag, StringComparison.Ordinal))
+                {
+                    Invalidate("ETag değişti");
+                }
+
+                break;
+            case ResumeValidatorKind.LastModified:
+                if (info.LastModified != meta.LastModified)
+                {
+                    Invalidate("Last-Modified değişti");
+                }
+
+                break;
+            default:
+                if (!request.ForceResume)
+                {
+                    throw new BoltFetchException(
+                        BoltFetchErrorCode.ResumeNotSafe,
+                        "Sunucu güvenilir bir doğrulayıcı sunmuyor (güçlü ETag yok; Last-Modified yok ya da Date'ten 60 sn'den yeni). "
+                        + "Dosyanın değişmediği doğrulanamadığı için otomatik devam edilmedi; yine de devam etmek için ForceResume (--force-resume) kullanın.");
+                }
+
+                warnings.Add("Doğrulayıcı olmadan zorla devam edildi: dosyanın bu arada değişmediği doğrulanamadı; sonucun özetini kontrol edin.");
+                break;
+        }
+
+        return meta;
+
+        void Invalidate(string why)
+        {
+            journal.Delete();
+            ResumeJournal.DiscardFiles(finalPath, includePart: false); // .part bırakılır; journal olmadan bir daha devam edilmez
+            throw new BoltFetchException(
+                BoltFetchErrorCode.RemoteFileChanged,
+                $"Uzak dosya devam edilen indirmeden sonra değişti ({why}); journal geçersiz kılındı. İndirmeyi baştan başlatın.");
+        }
+    }
+
+    private async Task<ProbeResult> ProbeWithTimeoutAsync(HttpProbe probe, DownloadRequest request, CancellationToken ct)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(_options.ProbeTimeout);
+        try
+        {
+            return await probe.ProbeAsync(request, timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        {
+            throw new BoltFetchException(
+                BoltFetchErrorCode.ProbeTimeout,
+                $"Sunucu {_options.ProbeTimeout.TotalSeconds:0.#} sn içinde yanıt vermedi (ilk probe).");
+        }
+    }
+
     private async Task<DownloadResult> RunAsync(
         DownloadRequest request, ProbeResult info, HttpProbe probe, RandomAccessFileWriter writer,
-        long? total, bool rangeMode, IProgress<DownloadProgress>? progress, long startTimestamp, CancellationToken ct)
+        SegmentManager manager, IDownloadStateSink sink, long? total, bool rangeMode, string? ifRange, bool resumed,
+        IProgress<DownloadProgress>? progress, long startTimestamp, CancellationToken ct)
     {
         var time = _options.TimeProvider;
         var connections = rangeMode ? request.Connections : 1;
-        var manager = rangeMode
-            ? SegmentManager.CreateInitial(total!.Value, connections, _options.MinSplitBytes)
-            : SegmentManager.CreateSingle(total);
         manager.ConnectionCostFactor = _options.ConnectionCostFactor;
 
         var refresher = new UrlRefresher(info, token => probe.ProbeAsync(request, token), _options.ProbeTimeout);
         var speed = new SpeedTracker(TimeSpan.FromSeconds(5), time);
         var bucket = SharedTokenBucket.Create(request.MaxBytesPerSecond, time);
-        var session = new DownloadSession(request, _options, probe, refresher, writer, manager, bucket, speed, total, rangeMode);
+        var session = new DownloadSession(request, _options, probe, refresher, writer, manager, bucket, speed, total, rangeMode, ifRange, resumed);
         var watchdog = new WorkerWatchdog(_options, maxSpeedActive: bucket is not null);
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -112,7 +334,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         }
 
         using var monitorCts = new CancellationTokenSource();
-        var monitor = MonitorAsync(session, activities, watchdog, progress, Fail, monitorCts.Token);
+        var monitor = MonitorAsync(session, activities, watchdog, sink, progress, Fail, monitorCts.Token);
 
         await Task.WhenAll(workerTasks).ConfigureAwait(false);
         await monitorCts.CancelAsync().ConfigureAwait(false);
@@ -148,7 +370,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         try
         {
             // Yalnız diske yazılmış ofsetleri içerir (K1); K4: Failed + RemoteFileChanged journal'ı geçersiz kılmalıdır.
-            await _options.StateSink.SnapshotAsync(manager.Snapshot(), outcome, errorCode, CancellationToken.None).ConfigureAwait(false);
+            await sink.SnapshotAsync(manager.Snapshot(), outcome, errorCode, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -182,7 +404,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
     }
 
     private async Task MonitorAsync(
-        DownloadSession session, WorkerActivity[] activities, WorkerWatchdog watchdog,
+        DownloadSession session, WorkerActivity[] activities, WorkerWatchdog watchdog, IDownloadStateSink sink,
         IProgress<DownloadProgress>? progress, Action<Exception> fail, CancellationToken stop)
     {
         var time = _options.TimeProvider;
@@ -242,7 +464,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                 {
                     lastSnapshot = now;
                     await session.Writer.FlushAsync(stop).ConfigureAwait(false); // journal'a girecek ofsetler diskte olsun
-                    await _options.StateSink.SnapshotAsync(session.Manager.Snapshot(), DownloadOutcome.Periodic, null, stop).ConfigureAwait(false);
+                    await sink.SnapshotAsync(session.Manager.Snapshot(), DownloadOutcome.Periodic, null, stop).ConfigureAwait(false);
                 }
             }
         }
@@ -282,30 +504,80 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         progress.Report(new DownloadProgress(total, persisted, received, bps, final ? TimeSpan.Zero : eta, connections, summary));
     }
 
-    private static string ChooseFinalPath(DownloadRequest request, string fileName)
+    /// <summary>
+    /// Hedef yolu seçer. Aday adlar sırayla denenir ("ad.ext", "ad (1).ext", ...): aynı URL'ye ait (ya da bozuk) bir journal'ı
+    /// olan aday → resume için bu aday seçilir (çakışma çözümü resume ile tutarlı kalır); başka indirmenin journal'ı olan ya da
+    /// dolu aday atlanır; boş aday yeni indirme için seçilir. OverwriteExisting yalnız temel adayı dener.
+    /// </summary>
+    private static string SelectTarget(DownloadRequest request, string fileName)
     {
-        string path;
-        var output = request.OutputPath;
-        if (string.IsNullOrWhiteSpace(output))
+        var basePath = ResolveBasePath(request, fileName);
+        foreach (var candidate in Candidates(basePath, request.OverwriteExisting))
         {
-            path = PathHelper.CombineSafe(Directory.GetCurrentDirectory(), fileName);
-        }
-        else if (Directory.Exists(output) || output.EndsWith('/') || output.EndsWith('\\'))
-        {
-            Directory.CreateDirectory(output);
-            path = PathHelper.CombineSafe(output, fileName);
-        }
-        else
-        {
-            path = Path.GetFullPath(output);
-            var parent = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(parent))
+            var (status, meta) = ResumeJournal.TryLoad(candidate);
+            switch (status)
             {
-                Directory.CreateDirectory(parent);
+                case JournalLoadStatus.Corrupt:
+                    return candidate;
+                case JournalLoadStatus.Ok:
+                    if (request.OverwriteExisting || string.Equals(meta!.Url, request.Uri.AbsoluteUri, StringComparison.Ordinal))
+                    {
+                        return candidate;
+                    }
+
+                    continue;
+                default:
+                    if (request.OverwriteExisting || !(File.Exists(PathHelper.ToLongPath(candidate)) || Directory.Exists(PathHelper.ToLongPath(candidate))))
+                    {
+                        return candidate;
+                    }
+
+                    continue;
             }
         }
 
-        return request.OverwriteExisting ? path : UniquePath(path);
+        throw new BoltFetchException(BoltFetchErrorCode.UnsafePath, $"'{basePath}' için benzersiz ad bulunamadı.");
+    }
+
+    private static IEnumerable<string> Candidates(string basePath, bool overwrite)
+    {
+        yield return basePath;
+        if (overwrite)
+        {
+            yield break;
+        }
+
+        var dir = Path.GetDirectoryName(basePath) ?? string.Empty;
+        var name = Path.GetFileNameWithoutExtension(basePath);
+        var ext = Path.GetExtension(basePath);
+        for (var i = 1; i < 10_000; i++)
+        {
+            yield return Path.Combine(dir, $"{name} ({i}){ext}");
+        }
+    }
+
+    private static string ResolveBasePath(DownloadRequest request, string fileName)
+    {
+        var output = request.OutputPath;
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return PathHelper.CombineSafe(Directory.GetCurrentDirectory(), fileName);
+        }
+
+        if (Directory.Exists(output) || output.EndsWith('/') || output.EndsWith('\\'))
+        {
+            Directory.CreateDirectory(output);
+            return PathHelper.CombineSafe(output, fileName);
+        }
+
+        var path = Path.GetFullPath(output);
+        var parent = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(parent))
+        {
+            Directory.CreateDirectory(parent);
+        }
+
+        return path;
     }
 
     /// <summary>"ad.ext" doluysa "ad (1).ext", "ad (2).ext"... (mevcut dosyaya dokunulmaz).</summary>

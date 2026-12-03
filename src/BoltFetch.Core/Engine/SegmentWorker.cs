@@ -196,7 +196,8 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             session.RangeMode ? (start, end - 1) : null,
             url.Uri,
             url.HeadersKept,
-            token).ConfigureAwait(false);
+            token,
+            session.RangeMode ? session.IfRange : null).ConfigureAwait(false);
         session.RecordConnectOverhead(_time.GetElapsedTime(sent));
 
         var response = redirected.Response;
@@ -334,7 +335,15 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             switch (RangeResponseValidator.Validate(response, start, end, session.TotalBytes))
             {
                 case RangeValidationResult.Ok:
+                    session.MarkRangeHonored();
                     return;
+                case RangeValidationResult.NotPartial
+                    when status == HttpStatusCode.OK && session.IfRange is not null && (session.Resumed || session.RangeHonored):
+                    // G3: sunucunun Range desteği biliniyor ve If-Range gönderildi; tam 200 = doğrulayıcı eşleşmedi = dosya değişti.
+                    // (Range desteği hiç görülmediyse 200 "Range yok sayıldı"dır, aşağıdaki RangeNotHonored.)
+                    throw new BoltFetchException(
+                        BoltFetchErrorCode.RemoteFileChanged,
+                        "Sunucu If-Range doğrulayıcısını reddetti (tam 200 döndü): uzak dosya indirme/duraklatma sırasında değişti.", status);
                 case RangeValidationResult.NotPartial:
                     throw new BoltFetchException(
                         BoltFetchErrorCode.RangeNotHonored,

@@ -16,8 +16,12 @@ internal sealed class DownloadSession(
     SharedTokenBucket? bucket,
     SpeedTracker speed,
     long? totalBytes,
-    bool rangeMode)
+    bool rangeMode,
+    string? ifRange,
+    bool resumed)
 {
+    private int _rangeHonored;
+
     private readonly Lock _ttfbGate = new();
     private double _ttfbSeconds;
     private int _retries;
@@ -45,6 +49,17 @@ internal sealed class DownloadSession(
 
     /// <summary>true: Range'li bölünebilir indirme; false: tek bağlantı, Range'siz sıralı GET.</summary>
     public bool RangeMode { get; } = rangeMode;
+
+    /// <summary>Segment GET'lerine eklenen If-Range değeri (güçlü ETag ya da HTTP-date); null = gönderilmez (G3).</summary>
+    public string? IfRange { get; } = ifRange;
+
+    /// <summary>Bu indirme bir journal'dan devam ediyor (önceki koşuda sunucunun Range desteği görüldü).</summary>
+    public bool Resumed { get; } = resumed;
+
+    /// <summary>Bu oturumda en az bir geçerli 206 görüldü: sunucu Range'i dikkate alıyor.</summary>
+    public bool RangeHonored => Volatile.Read(ref _rangeHonored) != 0;
+
+    public void MarkRangeHonored() => Volatile.Write(ref _rangeHonored, 1);
 
     public int Retries => Volatile.Read(ref _retries);
 

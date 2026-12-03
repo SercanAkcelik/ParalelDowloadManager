@@ -39,3 +39,14 @@ public sealed class NullDownloadStateSink : IDownloadStateSink
         IReadOnlyList<SegmentRecord> segments, DownloadOutcome outcome, BoltFetchErrorCode? errorCode, CancellationToken cancellationToken) =>
         ValueTask.CompletedTask;
 }
+
+/// <summary>Anlık görüntüyü sırayla birden çok sink'e iletir (journal + kullanıcı sink'i).</summary>
+internal sealed class CompositeStateSink(IDownloadStateSink first, IDownloadStateSink second) : IDownloadStateSink
+{
+    public async ValueTask SnapshotAsync(
+        IReadOnlyList<SegmentRecord> segments, DownloadOutcome outcome, BoltFetchErrorCode? errorCode, CancellationToken cancellationToken)
+    {
+        await first.SnapshotAsync(segments, outcome, errorCode, cancellationToken).ConfigureAwait(false);
+        await second.SnapshotAsync(segments, outcome, errorCode, cancellationToken).ConfigureAwait(false);
+    }
+}

@@ -26,6 +26,15 @@ public sealed record DownloadResult(
     /// <summary>403/410 sonrası gerçekten yapılan re-probe sayısı (eşzamanlı istekler tek probe'a indirgenir).</summary>
     public int ReProbeCount { get; init; }
 
+    /// <summary>Hesaplanan özet (hex, küçük harf); hesaplanmadıysa null.</summary>
+    public string? Hash { get; init; }
+
+    /// <summary>"sha256" ya da "sha512"; <see cref="Hash"/> null ise null.</summary>
+    public string? HashAlgorithm { get; init; }
+
+    /// <summary>Kullanıcıya gösterilecek uyarılar (ör. zorla resume, bozuk journal nedeniyle baştan başlama).</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+
     public double AverageBytesPerSecond =>
         Elapsed.TotalSeconds > 0 ? TotalBytes / Elapsed.TotalSeconds : 0;
 }

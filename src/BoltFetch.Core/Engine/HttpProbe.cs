@@ -175,10 +175,11 @@ public sealed class HttpProbe(HttpMessageInvoker client)
     /// Önceden çözülmüş nihai URL'den (probe'un <see cref="ProbeResult.FinalUri"/> değeri) başlar. <paramref name="keepHeaders"/>
     /// probe zincirinde başlıkların korunup korunmadığını taşır (<see cref="ProbeResult.FinalHeadersKept"/>);
     /// böylece cross-host sonrası düşen başlıklar worker isteklerinde geri gelmez (G1).
+    /// <paramref name="ifRange"/> doluysa ve <paramref name="range"/> verilmişse If-Range başlığı eklenir (G3).
     /// </summary>
     public async Task<RedirectedResponse> SendFollowingRedirectsAsync(
         DownloadRequest request, HttpMethod method, (long From, long ToInclusive)? range,
-        Uri startUri, bool keepHeaders, CancellationToken cancellationToken)
+        Uri startUri, bool keepHeaders, CancellationToken cancellationToken, string? ifRange = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(startUri);
@@ -205,6 +206,11 @@ public sealed class HttpProbe(HttpMessageInvoker client)
             if (range is { } r)
             {
                 message.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(r.From, r.ToInclusive);
+                if (ifRange is not null)
+                {
+                    // Range gibi her yönlendirme adımında korunur (G3); yalnız Range'li isteklerde anlamlıdır.
+                    message.Headers.TryAddWithoutValidation("If-Range", ifRange);
+                }
             }
 
             var response = await client.SendAsync(message, cancellationToken).ConfigureAwait(false);

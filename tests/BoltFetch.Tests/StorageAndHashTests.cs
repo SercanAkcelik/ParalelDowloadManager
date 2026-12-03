@@ -1,3 +1,7 @@
+using System.Security.Cryptography;
+using BoltFetch.Engine;
+using BoltFetch.Models;
+using BoltFetch.Security;
 using BoltFetch.Storage;
 using BoltFetch.Tests.TestServer;
 
@@ -207,6 +211,195 @@ public sealed class StorageAndHashTests : IDisposable
         public void Flush() { }
 
         public void Dispose() { }
+    }
+
+    // ---- Hash doğrulama ----
+
+    private const string EmptySha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    private DownloadRequest HashReq(MockDownloadServer server, string? sha256 = null, string? hash = null, bool compute = false) =>
+        new()
+        {
+            Uri = server.FileUri,
+            Connections = 4,
+            OutputPath = P("out.bin"),
+            HttpVersion = HttpVersionPreference.Http11,
+            ExpectedSha256 = sha256,
+            ExpectedHash = hash,
+            ComputeHash = compute,
+        };
+
+    private static DownloadEngine HashEngine() => new(new DownloadEngineOptions
+    {
+        MinSplitBytes = 64 * 1024,
+        ConnectionCostFactor = 0,
+        ProgressInterval = TimeSpan.FromMilliseconds(50),
+        SnapshotInterval = TimeSpan.FromMilliseconds(100),
+    });
+
+    private void AssertNoHashLeftovers()
+    {
+        Assert.False(File.Exists(P("out.bin.part")));
+        Assert.False(File.Exists(ResumeJournal.MetaPathFor(P("out.bin"))));
+        Assert.False(File.Exists(ResumeJournal.LockPathFor(P("out.bin"))));
+    }
+
+    [Fact]
+    public async Task Hash_CorrectSha256_FileIsMoved_AndHashReported()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions { Size = 2_500_000 });
+
+        var result = await HashEngine().DownloadAsync(HashReq(server, sha256: server.ExpectedSha256Hex));
+
+        Assert.Equal(P("out.bin"), result.FilePath);
+        Assert.True(File.Exists(P("out.bin")));
+        Assert.Equal(server.ExpectedSha256Hex, result.Sha256Hex);
+        Assert.Equal("sha256", result.HashAlgorithm);
+        AssertNoHashLeftovers();
+    }
+
+    [Fact]
+    public async Task Hash_WrongSha256_FailsWithHashMismatch_NoFinalFile_PartAndMetaDeleted()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions { Size = 1_000_000 });
+
+        var ex = await Assert.ThrowsAsync<BoltFetchException>(() =>
+            HashEngine().DownloadAsync(HashReq(server, sha256: new string('0', 64))));
+
+        Assert.Equal(BoltFetchErrorCode.HashMismatch, ex.Code);
+        Assert.False(File.Exists(P("out.bin")));
+        AssertNoHashLeftovers();
+    }
+
+    [Theory]
+    [InlineData("upper")]
+    [InlineData("prefix")]
+    [InlineData("prefix-upper")]
+    public async Task Hash_UppercaseHexAndPrefix_AreAccepted(string style)
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions { Size = 300_000 });
+        var hex = server.ExpectedSha256Hex;
+        var value = style switch
+        {
+            "upper" => hex.ToUpperInvariant(),
+            "prefix" => "sha256:" + hex,
+            _ => "SHA256:" + hex.ToUpperInvariant(),
+        };
+
+        var result = await HashEngine().DownloadAsync(HashReq(server, hash: value));
+
+        Assert.True(File.Exists(P("out.bin")));
+        Assert.Equal(hex, result.Hash);
+    }
+
+    [Fact]
+    public async Task Hash_Sha512_CorrectAndWrong()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions { Size = 700_000 });
+        var sha512 = Convert.ToHexString(SHA512.HashData(DeterministicContent.Create(server.Options.Seed, server.Options.Size))).ToLowerInvariant();
+
+        var ex = await Assert.ThrowsAsync<BoltFetchException>(() => HashEngine().DownloadAsync(HashReq(server, hash: new string('a', 128))));
+        Assert.Equal(BoltFetchErrorCode.HashMismatch, ex.Code);
+        Assert.False(File.Exists(P("out.bin")));
+        AssertNoHashLeftovers();
+
+        var result = await HashEngine().DownloadAsync(HashReq(server, hash: "sha512:" + sha512));
+        Assert.Equal("sha512", result.HashAlgorithm);
+        Assert.Equal(sha512, result.Hash);
+        Assert.Null(result.Sha256Hex);
+        Assert.True(File.Exists(P("out.bin")));
+    }
+
+    [Fact]
+    public async Task Hash_EmptyFile_MatchesWellKnownDigest()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions { Size = 0 });
+
+        var result = await HashEngine().DownloadAsync(HashReq(server, sha256: EmptySha256));
+
+        Assert.Equal(0, new FileInfo(P("out.bin")).Length);
+        Assert.Equal(EmptySha256, result.Hash);
+    }
+
+    [Fact]
+    public async Task Hash_ComputeHashFlag_ComputesWithoutExpectation_DefaultDoesNot()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions { Size = 200_000 });
+
+        var plain = await HashEngine().DownloadAsync(HashReq(server));
+        Assert.Null(plain.Hash);
+        Assert.Null(plain.Sha256Hex);
+        File.Delete(P("out.bin"));
+
+        var computed = await HashEngine().DownloadAsync(HashReq(server, compute: true));
+        Assert.Equal(server.ExpectedSha256Hex, computed.Sha256Hex);
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("zz")]
+    [InlineData("md5:d41d8cd98f00b204e9800998ecf8427e")]
+    public async Task Hash_InvalidExpectedValue_FailsBeforeAnyRequest(string value)
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions { Size = 1000 });
+
+        var ex = await Assert.ThrowsAsync<BoltFetchException>(() => HashEngine().DownloadAsync(HashReq(server, hash: value)));
+
+        Assert.Equal(BoltFetchErrorCode.InvalidHash, ex.Code);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public void HashVerifier_TryParse_Rules()
+    {
+        var hex = new string('A', 64);
+        Assert.True(HashVerifier.TryParse(hex, null, out var e) && e.Kind == HashKind.Sha256 && e.Hex == new string('a', 64));
+        Assert.True(HashVerifier.TryParse("sha256:" + hex, null, out _));
+        Assert.True(HashVerifier.TryParse(new string('b', 128), null, out e) && e.Kind == HashKind.Sha512);
+        Assert.True(HashVerifier.TryParse(hex, HashKind.Sha256, out _));
+        Assert.False(HashVerifier.TryParse(hex, HashKind.Sha512, out _));
+        Assert.False(HashVerifier.TryParse("sha512:" + hex, null, out _)); // uzunluk algoritmayla uyuşmuyor
+        Assert.False(HashVerifier.TryParse("sha256:" + hex, HashKind.Sha512, out _));
+        Assert.False(HashVerifier.TryParse(new string('g', 64), null, out _));
+        Assert.False(HashVerifier.TryParse("", null, out _));
+        Assert.False(HashVerifier.TryParse(null, null, out _));
+    }
+
+    [Fact]
+    public async Task HashVerifier_StreamsLargeFile_ReportsProgress_AndHonorsCancellation()
+    {
+        var path = P("big.bin");
+        var data = DeterministicContent.Create(7, 3_500_000); // 1 MiB tamponun katı değil
+        await File.WriteAllBytesAsync(path, data);
+        var progress = new List<long>();
+
+        var sha256 = await HashVerifier.ComputeHexAsync(path, HashKind.Sha256, new ListProgress(progress));
+        var sha512 = await HashVerifier.ComputeHexAsync(path, HashKind.Sha512);
+
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant(), sha256);
+        Assert.Equal(Convert.ToHexString(SHA512.HashData(data)).ToLowerInvariant(), sha512);
+        Assert.Equal(data.Length, progress[^1]);
+        Assert.True(progress.Count >= 3);
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => HashVerifier.ComputeHexAsync(path, HashKind.Sha256, null, cts.Token));
+    }
+
+    [Fact]
+    public async Task HashVerifier_EmptyFile()
+    {
+        var path = P("empty.bin");
+        await File.WriteAllBytesAsync(path, []);
+        Assert.Equal(EmptySha256, await HashVerifier.ComputeHexAsync(path, HashKind.Sha256));
+        var (matches, actual) = await HashVerifier.VerifyAsync(path, HashVerifier.Parse(EmptySha256.ToUpperInvariant()));
+        Assert.True(matches);
+        Assert.Equal(EmptySha256, actual);
+    }
+
+    private sealed class ListProgress(List<long> list) : IProgress<long>
+    {
+        public void Report(long value) => list.Add(value);
     }
 
     // ---- Dosya adı önceliği ----

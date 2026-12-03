@@ -47,6 +47,6 @@ public sealed class DownloadEngineOptions
     /// <summary>Disk bilgisi sağlayıcısı (test için); null = sistem.</summary>
     public IDriveInfoProvider? DriveInfo { get; init; }
 
-    /// <summary>Faz 5 journal'ı için genişletme noktası; varsayılan no-op.</summary>
+    /// <summary>Ek durum alıcısı (ör. test/telemetri); ResumeJournal her zaman motor tarafından ayrıca çağrılır. Varsayılan no-op.</summary>
     public IDownloadStateSink StateSink { get; init; } = NullDownloadStateSink.Instance;
 }

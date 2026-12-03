@@ -352,7 +352,8 @@ public sealed class MockDownloadServer : IAsyncDisposable
         var status = StatusCodes.Status200OK;
 
         if (!isHead && Options.AcceptRanges && !Options.IgnoreRange
-            && request.Headers.TryGetValue("Range", out var rangeHeader))
+            && request.Headers.TryGetValue("Range", out var rangeHeader)
+            && IfRangeMatches(request))
         {
             switch (ParseRange(rangeHeader.ToString(), entity.Length, out var a, out var b))
             {
@@ -463,6 +464,38 @@ public sealed class MockDownloadServer : IAsyncDisposable
         {
             // İstemci tarafı kopma.
         }
+    }
+
+    /// <summary>
+    /// RFC 9110 If-Range: başlık yoksa Range işlenir. ETag ise güçlü karşılaştırma (zayıf ETag asla eşleşmez);
+    /// tarih ise Last-Modified ile tam eşitlik. Eşleşmezse Range yok sayılır (tam 200).
+    /// </summary>
+    private bool IfRangeMatches(HttpRequest request)
+    {
+        if (!request.Headers.TryGetValue("If-Range", out var raw) || raw.Count == 0)
+        {
+            return true;
+        }
+
+        if (Options.IfRangeAlwaysMismatch)
+        {
+            return false;
+        }
+
+        var value = raw.ToString().Trim();
+        if (value.StartsWith('"'))
+        {
+            return Options.ETag is { } etag && !Options.WeakETag && string.Equals(value, etag, StringComparison.Ordinal);
+        }
+
+        if (value.StartsWith("W/", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return Options.LastModified is { } lm
+            && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)
+            && date.ToUnixTimeSeconds() == lm.ToUnixTimeSeconds();
     }
 
     /// <summary>Tek aralıklı "bytes=a-b", "bytes=a-" ve "bytes=-n" biçimlerini ayrıştırır.</summary>

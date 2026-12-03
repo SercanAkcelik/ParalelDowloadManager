@@ -231,6 +231,30 @@ public sealed class DownloadEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task InitialProbe_ToHangingServer_FailsWithProbeTimeout()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions { HangFileRequestsAfter = 0 });
+
+        var task = new DownloadEngine(Opts(probeTimeout: TimeSpan.FromMilliseconds(300))).DownloadAsync(Req(server, 2));
+
+        var ex = await Assert.ThrowsAsync<BoltFetchException>(() => task.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Equal(BoltFetchErrorCode.ProbeTimeout, ex.Code);
+        Assert.False(File.Exists(Out()));
+        Assert.False(File.Exists(Out() + ".part"));
+    }
+
+    [Fact]
+    public async Task InitialProbe_UserCancellation_IsNotReportedAsTimeout()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions { HangFileRequestsAfter = 0 });
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+        var task = new DownloadEngine(Opts(probeTimeout: TimeSpan.FromSeconds(30))).DownloadAsync(Req(server, 2), cancellationToken: cts.Token);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task.WaitAsync(TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
     public async Task LowMaxSpeed_WithManyWorkers_IsNotMistakenForStall()
     {
         await using var server = await MockDownloadServer.StartAsync(new MockServerOptions { Size = 80_000 });
