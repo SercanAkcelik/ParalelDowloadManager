@@ -170,15 +170,30 @@ Durum değerleri: ⏳ Bekliyor · 🔨 Uygulamada · 🔍 İncelemede · ✅ Ona
 - Kaydırıcıyla bağlantı değişince paneldeki aktif bağlantı sayısı izliyor; hız sınırı açılınca toplam hız düşüyor (elle + ekran görüntüsü).
 - Ayarlar yeniden açılışta korunuyor; `settings.json`'da proxy parolası düz metin değil.
 
-## Faz 11 — Windows entegrasyonu
+## Faz 11 — Windows entegrasyonu (11a + 11b)
+Kullanım limiti nedeniyle ikiye bölündü (2026-12-04).
+
+### Faz 11a — Tek örnek + `--add` 🔨
 **Yapılacaklar**
-- Tek örnek: adlı `Mutex` + named pipe; ikinci başlatma `BoltFetch.Desktop.exe --add URL [--start]` argümanlarını ilk örneğe iletip çıkar (Faz 13 için temel). Pipe yalnız aynı kullanıcıya açık (ACL).
+- **Core `BoltFetch.Core/Ipc/`** (saf, test edilebilir; JSON kullanılırsa source-gen context — Core AOT kuralı):
+  - `CommandLineRequest.Parse(string[] args)`: argümansız → `Show`; `--add URL [--start]` → `Add(url, start)`; başka her şey → hata (bilinmeyen bayrak, eksik/çift URL).
+  - URL doğrulama (tek yer, hem argümanda hem pipe'ta): mutlak URI, şema yalnız `http`/`https`, userinfo yok (Faz 8 kuralı), uzunluk ≤ 4096.
+  - Mesaj: `{ v: 1, kind: "show" | "add", url?, start }` — **yalnız** url ve start (klasör/ad yok; bu pipe Faz 13 tarayıcı girişi olacak). Çerçeve: 4 bayt little-endian uzunluk + UTF-8 gövde, sert sınır 8 KiB; okuma `Stream` üzerinden (MemoryStream ile test edilebilir). Yanıt: 1 bayt (0 = kabul, 1 = red).
+  - `SingleInstancePipeServer` / `Client` (`[SupportedOSPlatform("windows")]`): pipe adı kullanıcı SID'i + oturum kimliği içerir (`BoltFetch.Desktop.{SID}.{SessionId}`). Sunucu `NamedPipeServerStreamAcl.Create` + `PipeSecurity`: allow yalnız geçerli kullanıcı SID'i, `NETWORK` deny; `PipeOptions.FirstPipeInstance` (çömelme koruması); bağlantılar sırayla işlenir, bağlantı başı okuma zaman aşımı (~2 sn) — sessiz istemci sonraki `--add`'leri kilitlemez; geçersiz/büyük mesaj → red yanıtı, sunucu dinlemeye devam eder. İstemci `PipeOptions.CurrentUserOnly` (sunucu sahibi aynı kullanıcı mı doğrular). Sunucu tarafında `CurrentUserOnly` ile özel `PipeSecurity` birleşimi davranışı denenerek seçilir, varsayım yapılmaz.
+- **Desktop `App.OnStartup`**: tek örnek denetimi **her şeyden önce** (`SettingsStore`/`DownloadManager` kurulmadan — ikinci örnek `queue.json`'a asla dokunmaz). Argüman ayrıştırma hatası → kısa MessageBox + `Shutdown(2)`. `Mutex` adı `Local\BoltFetch.Desktop.{SID}`, süreç ömrü boyunca statik alanda tutulur. Mutex alınamazsa: istemci `AllowSetForegroundWindow(GetNamedPipeServerProcessId)` çağırıp mesajı gönderir, `Shutdown(0)` (red → `Shutdown(3)`). Pipe henüz/artık dinlemiyorsa (ilk örnek açılıyor/kapanıyor) ~3 sn yeniden dener, sonra hata gösterip çıkar; **asla devralmaz**.
+- İlk örnek: mesaj UI iş parçacığına taşınır; pencere küçültülmüşse geri getirilir, öne alınır. `add` + `start=false` → Ekle penceresi URL dolu açılır; `start=true` → varsayılan ayarlarla doğrudan Core ekleme yolundan (tekrar denetimi, mevcut doğrulama) kuyruğa eklenip başlatılır. Bir diyalog açıksa istekler sıraya alınır, sırayla gösterilir. İlk örneğin kendisi `--add` ile açıldıysa da aynı yol işler. Kapanışta (`DisposeAsync`) sunucu durdurulur.
+**Kabul**
+- İkinci örnek `--add URL` ile çağrılınca URL ilk pencerede (Ekle penceresinde) görünüyor, ikinci süreç 0 ile çıkıyor; `--start` ile öğe doğrudan kuyrukta. `--add ftp://…` ve bozuk URL → sıfır olmayan çıkış, ilk pencerede bir şey yok (gerçek iki süreçle, Opus elle/ekranla).
+- Core birim testleri: argüman ayrıştırma; geçersiz JSON, kesik uzunluk öneki, 8 KiB üstü mesaj, bilinmeyen `v`/`kind`, http/https dışı şema, userinfo'lu URL reddediliyor. Windows'a özel pipe testleri: gidiş-dönüş; büyük mesaj/sessiz istemci sonrası sunucu geçerli mesajı hâlâ kabul ediyor; canlı sunucunun DACL'i okunuyor → allow girdisi yalnız geçerli kullanıcı SID'i (Everyone/Users/Network allow yok).
+- `dotnet build -warnaserror` temiz, mevcut 438 test + yeniler yeşil, Core'da AOT/trim uyarısı yok.
+
+### Faz 11b — Tepsi, bildirim, pano, sürükle-bırak, Windows ile başlat
+**Yapılacaklar**
 - Sistem tepsisi simgesi (WinForms `NotifyIcon` mı küçük bir kütüphane mi — Opus faz başında seçer): küçült → tepsi, menü (Göster, Hepsini duraklat, Çıkış), tamamlanma/hata bildirimi.
 - Pano izleme (varsayılan kapalı): http/https URL kopyalanınca "eklensin mi?" bildirimi.
 - Sürükle-bırak: URL metni / `.url` kısayolu bırakılınca ekle penceresi açılır.
 - "Windows ile başlat" (varsayılan kapalı, HKCU Run).
 **Kabul**
-- İkinci örnek `--add` ile çağrılınca URL ilk pencerede görünüyor, ikinci süreç çıkıyor.
 - Pano izleme kapalıyken hiç bildirim yok; açıkken yalnız URL'de.
 - Tepside iken indirme tamamlanınca bildirim; "Çıkış" temiz duraklatıp kaydediyor.
 
@@ -222,4 +237,5 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - Gerçek sunucu bulguları: GitHub ✅; Hetzner 429 → uyarlamalı sınır + resume ile ✅; OVH ~37 MiB sonra IP'yi tamamen kesiyor (curl dahil) — istemci sorunu değil.
 - Küçük açıklar: (1) herkes stall olduğunda hata mesajı "sunucu yanıt vermeyi kesti, sonra `resume`" gibi daha açık olsun; (2) aria2c ile benchmark yapılmadı; (3) bozuk journal'lı adaylar `ad (1)`'e geçildiği için diskte artık dosya kalabilir.
 - Küçük açıklar (1) ve (3) Faz 7'ye alındı; (2) aria2c benchmark'ı açık kalıyor.
-- **Sıradaki (güncelleme 2026-12-04):** "Arayüz Fazları" (7–13) eklendi. WPF onaylandı. Faz 7 (`2a5c2f0`), Faz 8 (`82f59e4`), Faz 9 (`12ea74f`) ve Faz 10 (`1452623`) onaylandı, 438 test. **Sıradaki iş: Faz 11** (tek örnek, tepsi, pano, `--add`) → `uygulayici`; Faz 9/10 notlarındaki Faz 11 maddelerine bak.
+- **Sıradaki (güncelleme 2026-12-04):** "Arayüz Fazları" (7–13) eklendi. WPF onaylandı. Faz 7 (`2a5c2f0`), Faz 8 (`82f59e4`), Faz 9 (`12ea74f`) ve Faz 10 (`1452623`) onaylandı, 438 test. **Sıradaki iş: Faz 11** (tek örnek, tepsi, pano, `--add`) → `uygulayici`; Faz 9/10 notlarındaki Faz 11 maddelerine bak. Faz 11, 11a (tek örnek + `--add`, 🔨 sürüyor) ve 11b olarak bölündü.
+- **Kaldığı yer (2026-12-04, kullanım limiti %92 → durduruldu):** Faz 11a kodu **çalışma ağacında, commit edilmedi** (`uygulayici`): yeni `src/BoltFetch.Core/Ipc/` (`CommandLineRequest.cs`, `IpcProtocol.cs`, `SingleInstancePipe.cs`), `src/BoltFetch.Desktop/Services/Win32.cs`, `tests/BoltFetch.Tests/IpcTests.cs`; değişen `App.xaml.cs`, `MainViewModel.cs`. Uygulayıcı raporu: build `-warnaserror` 0 uyarı, 480/480 test (438 + 42). `inceleyici` REVİZE (küçük) → notlar **REVIEW.md "Faz 11a (revize 1)"** (çalışma ağacında, commit edilmedi): 3 düzeltme (pipe sunucu döngüsü OCE dışı istisnada ölüyor; OCE'de `next` sızıyor; Mutex `UnauthorizedAccessException`) + kuyruk üst sınırı + nit'ler. Opus iki süreç denemesi geçti (ayrıntı REVIEW.md). **Kalan:** REVIEW.md 1–8'i `uygulayici`ya ver → `git diff` ile kontrol → build + test → kısa iki süreç denemesi tekrarı (`%LOCALAPPDATA%\BoltFetch` deneme öncesi yoksa sonra sil) → commit (kod + REVIEW.md kapanışı) → 11a ✅, Faz 11a notu (madde 8 dahil) → **Sıradaki: Faz 11b**.
