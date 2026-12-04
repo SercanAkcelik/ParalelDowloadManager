@@ -19,7 +19,7 @@ Her fazın genel kabul şartı: `dotnet build -warnaserror` temiz, `dotnet test`
 | 9 | WPF iskeleti: ana pencere, liste, URL ekleme | ✅ Onaylandı (`12ea74f`) |
 | 10 | Ayrıntı paneli, ayarlar, hata eşleme | ✅ Onaylandı (`1452623`) |
 | 11 | Windows entegrasyonu: tek örnek, tepsi, pano, `--add` | ✅ Onaylandı (11a `feb17f1`, 11b `ce91e87`) |
-| 12 | Paketleme ve uçtan uca arayüz kontrolü | ⏳ Bekliyor |
+| 12 | Paketleme ve uçtan uca arayüz kontrolü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README) | 🔨 12a uygulamada |
 | 13 | (Opsiyonel, ayrı karar) Tarayıcı yakalama: uzantı + native messaging | ⏳ Karar bekliyor |
 
 Durum değerleri: ⏳ Bekliyor · 🔨 Uygulamada · 🔍 İncelemede · ✅ Onaylandı (commit hash ile)
@@ -207,6 +207,26 @@ Kullanım limiti nedeniyle ikiye bölündü (2026-12-04).
 - Temiz klondan build + test + iki publish (CLI AOT, Desktop single-file) uyarısız.
 - Uçtan uca listedeki her madde sonucuyla PLAN.md'ye yazılır.
 
+Faz 12 üç alt adıma bölündü. Her biri tek başına incelenip commit edilir ve güvenli bir durma noktasıdır.
+
+### Faz 12a — Paketleme 🔨
+- Desktop için publish profili (`Properties/PublishProfiles/win-x64.pubxml`): Release, win-x64, self-contained, `PublishSingleFile=true`, `IncludeNativeLibrariesForSelfExtract=true`, trim yok, ReadyToRun isteğe bağlı (boyut/süre ölçülüp notlanır).
+- Sürüm bilgisi: `Directory.Build.props`'ta tek `Version` (ör. `1.0.0`); exe dosya özelliklerinde Ürün/Şirket/Telif/Sürüm görünür. Uygulama simgesi (`.ico`, 16/32/48/256) hem exe'ye (`ApplicationIcon`) hem pencere/tepsiye bağlanır (tepsi şu an hangi simgeyi kullanıyorsa onunla tutarlı).
+- `build/publish.ps1`: temiz `publish/` altına CLI (Native AOT) + Desktop (single-file) yayınlar, çıktı boyutlarını ve SHA-256'yı yazar. `-warnaserror` ile.
+- **Kabul:** `dotnet build -warnaserror` 0 uyarı, `dotnet test` yeşil; script iki publish'i 0 uyarıyla bitirir; tek `BoltFetch.exe` (yanında yalnız isteğe bağlı .pdb) başka klasöre kopyalanınca .NET kurulumu gerektirmeden açılır; dosya özelliklerinde sürüm görünür.
+
+### Faz 12b — Uçtan uca otomatik kontroller + küçük düzeltmeler ⏳
+- Yayınlanmış exe ile (Debug değil) yerel test sunucusuna karşı: ekle → indir → duraklat/devam → kapat-aç → devam → hash eşit; ayar kalıcılığı; `--add` ikinci örnek; `--minimized`.
+- Gerçek sunucular (GitHub büyük dosya, Hetzner speed test, 429 dönen sunucu varsa) CLI + Desktop ile; sonuç PLAN.md'ye.
+- Bulunan küçük hatalar bu adımda düzeltilir; büyükleri "Sonraya"ya yazılır.
+- **Kabul:** her madde sonucuyla PLAN.md'de; testler yeşil, 0 uyarı. Test sonrası HKCU Run ve `%LOCALAPPDATA%\BoltFetch` eski haline döner.
+
+### Faz 12c — Ekran/elle kontroller + README ⏳
+- Ekranda: gerçek %150/%175 ölçek (sistem ayarı yalnız kullanıcı onayıyla ya da kullanıcı kendisi değiştirir), gerçek fareyle sürükle-bırak (`.url`, tarayıcı bağlantısı, metin), tepsi balonunun görünmesi ve Bildirim Merkezi'nden tıklama, menünün dışarı tıklayınca kapanması, Explorer yeniden başlatılınca simge, gerçek oturum açılışında Run.
+- Ekranda doğrulanamayanlar için kullanıcıya kısa kontrol listesi (`docs/kontrol-listesi.md`).
+- README'ye arayüz bölümü: kurulum (tek exe), ekran görüntüsü, ayarlar, dosya konumları (`%LOCALAPPDATA%\BoltFetch`), tepsi/pano/`--add`/`--minimized`, kaldırma (Run değeri + veri klasörü).
+- **Kabul:** her madde sonucuyla (doğrulandı / kullanıcı listesine) PLAN.md'de; "Kaldığı yer": proje tamam, Faz 13 opsiyonel.
+
 ## Faz 13 — (Opsiyonel) Tarayıcı yakalama
 - Chrome/Edge MV3 uzantısı + native messaging host (Faz 11'deki pipe'a iletir). Ayrı karar: kapsam, mağaza yayını, güvenlik (hangi sitelerin cookie'si aktarılır). Faz 12 sonrası ayrıca planlanır.
 
@@ -275,3 +295,4 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - **Sıradaki (güncelleme 2026-12-04):** "Arayüz Fazları" (7–13) eklendi. WPF onaylandı. Faz 7 (`2a5c2f0`), Faz 8 (`82f59e4`), Faz 9 (`12ea74f`) ve Faz 10 (`1452623`) onaylandı, 438 test. **Sıradaki iş: Faz 11** (tek örnek, tepsi, pano, `--add`) → `uygulayici`; Faz 9/10 notlarındaki Faz 11 maddelerine bak. Faz 11, 11a (tek örnek + `--add`, ✅)  ve 11b olarak bölündü.
 - **Kaldığı yer (2026-12-04):** Faz 11a onaylandı ✅ (1 revize turu; 482 test; ayrıntı Faz 11a notu). **Sıradaki: Faz 11b** (tepsi, bildirim, pano izleme, sürükle-bırak, Windows ile başlat) → `uygulayici`; faz başında tepsi için WinForms `NotifyIcon` mı küçük bir kütüphane mi kararı verilir.
 - **Kaldığı yer (2026-12-04):** Faz 11b onaylandı ✅ (`ce91e87`; 1 revize turu; 526 test; ayrıntı Faz 11b notu). Faz 11 tamam. **Sıradaki: Faz 12** (paketleme ve uçtan uca kontrol) → `uygulayici`. Faz 9/10/11a/11b notlarındaki "doğrulanamayan" maddeler (gerçek %150/%175 ölçek, sürükle-bırak, balonun görünmesi, Explorer yeniden başlatma, Run ile oturum açılışı) Faz 12 uçtan uca listesine eklenmeli. Push yapılmadı.
+- **Kaldığı yer (2026-12-04):** Faz 12 alt adımlara bölündü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README). **Sıradaki: 12a** → `uygulayici`.
