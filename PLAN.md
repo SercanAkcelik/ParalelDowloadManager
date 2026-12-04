@@ -14,6 +14,13 @@ Her fazın genel kabul şartı: `dotnet build -warnaserror` temiz, `dotnet test`
 | 4 | Work-stealing motoru: SegmentManager, SegmentWorker, TokenBucket, watchdog | ✅ Onaylandı |
 | 5 | ResumeJournal, If-Range, SHA-256, Ctrl+C | ✅ Onaylandı |
 | 6 | CLI (System.CommandLine + Spectre), benchmark, Native AOT publish | ✅ Onaylandı |
+| 7 | Motor: canlı denetim (bağlantı/hız), dış kova, erken hedef yolu, proxy, açıklar | ⏳ Bekliyor |
+| 8 | Core kuyruk yöneticisi (`DownloadManager`), kalıcılık, host bütçesi | ⏳ Bekliyor |
+| 9 | WPF iskeleti: ana pencere, liste, URL ekleme | ⏳ Bekliyor |
+| 10 | Ayrıntı paneli, ayarlar, hata eşleme | ⏳ Bekliyor |
+| 11 | Windows entegrasyonu: tek örnek, tepsi, pano, `--add` | ⏳ Bekliyor |
+| 12 | Paketleme ve uçtan uca arayüz kontrolü | ⏳ Bekliyor |
+| 13 | (Opsiyonel, ayrı karar) Tarayıcı yakalama: uzantı + native messaging | ⏳ Karar bekliyor |
 
 Durum değerleri: ⏳ Bekliyor · 🔨 Uygulamada · 🔍 İncelemede · ✅ Onaylandı (commit hash ile)
 
@@ -91,6 +98,104 @@ Durum değerleri: ⏳ Bekliyor · 🔨 Uygulamada · 🔍 İncelemede · ✅ Ona
 
 ---
 
+# Arayüz Fazları (7–13)
+
+**Kararlar**
+- Teknoloji: **WPF** (`net10.0-windows`, yalnız Windows), MVVM için `CommunityToolkit.Mvvm` (source generator). ✅ Kullanıcı onayladı (2026-12-04). Faz 7–8 arayüz teknolojisinden bağımsızdır; karar değişirse yalnız 9–12 yeniden yazılır.
+- Katmanlar: indirme ve kuyruk mantığı **BoltFetch.Core**'da kalır (AOT/trim uyumlu, CLI de kullanabilir, mevcut `net10.0` test projesinde test edilir). `src/BoltFetch.Desktop` yalnız görünüm + ince ViewModel'ler; iş kuralı içermez. Ayrı `net10.0-windows` test projesi şimdilik yok.
+- Kabul kuralı ayrımı: "trim/AOT analizörü uyarısı yok" kuralı **yalnız Core** için geçerli (WPF trim/AOT desteklemez). Desktop için: `-warnaserror` temiz, self-contained tek dosya publish.
+- Arayüz kabulü: elle kontrol listesi + Opus'un ekran görüntüsüyle doğrulaması (UI birim testi yazılmaz).
+- Duraklat = iptal + journal (motora ayrı "pause" ilkeli eklenmez). Devam = aynı istek + aynı hedef yol ile `ResumeMode.Auto`.
+
+## Faz 7 — Motor: arayüz için denetim noktaları
+**Yapılacaklar**
+- `DownloadControl` (canlı denetim nesnesi; `DownloadAsync`'e isteğe bağlı parametre):
+  - `SetConnections(n)`: handler `MaxConnectionsPerServer` ve `ConcurrencyGate.Max` oluşturulurken **tavan** (ör. 32 veya ayar) ile kurulur, başlangıç `Limit` = istenen değer. Bugün `TryIncrease` `Max`'a (= başlangıç değeri) takılıyor → tavan ile kullanıcı sınırı ayrılmalı. 429 denetleyicisinin geri artırması **kullanıcı değerini aşamaz**. Düşürme sürmekte olan istekleri kesmez; yeni yuva/steal sınırı aşamaz.
+  - `SetMaxSpeed(bps | null)`: `SharedTokenBucket` oranı değiştirilebilir olmalı; sınırsız başlayan indirme sonradan sınırlanabilmeli (bugün `Create` sınırsızda null dönüyor → kova her zaman var, "sınırsız" bir durumu olsun).
+- Dış kova: `DownloadEngineOptions`'a paylaşılan `SharedTokenBucket` verilebilsin → Faz 8'de **küresel hız sınırı** tüm indirmelerde tek kova. İndirme başı sınır + küresel sınır birlikte uygulanır (iki kova sırayla).
+- Erken hedef yolu: `AcquireTarget`'ın kilit altında seçtiği `finalPath` indirme bitmeden bildirilir (`IProgress`'ten ayrı geri çağrı: `TargetSelected(finalPath, probeInfo)`). Probe bilgisi (ad, boyut, `SupportsRanges`, doğrulayıcı türü → **resume edilebilir mi**) de bu noktada verilir.
+- Ayrı ön izleme: `DownloadEngine.ProbeAsync(request)` (CLI `probe` ile aynı yol) → ad, boyut, resume edilebilirlik; URL ekleme penceresi bunu kullanır.
+- Proxy: `DownloadRequest.Proxy` = `System` (varsayılan, bugünkü davranış) | `None` | `Manual(uri, kimlik bilgisi?)`; `ConnectionFactory`'de uygulanır. Proxy kimlik bilgileri **asla** journal'a, loga veya hata mesajına yazılmaz. CLI'ya `--proxy URL|none`.
+- Açıklar (Kaldığı yer, madde 1 ve 3): tüm worker'lar stall olduğunda açık hata (`AllStalled`: "sunucu yanıt vermeyi kesti; daha sonra devam edin"); bozuk journal'lı aday atlanıp `ad (1)`'e geçildiğinde diskte kalan artık dosyalar silinmez ama `DownloadResult.Warnings`'e yazılır — davranış testle sabitlenir.
+**Kabul**
+- İndirme sürerken bağlantı 2→8→3 değiştirilir: aktif bağlantı yeni sınırı aşmaz, 8'e çıkış paralelliği gerçekten artırır (mock sunucu eşzamanlı istek sayacı), SHA-256 doğru.
+- Sınırsız başlayan indirmede `SetMaxSpeed(1 MB/s)` sonrası hız sınıra uyar (`FakeTimeProvider` veya toleranslı gerçek zaman); `null` ile tekrar serbest.
+- İki eşzamanlı indirme tek dış kovayı paylaşınca toplam hız sınırı aşılmaz.
+- 429 sonrası geri artırma kullanıcının `SetConnections` değerini aşmaz.
+- `TargetSelected` ilk bayt yazılmadan önce gelir ve `DownloadResult.FilePath` ile aynıdır. **Duraklat→devam testi:** iptal edilen indirme, bildirilen `finalPath` `OutputPath` olarak verilip yeniden başlatılınca aynı `.part`'tan devam eder (`ad (1)`'e kaymaz), hash doğru.
+- Range desteklemeyen veya doğrulayıcısı zayıf sunucuda `TargetSelected`/`ProbeAsync` "resume edilemez" der.
+- Proxy: `None` modunda sistem proxy'si kullanılmıyor; `Manual` modunda istekler proxy'ye gidiyor (yerel basit HTTP/CONNECT proxy test sunucusu); kimlik bilgisi journal dosyasında geçmiyor.
+- Hepsi stall → `AllStalled` kodu ve mesajı; journal korunur, `resume` ile tamamlanır.
+- Mevcut 304 test yeşil, Core'da AOT/trim uyarısı yok.
+
+## Faz 8 — Core kuyruk yöneticisi
+**Yapılacaklar**
+- `BoltFetch.Core/Queue/`: `DownloadManager`, `DownloadItem` (Id, Url, hedef klasör, seçilen `FinalPath`, boyut, durum, son hata kodu, eklenme/bitiş zamanı, indirme başı bağlantı/hız, beklenen hash, `CanResume`).
+- Durum makinesi: `Queued → Starting → Downloading → (Pausing → Paused) | Completed | Failed | Cancelled`; `Paused/Failed → Queued` (devam/yeniden dene). **`Pausing`, `DownloadAsync` gerçekten dönene kadar sürer** (`.part.lock` bırakılmadan yeniden başlatılmaz).
+- Zamanlayıcı: en çok N eşzamanlı indirme (ayar), FIFO + elle sıra değiştirme. **Host başına bağlantı bütçesi**: her indirme kendi handler'ını kurduğu için aynı host'a giden bağlantılar toplanır (3 × 8). Toplam bir sınırı aşmaz (varsayılan 8; Hetzner tipi IP sınırları); aşacaksa yeni indirme daha az bağlantıyla başlar veya bekler.
+- Küresel hız sınırı: tek dış kova (Faz 7), çalışırken değiştirilebilir.
+- Olaylar: `ItemChanged`, `ItemProgress` — iş parçacığından bağımsız; UI kendi Dispatcher'ına ve kısma hızına taşır.
+- Kalıcılık: `%LOCALAPPDATA%\BoltFetch\queue.json` (Source Generator JSON, temp + `File.Move` atomik yazım, format sürümü). Açılışta `Downloading/Starting/Pausing` → `Paused`. Devam her zaman kayıtlı `FinalPath` ile.
+- Hassas veri: başlık/cookie değerleri kuyruk dosyasına **düz metin yazılmaz** — DPAPI (`ProtectedData`, CurrentUser); çözülemezse öğe "kimlik bilgisi yeniden gerekli" durumuna düşer. Proxy kimlik bilgileri aynı kural. (Journal zaten başlık/cookie tutmuyor.)
+- Silme: "listeden kaldır" (dosyaya dokunma) ve "dosyayla birlikte sil" (`.part` + `.idm.meta` + tamamlanmışsa dosya). `CanResume=false` öğede duraklatma isteği çağırana "ilerleme kaybolacak" bilgisi döner; sessizce baştan başlamaz.
+**Kabul**
+- Eşzamanlı sınır 2 ile 5 öğe: aynı anda en çok 2 indirme; biri bitince sıradaki başlar; hepsinin hash'i doğru.
+- Hızlı duraklat/devam (ör. 20 tur, rastgele aralıklar): `DownloadInProgress` hatası yok, `ad (1)` dosyası oluşmuyor, sonuç hash doğru.
+- Süreç "ölümü" simülasyonu: yönetici atılır, `queue.json`'dan yeni yönetici kurulur → öğeler `Paused`; devam edilince aynı `FinalPath` ile tamamlanır.
+- Resume edilemeyen sunucuda duraklatma → çağıran uyarıyı alır; devam baştan başlar ve bu öğede görünür.
+- `queue.json` içinde cookie/Authorization düz metni yok (test dosyayı tarar).
+- Aynı host'a 3 indirme: toplam eşzamanlı bağlantı host bütçesini aşmıyor (mock sunucu sayacı).
+- Bozuk/eski sürüm `queue.json` → yedeklenip boş kuyrukla açılır, çökme yok.
+
+## Faz 9 — WPF iskeleti
+**Yapılacaklar**
+- `src/BoltFetch.Desktop` (`net10.0-windows`, `UseWPF`, `app.manifest`: longPathAware + PerMonitorV2 DPI), çözüme eklenir; `CommunityToolkit.Mvvm` `Directory.Packages.props`'a.
+- Ana pencere: araç çubuğu (Ekle, Başlat, Duraklat, Hepsini başlat/duraklat, Kaldır, Ayarlar), indirme listesi (ad, boyut, ilerleme çubuğu, hız, kalan süre, durum, bağlantı), durum çubuğu (toplam hız, aktif/kuyrukta sayısı).
+- "URL ekle" penceresi: URL (+ çok satırlı toplu ekleme), hedef klasör, ad (probe'dan, düzenlenebilir), `ProbeAsync` ön izlemesi (boyut, resume edilebilir mi — değilse görünür uyarı), "hemen başlat / kuyruğa ekle".
+- İlerleme güncellemesi en çok ~4/sn, Dispatcher üzerinden toplu; liste sanallaştırması açık.
+- Tamamlanan öğe: "Dosyayı aç", "Klasörde göster" (`explorer /select,`). Tamamlanmış dosyayı silmede onay penceresi.
+- Kapanış: indirme sürüyorsa sor (duraklat ve çık / vazgeç); çıkışta tüm indirmeler temiz duraklatılır (`Pausing` bitene kadar beklenir), `queue.json` yazılır.
+**Kabul**
+- `dotnet build -warnaserror` temiz (Desktop dahil); mevcut testler yeşil.
+- Elle kontrol listesi (Opus ekran görüntüsüyle doğrular): URL ekle → ön izleme doğru → indirme ilerliyor → duraklat/devam → uygulamayı kapat/aç → öğe Paused, devam edince tamamlanıyor → "Klasörde göster" doğru dosyayı seçiyor. %150/%175 ölçekte bozuk yerleşim yok.
+- 20 eşzamanlı satırda arayüz takılmıyor (ilerleme akarken pencere sürüklenebiliyor).
+
+## Faz 10 — Ayrıntı paneli, ayarlar, hata eşleme
+**Yapılacaklar**
+- Ayrıntı paneli (seçili öğe): segment haritası (segment başına ilerleme şeridi), canlı bağlantı kaydırıcısı (`SetConnections`), indirme başı hız sınırı (`SetMaxSpeed`), kaynak/nihai URL, doğrulayıcı, deneme/stall/429 sayaçları, beklenen hash alanı ve sonuç.
+- Ayarlar penceresi → `%LOCALAPPDATA%\BoltFetch\settings.json`: varsayılan klasör, varsayılan bağlantı, eşzamanlı indirme, host bütçesi, küresel hız sınırı (+ hızlı aç/kapa), proxy (Sistem/Yok/Elle + kimlik bilgisi DPAPI), HTTP sürümü (H3 yoksa seçenek pasif), User-Agent, tamamlanınca hash hesapla.
+- `BoltFetchErrorCode` → kullanıcı dostu Türkçe mesaj + önerilen eylem (ör. `RateLimited` → "Daha az bağlantıyla devam et"; `RemoteFileChanged` → "Baştan indir"). Eşleme Core'da saf bir tablo.
+**Kabul**
+- Tüm `BoltFetchErrorCode` değerlerinin mesajı var (Core testi, enum üzerinde döner).
+- Kaydırıcıyla bağlantı değişince paneldeki aktif bağlantı sayısı izliyor; hız sınırı açılınca toplam hız düşüyor (elle + ekran görüntüsü).
+- Ayarlar yeniden açılışta korunuyor; `settings.json`'da proxy parolası düz metin değil.
+
+## Faz 11 — Windows entegrasyonu
+**Yapılacaklar**
+- Tek örnek: adlı `Mutex` + named pipe; ikinci başlatma `BoltFetch.Desktop.exe --add URL [--start]` argümanlarını ilk örneğe iletip çıkar (Faz 13 için temel). Pipe yalnız aynı kullanıcıya açık (ACL).
+- Sistem tepsisi simgesi (WinForms `NotifyIcon` mı küçük bir kütüphane mi — Opus faz başında seçer): küçült → tepsi, menü (Göster, Hepsini duraklat, Çıkış), tamamlanma/hata bildirimi.
+- Pano izleme (varsayılan kapalı): http/https URL kopyalanınca "eklensin mi?" bildirimi.
+- Sürükle-bırak: URL metni / `.url` kısayolu bırakılınca ekle penceresi açılır.
+- "Windows ile başlat" (varsayılan kapalı, HKCU Run).
+**Kabul**
+- İkinci örnek `--add` ile çağrılınca URL ilk pencerede görünüyor, ikinci süreç çıkıyor.
+- Pano izleme kapalıyken hiç bildirim yok; açıkken yalnız URL'de.
+- Tepside iken indirme tamamlanınca bildirim; "Çıkış" temiz duraklatıp kaydediyor.
+
+## Faz 12 — Paketleme ve uçtan uca kontrol
+**Yapılacaklar**
+- `dotnet publish src/BoltFetch.Desktop -c Release -r win-x64 --self-contained -p:PublishSingleFile=true` (trim yok); uygulama simgesi, sürüm bilgisi.
+- README'ye arayüz bölümü (ekran görüntüsü, ayarlar, dosya konumları).
+- Uçtan uca liste: gerçek sunucular (GitHub büyük dosya, Hetzner 429), duraklat/devam, uygulama kapat-aç, ayar kalıcılığı, tepsi.
+**Kabul**
+- Temiz klondan build + test + iki publish (CLI AOT, Desktop single-file) uyarısız.
+- Uçtan uca listedeki her madde sonucuyla PLAN.md'ye yazılır.
+
+## Faz 13 — (Opsiyonel) Tarayıcı yakalama
+- Chrome/Edge MV3 uzantısı + native messaging host (Faz 11'deki pipe'a iletir). Ayrı karar: kapsam, mağaza yayını, güvenlik (hangi sitelerin cookie'si aktarılır). Faz 12 sonrası ayrıca planlanır.
+
+---
+
 ## Açık konular / notlar
 - Spectre.Console'un trim/AOT uyarıları Faz 6'da kontrol edilecek; sorun çıkarsa yalnız CLI projesinde bastırma veya sade renderer'a düşüş.
 - Yayımlamadan önce "BoltFetch" adının GitHub/NuGet uygunluğu kontrol edilecek.
@@ -111,4 +216,5 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - Motor + CLI tamam: Faz 1-6, iki inceleme turu (Faz 4; Faz 5 + 429/UA), HTTP/2 testleri, 304 test yeşil. GitHub: https://github.com/SercanAkcelik/dowloand (main).
 - Gerçek sunucu bulguları: GitHub ✅; Hetzner 429 → uyarlamalı sınır + resume ile ✅; OVH ~37 MiB sonra IP'yi tamamen kesiyor (curl dahil) — istemci sorunu değil.
 - Küçük açıklar: (1) herkes stall olduğunda hata mesajı "sunucu yanıt vermeyi kesti, sonra `resume`" gibi daha açık olsun; (2) aria2c ile benchmark yapılmadı; (3) bozuk journal'lı adaylar `ad (1)`'e geçildiği için diskte artık dosya kalabilir.
-- **Sıradaki:** masaüstü arayüzü. Teknoloji kararı bekliyor (öneri: WPF, yalnız Windows, BoltFetch.Core'u kullanır). Motorda arayüz için gerekenler: çoklu indirme kuyruğu, açık duraklat/devam API'si, çalışırken bağlantı sayısı değiştirme, proxy ayarının doğrulanması. Önce PLAN'a "Arayüz Fazları" eklenecek.
+- Küçük açıklar (1) ve (3) Faz 7'ye alındı; (2) aria2c benchmark'ı açık kalıyor.
+- **Sıradaki (güncelleme 2026-12-04):** "Arayüz Fazları" (7–13) eklendi. WPF onaylandı. **Sıradaki iş: Faz 7** (motor denetim noktaları) → `uygulayici`.
