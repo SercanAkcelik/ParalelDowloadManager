@@ -19,7 +19,7 @@ Her fazın genel kabul şartı: `dotnet build -warnaserror` temiz, `dotnet test`
 | 9 | WPF iskeleti: ana pencere, liste, URL ekleme | ✅ Onaylandı (`12ea74f`) |
 | 10 | Ayrıntı paneli, ayarlar, hata eşleme | ✅ Onaylandı (`1452623`) |
 | 11 | Windows entegrasyonu: tek örnek, tepsi, pano, `--add` | ✅ Onaylandı (11a `feb17f1`, 11b `ce91e87`) |
-| 12 | Paketleme ve uçtan uca arayüz kontrolü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README) | 🔨 12a ✅ (`2a25d83`), 12b/12c bekliyor |
+| 12 | Paketleme ve uçtan uca arayüz kontrolü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README) | 🔨 12a ✅ (`2a25d83`), 12b ✅, 12c bekliyor |
 | 13 | (Opsiyonel, ayrı karar) Tarayıcı yakalama: uzantı + native messaging | ⏳ Karar bekliyor |
 
 Durum değerleri: ⏳ Bekliyor · 🔨 Uygulamada · 🔍 İncelemede · ✅ Onaylandı (commit hash ile)
@@ -98,11 +98,16 @@ Desktop single-file publish profili (win-x64, self-contained, trim yok), sürüm
 - **12c'ye:** tepsi/pencere simgesinin ekranda ve yüksek DPI'de görünmesi.
 Ayrıntı: PLAN-ARSIV.md.
 
-### Faz 12b — Uçtan uca otomatik kontroller + küçük düzeltmeler ⏳
+### Faz 12b — Uçtan uca otomatik kontroller + küçük düzeltmeler ✅
 - Yayınlanmış exe ile (Debug değil) yerel test sunucusuna karşı: ekle → indir → duraklat/devam → kapat-aç → devam → hash eşit; ayar kalıcılığı; `--add` ikinci örnek; `--minimized`.
 - Gerçek sunucular (GitHub büyük dosya, Hetzner speed test, 429 dönen sunucu varsa) CLI + Desktop ile; sonuç PLAN.md'ye.
 - Bulunan küçük hatalar bu adımda düzeltilir; büyükleri "Sonraya"ya yazılır.
 - **Kabul:** her madde sonucuyla PLAN.md'de; testler yeşil, 0 uyarı. Test sonrası HKCU Run ve `%LOCALAPPDATA%\BoltFetch` eski haline döner.
+- (12b sonuçları, 2026-12-05) Düzeltme: `CommandLineRequest` kullanım mesajı ve `StartupRegistration` yorumunda exe adı → `BoltFetch.exe`. publish.ps1 0 uyarı (CLI AOT 8,83 MB, Desktop 62,16 MB); build 0 uyarı; 526/526 test.
+  - Yayınlanmış `BoltFetch.exe` + yerel Range sunucusu (UI Automation, fare/klavye yok): ekle→indir ✅ hash eşit · duraklat→devam ✅ · indirme sürerken kapat (onay)→aç→%15'ten devam ✅ hash eşit · ayar kalıcılığı (UA, eşzamanlı, SHA-256) ✅ · `--add` ikinci örnek çıkış 0 (`--start`'sız dolu "URL ekle" açar; `--start` doğrudan başlatır; geçersiz URL çıkış 2 + hata kutusu) ✅ · `--minimized` görünür pencere yok, ikinci başlatma çıkış 0 ✅ (tepsi simgesinin görünmesi → 12c).
+  - Gerçek sunucular (curl referansıyla hash): GitHub release 111 MB yönlendirmeli CLI ✅ 14 sn · proof.ovh.net 10 MB ✅ · Desktop `--add … --start` proof.ovh.net ✅ · Hetzner (ash, fsn1) 100 MB: `-c 1` ✅ 21 sn, `-c 4` ✅ 14 sn (Desktop varsayılanı 4), **`-c 8` (CLI varsayılanı) ❌** 6–23 sn içinde `RateLimited` (çıkış 3). Kısa paralel Range istekleri 206; sınır 5–6+ eşzamanlı uzun bağlantıda.
+  - **Sonraya (Hetzner 429, kök neden doğrulanmadı):** `ConcurrencyController._soloStreak` tüm worker'larda ortak ve olay sayıyor → sınır 1'e inince 8 worker'ın birer 429'u sayacı hemen doldurur; havuzdaki boşta bağlantılar sunucuda sayılmaya devam ediyor olabilir. Öneri: solo vazgeçmeyi süreye bağla (≥60 sn), sınır düşünce boşta bağlantıları kapat, Retry-After yoksa solo backoff 15 sn'den başlasın; MockDownloadServer'a "N'den fazla eşzamanlı bağlantıya 429" modu + test. Ayrıca CLI hata mesajı zaten `-c 1` öneriyor.
+  - Gözlemler: geçersiz URL'de ikinci örnek hata kutusunda bekler (betiği kilitleyebilir); indirme yokken pencere kapatılınca süreç tepside kalır (tasarım). Temizlik: Run değeri yok, `%LOCALAPPDATA%\BoltFetch` yok, test dosyaları silindi.
 
 ### Faz 12c — Ekran/elle kontroller + README ⏳
 - Ekranda: gerçek %150/%175 ölçek (sistem ayarı yalnız kullanıcı onayıyla ya da kullanıcı kendisi değiştirir), gerçek fareyle sürükle-bırak (`.url`, tarayıcı bağlantısı, metin), tepsi balonunun görünmesi ve Bildirim Merkezi'nden tıklama, menünün dışarı tıklayınca kapanması, Explorer yeniden başlatılınca simge, gerçek oturum açılışında Run.

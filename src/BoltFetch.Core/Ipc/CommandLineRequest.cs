@@ -81,7 +81,7 @@ public sealed record CommandLineRequest(CommandKind Kind, Uri? Url = null, bool 
 
         if (!add)
         {
-            return Invalid("Beklenmeyen argüman. Kullanım: BoltFetch.Desktop.exe [--minimized | --add URL [--start]]");
+            return Invalid("Beklenmeyen argüman. Kullanım: BoltFetch.exe [--minimized | --add URL [--start]]");
         }
 
         if (urlText is null)

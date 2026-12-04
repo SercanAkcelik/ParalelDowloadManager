@@ -21,7 +21,7 @@ public static class StartupRegistration
 
     public const string MinimizedFlag = "--minimized";
 
-    /// <summary><c>"C:\yol\BoltFetch.Desktop.exe" --minimized</c> (yol her zaman tırnaklı).</summary>
+    /// <summary><c>"C:\yol\BoltFetch.exe" --minimized</c> (yol her zaman tırnaklı).</summary>
     public static string BuildCommand(string exePath)
     {
         if (string.IsNullOrWhiteSpace(exePath) || exePath.Contains('"'))
