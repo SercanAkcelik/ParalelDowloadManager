@@ -13,12 +13,14 @@ internal sealed class DownloadSession(
     UrlRefresher refresher,
     RandomAccessFileWriter writer,
     SegmentManager manager,
-    SharedTokenBucket? bucket,
+    SharedTokenBucket bucket,
     SpeedTracker speed,
     long? totalBytes,
     bool rangeMode,
     string? ifRange,
-    bool resumed)
+    bool resumed,
+    int connectionCeiling,
+    int initialConnections)
 {
     private int _rangeHonored;
 
@@ -34,7 +36,7 @@ internal sealed class DownloadSession(
     private TaskCompletionSource _workChanged = NewSignal();
 
     /// <summary>Uyarlamalı eşzamanlı bağlantı sınırı (429 ve sessiz eşzamanlılık sinyali sonrası düşer).</summary>
-    public ConcurrencyController Concurrency { get; } = new(rangeMode ? request.Connections : 1, options);
+    public ConcurrencyController Concurrency { get; } = new(rangeMode ? connectionCeiling : 1, options, rangeMode ? initialConnections : 1);
 
     public ConcurrencyGate Gate => Concurrency.Gate;
 
@@ -77,6 +79,13 @@ internal sealed class DownloadSession(
         return last > attemptStart && Options.TimeProvider.GetElapsedTime(last) < Options.StallTimeout;
     }
 
+    /// <summary>Hiçbir worker'dan StallTimeout süresince bayt gelmedi mi (hiç gelmediyse de true): "hepsi durdu" ölçütü.</summary>
+    public bool NoRecentProgress()
+    {
+        var last = Volatile.Read(ref _lastByteTimestamp);
+        return last == 0 || Options.TimeProvider.GetElapsedTime(last) >= Options.StallTimeout;
+    }
+
     /// <summary>İş kalmadığı halde iş bekleyen (yuvasız) worker sayısı.</summary>
     public int IdleWorkers => Volatile.Read(ref _idleWorkers);
 
@@ -103,7 +112,38 @@ internal sealed class DownloadSession(
 
     public SegmentManager Manager { get; } = manager;
 
-    public SharedTokenBucket? Bucket { get; } = bucket;
+    /// <summary>İndirme başına hız kovası (her zaman vardır; sınırsızken beklemez).</summary>
+    public SharedTokenBucket Bucket { get; } = bucket;
+
+    /// <summary>Hız sınırı (indirme başına ya da küresel) şu an uygulanıyor mu. K6: true iken yavaşlık kuralı kapalı.</summary>
+    public bool IsThrottled => Bucket.IsLimited || (Options.SharedBucket?.IsLimited ?? false);
+
+    /// <summary>Tek okumanın üst sınırı: hız sınırı varken küçük okumalar (adil/akıcı kısma); sınırsızken tampon boyu.</summary>
+    public int ReadCap(int bufferLength)
+    {
+        var cap = bufferLength;
+        if (Bucket.IsLimited)
+        {
+            cap = Math.Min(cap, (int)Math.Clamp(Bucket.BytesPerSecond / 8, 4096, bufferLength));
+        }
+
+        if (Options.SharedBucket is { IsLimited: true } shared)
+        {
+            cap = Math.Min(cap, (int)Math.Clamp(shared.BytesPerSecond / 8, 4096, bufferLength));
+        }
+
+        return cap;
+    }
+
+    /// <summary>Önce indirme kovası, sonra küresel kova (ikisi de sınırsızsa beklemez).</summary>
+    public async ValueTask ConsumeAsync(int bytes, CancellationToken ct)
+    {
+        await Bucket.ConsumeAsync(bytes, ct).ConfigureAwait(false);
+        if (Options.SharedBucket is { } shared)
+        {
+            await shared.ConsumeAsync(bytes, ct).ConfigureAwait(false);
+        }
+    }
 
     public SpeedTracker Speed { get; } = speed;
 

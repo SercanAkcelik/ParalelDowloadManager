@@ -1,4 +1,5 @@
 using BoltFetch.Storage;
+using BoltFetch.Throttling;
 
 namespace BoltFetch.Engine;
 
@@ -60,6 +61,18 @@ public sealed class DownloadEngineOptions
 
     /// <summary>Durum sink'ine (journal) anlık görüntü verme aralığı.</summary>
     public TimeSpan SnapshotInterval { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// <see cref="DownloadControl"/> verilen indirmelerde <c>SetConnections</c> için bağlantı tavanı (handler MaxConnectionsPerServer ve
+    /// eşzamanlılık sınırının üst sınırı). Kullanıcının seçtiği sınırdan ayrıdır; başlangıç sınırı yine <c>DownloadRequest.Connections</c>'tır.
+    /// </summary>
+    public int MaxConnectionsCeiling { get; init; } = 32;
+
+    /// <summary>
+    /// Paylaşılan (küresel) hız kovası: birden çok indirme aynı örneği verirse toplam hız tek sınıra tabi olur.
+    /// İndirme başına kova ile birlikte uygulanır (önce indirme kovası, sonra küresel). null = küresel sınır yok.
+    /// </summary>
+    public SharedTokenBucket? SharedBucket { get; init; }
 
     /// <summary>Disk bilgisi sağlayıcısı (test için); null = sistem.</summary>
     public IDriveInfoProvider? DriveInfo { get; init; }

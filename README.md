@@ -40,9 +40,9 @@ değilse `C:\Program Files (x86)\Microsoft Visual Studio\Installer` dizinini PAT
 ```
 boltfetch download <url> [-o yol] [-c 8] [-H "Ad: Değer"]... [-b cookie] [--sha256 HEX | --hash [sha256:|sha512:]HEX]
                          [--http 1|2|3] [--user-agent DEĞER] [--max-speed 500K|10M|1.5MB] [--keep-headers-on-redirect]
-                         [--force-resume] [--no-resume] [--overwrite] [--quiet] [--verbose]
+                         [--proxy URL|none] [--force-resume] [--no-resume] [--overwrite] [--quiet] [--verbose]
 boltfetch resume   <url> [-o yol] [ağ/aktarım seçenekleri]
-boltfetch probe    <url> [-H ...] [-b ...] [--user-agent ...] [--http ...] [--keep-headers-on-redirect]
+boltfetch probe    <url> [-H ...] [-b ...] [--user-agent ...] [--http ...] [--keep-headers-on-redirect] [--proxy URL|none]
 boltfetch benchmark <url> [-n 8] [--runs 3] [--tools boltfetch,aria2c,curl]
 ```
 
@@ -94,6 +94,8 @@ PATH'te bulunmayan araç tabloda "bulunamadı" olarak görünür. Hız MiB/s (1 
 - Sunucu `429`/`503` + `Retry-After` (saniye ya da HTTP-date, en çok 60 sn) döndürürse beklenir. `429` alınınca eşzamanlı bağlantı sınırı
   yarıya iner (en az 1), uzun süre 429 gelmezse yavaşça artar; özet satırında "Hız sınırı (429)" görünür. Tek bağlantıda da ilerleme
   olmazsa `RateLimited` (çıkış kodu 3) ile durur; journal korunur: daha sonra `boltfetch resume` ya da `-c 1` deneyin.
+- `--proxy URL|none` (download/resume/probe): verilmezse sistem proxy'si kullanılır; `none` proxy'yi kapatır; `http://[kullanıcı:parola@]sunucu:port` elle proxy'dir. Proxy kimlik bilgisi journal'a, loga ya da hata mesajına yazılmaz.
+- Tüm bağlantılar uzun süre bayt alamazsa (`AllStalled`, çıkış kodu 3) indirme durur ve journal korunur: daha sonra `boltfetch resume` ile devam edin.
 
 ## Güvenlik davranışları
 
@@ -115,7 +117,7 @@ PATH'te bulunmayan araç tabloda "bulunamadı" olarak görünür. Hız MiB/s (1 
 | 0 | Başarı | |
 | 1 | Beklenmeyen hata | `Unknown` ve sınıflandırılamayan istisnalar (`--verbose` ile ayrıntı) |
 | 2 | Kullanım hatası | Geçersiz seçenek/URL/başlık, `InvalidHash`, `Http3NotSupported` |
-| 3 | Ağ / HTTP | `HttpStatus`, `TooManyRedirects`, `InvalidRedirect`, `RangeNotHonored`, `ContentEncodingNotIdentity`, `RetriesExhausted`, `ProbeTimeout`, `HttpRequestException` |
+| 3 | Ağ / HTTP | `HttpStatus`, `TooManyRedirects`, `InvalidRedirect`, `RangeNotHonored`, `ContentEncodingNotIdentity`, `RetriesExhausted`, `AllStalled`, `RateLimited`, `ProbeTimeout`, `HttpRequestException` |
 | 4 | Uzak dosya değişti | `RemoteFileChanged` |
 | 5 | Disk / dosya sistemi | `InsufficientDiskSpace`, `FileTooLargeForFileSystem`, `DiskFull`, `DiskWriteFailed`, `UnsafePath`, G/Ç ve erişim hataları |
 | 6 | Hash uyuşmazlığı | `HashMismatch` |

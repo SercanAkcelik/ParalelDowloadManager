@@ -15,16 +15,55 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
 {
     private readonly DownloadEngineOptions _options = options ?? new DownloadEngineOptions();
 
-    public async Task<DownloadResult> DownloadAsync(
-        DownloadRequest request, IProgress<DownloadProgress>? progress = null, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// İndirmeden önce ön izleme: CLI <c>probe</c> ile aynı yol (HEAD, olmazsa Range GET). Ad, boyut ve resume edilebilirlik
+    /// (Range modu + G3'e göre geçerli doğrulayıcı) döner. Hedef dosyaya/journal'a dokunmaz.
+    /// </summary>
+    public async Task<DownloadPreview> ProbeAsync(DownloadRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        using var invoker = new HttpMessageInvoker(ConnectionFactory.CreateHandler(request, _options.ConfigureHandler), disposeHandler: true);
+        var info = await ProbeWithTimeoutAsync(new HttpProbe(invoker), request, cancellationToken).ConfigureAwait(false);
+        return DownloadPreview.From(info, _options.TimeProvider);
+    }
+
+    /// <param name="control">
+    /// İsteğe bağlı canlı denetim (bağlantı sayısı, hız sınırı, hedef yolu bildirimi). Verilirse handler bağlantı tavanı
+    /// <see cref="DownloadEngineOptions.MaxConnectionsCeiling"/> olur; başlangıç sınırı yine <c>request.Connections</c>'tır.
+    /// </param>
+    public async Task<DownloadResult> DownloadAsync(
+        DownloadRequest request, IProgress<DownloadProgress>? progress = null, CancellationToken cancellationToken = default,
+        DownloadControl? control = null)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (control is not null && !control.TryBeginUse())
+        {
+            // Ağa/diske çıkmadan reddedilir: aynı DownloadControl aynı anda tek indirmede kullanılabilir.
+            throw new InvalidOperationException("Bu DownloadControl zaten çalışan başka bir indirmede kullanılıyor.");
+        }
+
+        try
+        {
+            return await DownloadCoreAsync(request, progress, cancellationToken, control).ConfigureAwait(false);
+        }
+        finally
+        {
+            control?.EndUse();
+        }
+    }
+
+    private async Task<DownloadResult> DownloadCoreAsync(
+        DownloadRequest request, IProgress<DownloadProgress>? progress, CancellationToken cancellationToken, DownloadControl? control)
+    {
         ArgumentOutOfRangeException.ThrowIfLessThan(request.Connections, 1);
         var expectedHash = ParseExpectedHash(request); // ağa çıkmadan önce hatalı girdiyi yakala
         var time = _options.TimeProvider;
         var startTimestamp = time.GetTimestamp();
+        var ceiling = control is null ? request.Connections : Math.Max(request.Connections, _options.MaxConnectionsCeiling);
+        var initialConnections = Math.Clamp(control?.PendingConnections ?? request.Connections, 1, ceiling);
 
-        using var invoker = new HttpMessageInvoker(ConnectionFactory.CreateHandler(request, _options.ConfigureHandler), disposeHandler: true);
+        using var invoker = new HttpMessageInvoker(
+            ConnectionFactory.CreateHandler(request, _options.ConfigureHandler, ceiling), disposeHandler: true);
         var probe = new HttpProbe(invoker);
         var info = await ProbeWithTimeoutAsync(probe, request, cancellationToken).ConfigureAwait(false);
 
@@ -41,9 +80,10 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         var warnings = new List<string>();
 
         // Kilit sırası: önce journal kilidi, sonra .part yazıcısı; bırakma ters sırada. Hedef, kilit ALTINDA doğrulanarak seçilir.
-        using var journal = AcquireTarget(request, info.FileName, _options.TimeProvider, out var finalPath);
+        using var journal = AcquireTarget(request, info.FileName, _options.TimeProvider, warnings, out var finalPath);
         var partPath = ResumeJournal.PartPathFor(finalPath);
         var resume = PrepareResume(request, info, rangeMode, finalPath, journal, warnings);
+        control?.RaiseTargetSelected(new TargetSelectedInfo(finalPath, DownloadPreview.From(info, time), resume is not null)); // ilk bayttan ve .part'tan önce
 
         RandomAccessFileWriter writer;
         long existingPartLength = resume is null ? 0 : new FileInfo(partPath).Length;
@@ -62,7 +102,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             else
             {
                 manager = rangeMode
-                    ? SegmentManager.CreateInitial(total!.Value, request.Connections, _options.MinSplitBytes)
+                    ? SegmentManager.CreateInitial(total!.Value, initialConnections, _options.MinSplitBytes)
                     : SegmentManager.CreateSingle(total);
                 kind = ResumeValidator.Classify(info, time);
                 ifRange = ResumeValidator.IfRangeValue(kind, info.ETag, info.LastModified);
@@ -88,7 +128,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             var sink = new CompositeStateSink(journal, _options.StateSink);
             var result = await RunAsync(
                 request, info, probe, writer, manager, sink, total, rangeMode, ifRange, resume is not null,
-                progress, startTimestamp, cancellationToken).ConfigureAwait(false);
+                progress, startTimestamp, control, ceiling, initialConnections, cancellationToken).ConfigureAwait(false);
             await writer.DisposeAsync().ConfigureAwait(false); // doğrulama/taşıma öncesi kilit/handle bırakılır
 
             string? hashHex = null;
@@ -290,17 +330,24 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
     private async Task<DownloadResult> RunAsync(
         DownloadRequest request, ProbeResult info, HttpProbe probe, RandomAccessFileWriter writer,
         SegmentManager manager, IDownloadStateSink sink, long? total, bool rangeMode, string? ifRange, bool resumed,
-        IProgress<DownloadProgress>? progress, long startTimestamp, CancellationToken ct)
+        IProgress<DownloadProgress>? progress, long startTimestamp, DownloadControl? control, int ceiling, int initialConnections,
+        CancellationToken ct)
     {
         var time = _options.TimeProvider;
-        var connections = rangeMode ? request.Connections : 1;
+        var maxWorkers = rangeMode ? ceiling : 1;
         manager.ConnectionCostFactor = _options.ConnectionCostFactor;
 
         var refresher = new UrlRefresher(info, token => probe.ProbeAsync(request, token), _options.ProbeTimeout);
         var speed = new SpeedTracker(TimeSpan.FromSeconds(5), time);
-        var bucket = SharedTokenBucket.Create(request.MaxBytesPerSecond, time);
-        var session = new DownloadSession(request, _options, probe, refresher, writer, manager, bucket, speed, total, rangeMode, ifRange, resumed);
-        var watchdog = new WorkerWatchdog(_options, maxSpeedActive: bucket is not null);
+        // İstekteki --max-speed eskisi gibi tam kova (bir saniyelik başlangıç patlamasıyla) başlar; yalnız çalışırken
+        // SetMaxSpeed ile sınırsızdan sınırlıya geçişte patlama verilmez.
+        var bucket = request.MaxBytesPerSecond is > 0
+            ? new SharedTokenBucket(request.MaxBytesPerSecond.Value, time)
+            : SharedTokenBucket.CreateUnlimited(time);
+
+        var session = new DownloadSession(
+            request, _options, probe, refresher, writer, manager, bucket, speed, total, rangeMode, ifRange, resumed, ceiling, initialConnections);
+        var watchdog = new WorkerWatchdog(_options, () => session.IsThrottled); // hız sınırı çalışırken değişebilir (K6)
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Exception? firstError = null;
@@ -321,31 +368,92 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             }
         }
 
-        var activities = new WorkerActivity[connections];
-        var workerTasks = new Task[connections];
-        for (var i = 0; i < connections; i++)
+        var activities = new WorkerActivity[maxWorkers]; // tavan kadar önceden; yalnız başlatılanlar InAttempt olur
+        for (var i = 0; i < activities.Length; i++)
         {
             activities[i] = new WorkerActivity(i);
-            var worker = new SegmentWorker(session, activities[i]);
-            workerTasks[i] = Task.Run(async () =>
-            {
-                try
-                {
-                    await worker.RunAsync(linked.Token).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    Fail(ex);
-                }
-            }, CancellationToken.None);
         }
 
-        using var monitorCts = new CancellationTokenSource();
-        var monitor = MonitorAsync(session, activities, watchdog, sink, progress, Fail, monitorCts.Token);
+        var workerTasks = new List<Task>();
+        var spawnLock = new Lock();
+        var spawned = 0;
+        var spawnClosed = false;
 
-        await Task.WhenAll(workerTasks).ConfigureAwait(false);
-        await monitorCts.CancelAsync().ConfigureAwait(false);
-        await monitor.ConfigureAwait(false);
+        // Worker'lar tembel başlatılır: bağlantı sınırı artınca (SetConnections) gerekli kadar yeni worker eklenir. Hepsini baştan
+        // başlatmak, sınır içindeki yuvalar el değiştirdikçe ConnectionsUsed'i şişirirdi.
+        void EnsureWorkers(int target)
+        {
+            lock (spawnLock)
+            {
+                if (spawnClosed)
+                {
+                    return;
+                }
+
+                target = Math.Min(target, maxWorkers);
+                while (spawned < target)
+                {
+                    var worker = new SegmentWorker(session, activities[spawned++]);
+                    workerTasks.Add(Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await worker.RunAsync(linked.Token).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            Fail(ex);
+                        }
+                    }, CancellationToken.None));
+                }
+            }
+
+            session.NotifyWorkChanged(); // boşta bekleyenler yeni sınıra göre yeniden baksın
+        }
+
+        var attached = false;
+        try
+        {
+            if (control is not null)
+            {
+                control.Attach(session.Gate, bucket, EnsureWorkers, request.MaxBytesPerSecond);
+                attached = true;
+            }
+
+            EnsureWorkers(rangeMode ? session.Gate.Limit : 1);
+
+            using var monitorCts = new CancellationTokenSource();
+            var monitor = MonitorAsync(session, activities, watchdog, sink, progress, Fail, monitorCts.Token);
+
+            while (true)
+            {
+                Task[] batch;
+                lock (spawnLock)
+                {
+                    batch = [.. workerTasks];
+                }
+
+                await Task.WhenAll(batch).ConfigureAwait(false);
+                lock (spawnLock)
+                {
+                    if (workerTasks.Count == batch.Length)
+                    {
+                        spawnClosed = true; // geç gelen SetConnections artık worker başlatamaz
+                        break;
+                    }
+                }
+            }
+
+            await monitorCts.CancelAsync().ConfigureAwait(false);
+            await monitor.ConfigureAwait(false);
+        }
+        finally
+        {
+            if (attached)
+            {
+                control!.Detach();
+            }
+        }
 
         // Tüm worker'lar durdu (başarı, hata veya iptal). Tutarlılık denetimi, son anlık görüntüden ÖNCE yapılır
         // ki sink gerçek sonucu (Completed/Cancelled/Failed) bilsin.
@@ -548,8 +656,10 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
     /// atılır; <see cref="ResumeMode.Required"/> ile bozuk journal'lı aday seçilir ki <see cref="BoltFetchErrorCode.CorruptJournal"/>
     /// bildirilsin (Required hiçbir şey silmez). OverwriteExisting yalnız temel adayı dener.
     /// </summary>
-    private static ResumeJournal AcquireTarget(DownloadRequest request, string fileName, TimeProvider time, out string finalPath)
+    private static ResumeJournal AcquireTarget(
+        DownloadRequest request, string fileName, TimeProvider time, List<string> warnings, out string finalPath)
     {
+        List<string>? skippedCorrupt = null;
         var basePath = ResolveBasePath(request, fileName);
         var url = request.Uri.AbsoluteUri;
         foreach (var candidate in Candidates(basePath, request.OverwriteExisting))
@@ -572,9 +682,11 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             }
 
             var accept = false;
+            var corruptSkipped = false;
             try
             {
                 var (status, meta) = ResumeJournal.TryLoad(candidate); // kilit altında
+                corruptSkipped = status == JournalLoadStatus.Corrupt;
                 accept = request.OverwriteExisting || status switch
                 {
                     JournalLoadStatus.Ok => string.Equals(meta!.Url, url, StringComparison.Ordinal),
@@ -593,11 +705,39 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             if (accept)
             {
                 finalPath = candidate;
+                foreach (var skipped in skippedCorrupt ?? [])
+                {
+                    warnings.Add(StaleFilesWarning(skipped, candidate));
+                }
+
                 return journal;
+            }
+
+            if (corruptSkipped)
+            {
+                (skippedCorrupt ??= []).Add(candidate);
             }
         }
 
         throw new BoltFetchException(BoltFetchErrorCode.UnsafePath, $"'{basePath}' için benzersiz ad bulunamadı.");
+    }
+
+    /// <summary>Bozuk journal'lı aday atlandı: silinmeyen artık dosyalar kullanıcıya bildirilir.</summary>
+    private static string StaleFilesWarning(string skippedCandidate, string chosen)
+    {
+        var leftovers = new List<string>();
+        foreach (var path in new[] { ResumeJournal.MetaPathFor(skippedCandidate), ResumeJournal.PartPathFor(skippedCandidate), skippedCandidate })
+        {
+            if (File.Exists(PathHelper.ToLongPath(path)))
+            {
+                leftovers.Add(path);
+            }
+        }
+
+        return $"'{skippedCandidate}' için bozuk journal bulundu; başka bir indirmeye ait olabileceğinden dokunulmadı ve '{Path.GetFileName(chosen)}' adı kullanıldı. "
+            + (leftovers.Count > 0
+                ? $"Diskte artık dosyalar kaldı (silinmedi): {string.Join(", ", leftovers.Select(static p => $"'{p}'"))}."
+                : "Diskte artık dosya bulunmadı.");
     }
 
     private static IEnumerable<string> Candidates(string basePath, bool overwrite)

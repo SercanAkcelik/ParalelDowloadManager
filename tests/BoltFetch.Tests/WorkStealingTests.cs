@@ -334,9 +334,11 @@ public sealed class WorkStealingTests
         const long total = 50_000_000;
         var m = SegmentManager.CreateInitial(total, 4, minSplitBytes: 2000);
         var done = 0;
-        var tasks = Enumerable.Range(0, 8).Select(w => Task.Run(() =>
+        using var startBarrier = new Barrier(8); // hepsi birlikte başlasın: yüklü makinede geç başlayan thread'ler çalacak iş bulamazdı
+        var tasks = Enumerable.Range(0, 8).Select(w => Task.Factory.StartNew(() =>
         {
             var rng = new Random(w);
+            startBarrier.SignalAndWait();
             while (m.TryAcquire(out var seg, out _))
             {
                 // Her thread yalnız kendi segmentinin ofsetlerini ilerletir; diğerleri onu böler.
@@ -359,7 +361,7 @@ public sealed class WorkStealingTests
                 m.Complete(seg!);
                 Interlocked.Increment(ref done);
             }
-        })).ToArray();
+        }, TaskCreationOptions.LongRunning)).ToArray();
 
         await Task.WhenAll(tasks);
         Assert.True(m.AllCompleted);

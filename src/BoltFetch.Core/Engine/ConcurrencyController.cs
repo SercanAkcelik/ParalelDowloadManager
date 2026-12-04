@@ -6,7 +6,7 @@ namespace BoltFetch.Engine;
 /// "tek bağlantıda vazgeç" sayacı yalnız sınır 1 iken BAŞLAYAN ve biten denemelerin sinyallerini sayar (düşürmeden önce uçuşta
 /// olan eşzamanlı denemelerin geç gelen 429'ları tek bağlantı denemesi sayılmaz).
 /// </summary>
-internal sealed class ConcurrencyController(int max, DownloadEngineOptions options)
+internal sealed class ConcurrencyController(int max, DownloadEngineOptions options, int? initialLimit = null)
 {
     /// <param name="BackoffStreak">Geri çekilme üssü için ardışık sinyal sayısı (sınır düşürüldüyse 1'e döner).</param>
     /// <param name="SoloStreak">Sınır 1 iken yapılan, ilerlemesiz ardışık tek-bağlantı denemesi sinyalleri.</param>
@@ -22,7 +22,7 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
     private long _lastReduceTimestamp;
     private bool _hasReduced;
 
-    public ConcurrencyGate Gate { get; } = new(max);
+    public ConcurrencyGate Gate { get; } = new(max, initialLimit);
 
     public int Reductions => Volatile.Read(ref _reductions);
 

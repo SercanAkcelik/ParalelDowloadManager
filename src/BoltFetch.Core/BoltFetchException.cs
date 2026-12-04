@@ -69,6 +69,9 @@ public enum BoltFetchErrorCode
 
     /// <summary>Sunucu hız sınırı (429) uyguluyor; tek bağlantıya inilse de ilerleme kaydedilemedi. Journal korunur.</summary>
     RateLimited,
+
+    /// <summary>Tüm bağlantılar (worker'lar) durdu: sunucu yanıt vermeyi kesti. Journal korunur; daha sonra resume ile devam edilir.</summary>
+    AllStalled,
 }
 
 public sealed class BoltFetchException : Exception

@@ -5,9 +5,12 @@ using BoltFetch.Storage;
 namespace BoltFetch.Engine;
 
 /// <summary>Geçici (yeniden denenebilir) hata: 5xx, bozuk Content-Range, erken kapanan akış vb.</summary>
-internal sealed class TransientFailureException(string message, Exception? inner = null, TimeSpan? retryAfter = null)
+internal sealed class TransientFailureException(string message, Exception? inner = null, TimeSpan? retryAfter = null, bool isStall = false)
     : Exception(message, inner)
 {
+    /// <summary>Watchdog'un mutlak durma (sıfır-ilerleme) nedeniyle iptal ettiği deneme.</summary>
+    public bool IsStall { get; } = isStall;
+
     /// <summary>Sunucunun Retry-After ile istediği bekleme (503); yoksa null.</summary>
     public TimeSpan? RetryAfter { get; } = retryAfter;
 }
@@ -236,6 +239,16 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
 
             if (++failures > options.MaxRetries)
             {
+                if (transient is TransientFailureException { IsStall: true } && session.NoRecentProgress())
+                {
+                    // Her şey durdu: yalnız bu segment değil, hiçbir worker StallTimeout süresince bayt almadı.
+                    throw new BoltFetchException(
+                        BoltFetchErrorCode.AllStalled,
+                        $"Sunucu yanıt vermeyi kesti: hiçbir bağlantıdan {options.StallTimeout.TotalSeconds:0.#} sn boyunca veri gelmedi "
+                        + $"({options.MaxRetries} yeniden deneme sonuçsuz). Yarım kalan indirme korundu; daha sonra 'resume' ile devam edin.",
+                        inner: transient);
+                }
+
                 throw new BoltFetchException(
                     BoltFetchErrorCode.RetriesExhausted,
                     $"Segment {segment.Id} {options.MaxRetries} yeniden denemeden sonra da indirilemedi: {transient!.Message}",
@@ -307,7 +320,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                 throw new SilentLimitException("Yanıt gelmedi (watchdog) ama diğer bağlantılar ilerliyor: sessiz eşzamanlılık sınırı.");
             }
 
-            throw new TransientFailureException("Bağlantı durdu (watchdog: bayt gelmedi).");
+            throw new TransientFailureException("Bağlantı durdu (watchdog: bayt gelmedi).", isStall: true);
         }
         finally
         {
@@ -343,10 +356,6 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             var received = start;
             var currentEnd = end;
             var unknownLength = !session.RangeMode && session.TotalBytes is null;
-            var bucket = session.Bucket;
-            var readCap = bucket is null
-                ? buffer.Length
-                : (int)Math.Clamp(bucket.BytesPerSecond / 8, 4096, buffer.Length);
 
             async ValueTask FlushAsync()
             {
@@ -375,7 +384,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             {
                 while (unknownLength || received < currentEnd)
                 {
-                    var want = Math.Min(Math.Min(buffer.Length - count, readCap), unknownLength ? int.MaxValue : currentEnd - received);
+                    var want = Math.Min(Math.Min(buffer.Length - count, session.ReadCap(buffer.Length)), unknownLength ? int.MaxValue : currentEnd - received);
                     var read = await stream.ReadAsync(buffer.AsMemory(count, (int)want), token).ConfigureAwait(false);
                     if (read == 0)
                     {
@@ -391,19 +400,20 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                     activity.MarkBytes();
                     session.NoteBytes();
                     session.Speed.Record(activity.Id, read);
-                    if (bucket is not null)
+                    if (session.IsThrottled)
                     {
                         activity.Throttled = true; // kısıtlama beklemesi durma sayılmaz (K6)
                         try
                         {
-                            await bucket.ConsumeAsync(read, token).ConfigureAwait(false);
+                            await session.ConsumeAsync(read, token).ConfigureAwait(false);
                         }
                         finally
                         {
+                            // Sıra önemli: önce zaman damgası, sonra bayrak. Tersi olursa watchdog, bayrak kalkmış ama damga hâlâ
+                            // kısıtlama beklemesinden ÖNCEKİ değerdeyken (uzun bekleme > StallTimeout) yanlışlıkla "durdu" der.
+                            activity.Touch(_time);
                             activity.Throttled = false;
                         }
-
-                        activity.Touch(_time);
                     }
 
                     var accepted = manager.ReportReceived(segment, received + read, out currentEnd);

@@ -354,6 +354,7 @@ public sealed class MockDownloadServer : IAsyncDisposable
         return output.ToArray();
     }
 
+    private int _bodyCount;
     private int _serving;
     private int _peakServing;
     private int _concurrentGets;
@@ -540,6 +541,11 @@ public sealed class MockDownloadServer : IAsyncDisposable
         var chunkSize = 16 * 1024;
         TimeSpan? delay = null;
         var effectiveBps = Options.BytesPerSecond;
+        if (Options.BytesPerSecondPattern is { Count: > 0 } pattern)
+        {
+            effectiveBps = pattern[(Interlocked.Increment(ref _bodyCount) - 1) % pattern.Count];
+        }
+
         if (Options.SlowRangeStarts is { } slowStarts && slowStarts.Contains(start))
         {
             effectiveBps = Options.SlowBytesPerSecond;
@@ -561,7 +567,7 @@ public sealed class MockDownloadServer : IAsyncDisposable
 
         if (effectiveBps is { } bps and > 0)
         {
-            chunkSize = (int)Math.Clamp(bps / 10, 1, chunkSize);
+            chunkSize = (int)Math.Clamp(bps / 10, 1, Options.LargeChunks && bps >= 1_000_000 ? 256 * 1024 : chunkSize);
             delay = TimeSpan.FromSeconds((double)chunkSize / bps);
         }
 

@@ -8,7 +8,12 @@ namespace BoltFetch.Engine;
 /// <summary>SocketsHttpHandler/HttpClient üretimi ve HTTP sürüm seçimi.</summary>
 public static class ConnectionFactory
 {
-    public static SocketsHttpHandler CreateHandler(DownloadRequest request, Action<SocketsHttpHandler>? configure = null)
+    /// <param name="maxConnectionsPerServer">
+    /// Handler bağlantı tavanı; null ise <see cref="DownloadRequest.Connections"/>. Çalışma anında bağlantı sayısı artırılabilen
+    /// indirmelerde (<see cref="DownloadControl"/>) tavan verilir; gerçek eşzamanlılığı yine <c>ConcurrencyGate</c> sınırlar.
+    /// </param>
+    public static SocketsHttpHandler CreateHandler(
+        DownloadRequest request, Action<SocketsHttpHandler>? configure = null, int? maxConnectionsPerServer = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         EnsureHttpVersionSupported(request.HttpVersion);
@@ -21,13 +26,43 @@ public static class ConnectionFactory
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
             ConnectTimeout = TimeSpan.FromSeconds(30),
-            MaxConnectionsPerServer = Math.Max(1, request.Connections),
+            MaxConnectionsPerServer = Math.Max(1, maxConnectionsPerServer ?? request.Connections),
             EnableMultipleHttp2Connections = true,
             ResponseHeaderEncodingSelector = static (name, _) =>
                 string.Equals(name, "Content-Disposition", StringComparison.OrdinalIgnoreCase) ? Encoding.UTF8 : null,
         };
+        ApplyProxy(handler, request.Proxy);
         configure?.Invoke(handler);
         return handler;
+    }
+
+    private static void ApplyProxy(SocketsHttpHandler handler, ProxySettings? proxy)
+    {
+        switch (proxy?.Mode ?? ProxyMode.System)
+        {
+            case ProxyMode.None:
+                handler.UseProxy = false; // sistem/ortam proxy'si yok sayılır
+                break;
+            case ProxyMode.Manual:
+                handler.UseProxy = true;
+                handler.Proxy = new FixedWebProxy(proxy!.Address!, proxy.GetCredential());
+                break;
+            default:
+                break; // System: SocketsHttpHandler varsayılanı (HttpClient.DefaultProxy)
+        }
+    }
+
+    /// <summary>
+    /// Her hedef için aynı proxy'yi verir. <see cref="WebProxy"/> loopback hedefleri otomatik atladığından (yerel sunucu/test)
+    /// kullanılmaz; kullanıcı proxy'yi açıkça seçtiyse bypass listesi uygulanmaz.
+    /// </summary>
+    private sealed class FixedWebProxy(Uri address, ICredentials? credentials) : IWebProxy
+    {
+        public ICredentials? Credentials { get; set; } = credentials;
+
+        public Uri GetProxy(Uri destination) => address;
+
+        public bool IsBypassed(Uri host) => false;
     }
 
     /// <summary>İndirme için HttpClient; Timeout sonsuzdur (iptal CancellationToken/watchdog ile).</summary>

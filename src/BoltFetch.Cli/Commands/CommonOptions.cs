@@ -38,8 +38,22 @@ internal sealed class NetworkOptions
         Description = "Yönlendirmede -H/-b başlıklarını (host/port/https→http değişiminde bile) korur. Güvenlik riski taşır.",
     };
 
+    public Option<string?> Proxy { get; } = new("--proxy")
+    {
+        Description = "Proxy: 'none' (proxy kullanma) ya da http(s)://[kullanıcı:parola@]sunucu:port. Verilmezse sistem proxy'si.",
+        HelpName = "URL|none",
+    };
+
     public NetworkOptions()
     {
+        Proxy.Validators.Add(r =>
+        {
+            var v = r.GetValueOrDefault<string?>();
+            if (v is not null && !TryParseProxy(v, out _, out var err))
+            {
+                r.AddError(err!);
+            }
+        });
         Header.Validators.Add(r =>
         {
             foreach (var h in r.GetValueOrDefault<string[]>() ?? [])
@@ -67,7 +81,33 @@ internal sealed class NetworkOptions
         command.Options.Add(UserAgent);
         command.Options.Add(Http);
         command.Options.Add(KeepHeadersOnRedirect);
+        command.Options.Add(Proxy);
     }
+
+    /// <summary>--proxy değeri: null → sistem; "none" → proxy yok; URL → elle (parola hata mesajına yazılmaz).</summary>
+    internal static bool TryParseProxy(string value, out ProxySettings proxy, out string? error)
+    {
+        error = null;
+        var text = value.Trim();
+        if (text.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            proxy = ProxySettings.None;
+            return true;
+        }
+
+        if (Uri.TryCreate(text, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            proxy = ProxySettings.Manual(uri);
+            return true;
+        }
+
+        proxy = ProxySettings.System;
+        error = "--proxy değeri 'none' ya da http:// / https:// ile başlayan bir URL olmalı (kullanıcı bilgisi yazdırılmaz).";
+        return false;
+    }
+
+    public ProxySettings GetProxy(ParseResult pr) =>
+        pr.GetValue(Proxy) is { } v && TryParseProxy(v, out var proxy, out _) ? proxy : ProxySettings.System;
 
     public IReadOnlyList<KeyValuePair<string, string>> GetHeaders(ParseResult pr)
     {
@@ -230,6 +270,7 @@ internal static class RequestFactory
             UserAgent = pr.GetValue(net.UserAgent),
             KeepHeadersOnRedirect = pr.GetValue(net.KeepHeadersOnRedirect),
             HttpVersion = net.GetHttp(pr),
+            Proxy = net.GetProxy(pr),
             Connections = pr.GetValue(t.Connections),
             OutputPath = pr.GetValue(t.Output),
             MaxBytesPerSecond = pr.GetValue(t.MaxSpeed),

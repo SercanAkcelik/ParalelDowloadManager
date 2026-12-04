@@ -129,6 +129,36 @@ public sealed class CliParsingTests
     }
 
     [Fact]
+    public void Proxy_option_maps_to_request_and_defaults_to_system()
+    {
+        var (_, download, net, transfer) = Sub(isResume: false);
+        RequestFactory.TryParseUri("http://localhost/f", out var uri);
+
+        var none = RequestFactory.Build(download.Parse(["http://localhost/f", "--proxy", "none"]), net, transfer, uri, isResume: false);
+        var manual = RequestFactory.Build(download.Parse(["http://localhost/f", "--proxy", "http://u:pw@proxy.test:8080"]), net, transfer, uri, isResume: false);
+        var system = RequestFactory.Build(download.Parse(["http://localhost/f"]), net, transfer, uri, isResume: false);
+        var bad = download.Parse(["http://localhost/f", "--proxy", "socks5://x"]);
+
+        Assert.Equal(ProxyMode.None, none.Proxy.Mode);
+        Assert.Equal(ProxyMode.Manual, manual.Proxy.Mode);
+        Assert.Equal("http://proxy.test:8080/", manual.Proxy.Address!.AbsoluteUri);
+        Assert.True(manual.Proxy.HasCredentials);
+        Assert.DoesNotContain("pw", manual.Proxy.ToString(), StringComparison.Ordinal);
+        Assert.Equal(ProxyMode.System, system.Proxy.Mode);
+        Assert.NotEmpty(bad.Errors);
+        Assert.DoesNotContain(bad.Errors, e => e.Message.Contains("socks5://x", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AllStalled_maps_to_network_exit_code_with_resume_hint()
+    {
+        Assert.Equal(ExitCodes.Network, ExitCodes.FromErrorCode(BoltFetchErrorCode.AllStalled));
+        var (message, hint) = ExitCodes.Describe(new BoltFetchException(BoltFetchErrorCode.AllStalled, "Sunucu yanıt vermeyi kesti"));
+        Assert.Contains("Sunucu yanıt vermeyi kesti", message, StringComparison.Ordinal);
+        Assert.Contains("resume", hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Resume_uses_required_mode_and_defaults()
     {
         var (_, cmd, net, transfer) = Sub(isResume: true);

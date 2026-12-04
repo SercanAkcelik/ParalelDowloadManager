@@ -54,6 +54,18 @@ public sealed class MockServerOptions
     /// <summary>Doluysa gövde bu hızla (bayt/sn) akıtılır.</summary>
     public int? BytesPerSecond { get; set; }
 
+    /// <summary>
+    /// true ise hızlı akıtmada (>= 1 MB/sn) parça boyutu 256 KiB'a kadar çıkar. Varsayılan 16 KiB parçalar Windows zamanlayıcı
+    /// çözünürlüğü yüzünden yanıt başına ~1,5 MB/sn'de tavan yapar; yüksek hız gereken testler bunu açar (diğer testler etkilenmez).
+    /// </summary>
+    public bool LargeChunks { get; init; }
+
+    /// <summary>
+    /// Doluysa gövdesi akıtılan N'inci GET yanıtı (1'den başlar) <c>desen[(N-1) % desen.Count]</c> bayt/sn ile akıtılır
+    /// (segmentlerin farklı zamanlarda bitmesi için). <see cref="BytesPerSecond"/>'ı ezer.
+    /// </summary>
+    public IReadOnlyList<int>? BytesPerSecondPattern { get; init; }
+
     /// <summary>Doluysa gövdenin bu kadar baytından sonra bağlantı abort edilir.</summary>
     public long? DropAfterBytes { get; init; }
 

@@ -78,6 +78,12 @@ public sealed class DownloadRequest
     public ResumeMode ResumeMode { get; init; } = ResumeMode.Auto;
 
     /// <summary>
+    /// Proxy ayarı. Varsayılan <see cref="ProxySettings.System"/> (sistem proxy'si, önceki davranış).
+    /// Kimlik bilgisi journal'a, loga veya hata mesajına yazılmaz.
+    /// </summary>
+    public ProxySettings Proxy { get; init; } = ProxySettings.System;
+
+    /// <summary>
     /// false (varsayılan): hedef ad doluysa "ad (1).uzantı", "ad (2).uzantı"... ile benzersiz ad seçilir, mevcut dosyaya dokunulmaz.
     /// true: mevcut dosyanın üzerine yazılır.
     /// </summary>

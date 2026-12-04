@@ -9,8 +9,6 @@ namespace BoltFetch.Cli.Commands;
 
 internal static class ProbeCommand
 {
-    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
-
     public static Command Create(CliContext ctx, Option<bool> verbose)
     {
         var command = new Command("probe", "Sunucu yeteneklerini ve dosya bilgisini gösterir (indirmez).");
@@ -33,19 +31,10 @@ internal static class ProbeCommand
                     KeepHeadersOnRedirect = pr.GetValue(net.KeepHeadersOnRedirect),
                     HttpVersion = net.GetHttp(pr),
                     Connections = 1,
+                    Proxy = net.GetProxy(pr),
                 };
-                using var invoker = new HttpMessageInvoker(ConnectionFactory.CreateHandler(request), disposeHandler: true);
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
-                timeout.CancelAfter(Timeout);
-                ProbeResult info;
-                try
-                {
-                    info = await new HttpProbe(invoker).ProbeAsync(request, timeout.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (!cancel.IsCancellationRequested && timeout.IsCancellationRequested)
-                {
-                    throw new BoltFetchException(BoltFetchErrorCode.ProbeTimeout, $"Sunucu {Timeout.TotalSeconds:0} sn içinde yanıt vermedi.");
-                }
+                var preview = await new DownloadEngine().ProbeAsync(request, cancel.Token).ConfigureAwait(false);
+                var info = preview.Probe;
 
                 Write(ctx, info, TimeProvider.System, request.Headers.Count > 0 || request.Cookie is not null);
                 return ExitCodes.Success;
