@@ -1,3 +1,77 @@
+# REVIEW — Faz 11b (revize 1) — ✅ Kapatıldı (`ce91e87`)
+
+Kapanış: 1–12 uygulandı. Build `-warnaserror` 0 uyarı, 526/526 test. Ekranda yeniden doğrulandı:
+- Tepsiden geri getirme artık ikonik kalmıyor; tekrar küçültünce yine gizleniyor.
+- Gizliyken indirme sürerken tepsi Çıkış → pencere geliyor ve onay soruluyor → Paused, `.part` + journal korunuyor.
+- Yeniden açılınca devam aynı adla tamamlanıyor, hash eşit.
+- Süresi dolmuş balona tıklamak yalnız pencereyi getiriyor.
+- Hayalet simge yok.
+
+6 (menü dışına tıklama) ve sürükle-bırak gerçek fareyle denenemedi → PLAN.md Faz 11b notu.
+
+İnceleme: REVİZE. Kaynak: çalışma ağacındaki Faz 11b (commit edilmedi), `inceleyici` raporu + Opus'un Debug exe ile UIA/Win32 denemesi.
+Doğrulananlar: build `-warnaserror` 0 uyarı, 526/526 test, satır sonları korunmuş (LF). `NOTIFYICONDATAW` x64 düzeni doğru. Ekranda (UIA/Win32):
+- Tepsi simgesi taşma alanında "BoltFetch" olarak görünüyor. Kapanıştan sonra hayalet simge yok.
+- Küçültünce pencere gizleniyor ve görev çubuğu düğmesi kalkıyor.
+- Menü: Göster / Hepsini duraklat (CanExecute'a göre) / Çıkış.
+- Tepsideyken indirme tamamlanınca balon kuruluyor. Tıklayınca öğe seçiliyor. Dosya kaynakla bayt bayt aynı.
+- Pano izleme:
+  - Kapalıyken bildirim yok.
+  - Açıkken düz metin, ftp, iki URL ve cümle içi URL için yok; kırpılmış tek URL için var.
+  - Balon tıklayınca Ekle penceresi URL dolu açılıyor.
+- `--minimized`:
+  - Pencere açılmadan başlıyor ve kuyruk yükleniyor.
+  - İkinci örnek `--minimized` ile 0 döndürüyor ve hiçbir şey göstermiyor.
+  - Simge tıklayınca pencere geliyor.
+- Windows ile başlat:
+  - Açınca Run değeri `"…\BoltFetch.Desktop.exe" --minimized` oluyor.
+  - Kapatınca siliniyor.
+
+Kurallar aynı: commit yok, satır sonları korunur, `-warnaserror` 0 uyarı, tüm testler yeşil.
+
+## Engelleyici
+1. **Tepsiden geri getirme pencereyi küçültülmüş bırakıyor** (ekranda görüldü, iki kez).
+   - Gözlem: simge/Göster/balon tıklandıktan sonra pencere `IsWindowVisible=true` ama `IsIconic=true`. Görev çubuğunda simge durumunda kalıyor, ekrana gelmiyor.
+   - Neden: `App.BringToFront` gizli pencerede önce `WindowState = Normal` atıyor, sonra `Show()` çağırıyor. HWND gizliyken durum değişikliği uygulanmıyor.
+   - Düzeltme: önce `Show()`, sonra `WindowState`'i geri yükle (gerekirse `ShowWindow(SW_RESTORE)`).
+   - Ayrıca küçültmeden önceki durum (`Normal`/`Maximized`) saklanmalı ve geri getirmede o duruma dönülmeli (inceleyici 6).
+   - Bu hatanın yan etkisi: pencere küçültülmüş-görünür kalınca sonraki küçültmede `StateChanged` gelmiyor ve pencere bir daha tepsiye gizlenmiyor.
+2. **Gizliyken indirme sürerken tepsi "Çıkış" çöküyor** (ekranda doğrulandı).
+   - Gözlem: "Pencere kapatılırken Visibility Visible olarak ayarlanamaz veya Show … çağırılamaz" kutusu çıkıyor, uygulama kapanmıyor.
+   - Neden: `MainWindow.OnClosing` → `EnsureVisibleForDialog` → `Show()`, `Closing` olayının içinde çağrılıyor.
+   - Düzeltme: `OnClosing`'de `e.Cancel = true` ve `_shuttingDown` denetiminden sonra, pencere görünmüyorsa ve indirme sürüyorsa `Dispatcher.BeginInvoke(() => { app.BringToFront(); Close(); })` + return. Böylece onay sonraki turda görünür pencereyle açılır.
+   - Tepsi Çıkış işleyicisinde de `HasRunningDownloads` ise `Close()`'dan önce `BringToFront()` çağrılsın.
+   - `await` sonrası iki `EnsureVisibleForDialog` çağrısı kalabilir.
+
+## Önemli
+3. **Simge eklenemezse uygulama kaybolur** (`TrayIcon.cs` AddIcon, `MainWindow` StateChanged, `App` `--minimized`).
+   - `TrayIcon.IsAdded` dışarı açılsın. Yalnız `IsAdded` ise küçültmede `Hide()` yapılsın.
+   - `--minimized` modunda simge yoksa pencere `Minimized` olarak gösterilsin (görev çubuğunda kalır).
+   - `NIM_ADD` başarısızsa `NIM_MODIFY` denensin; başarılıysa `_added = true`. Bu, `TaskbarCreated` gelip simge zaten var olduğunda da geçerli.
+   - İsteğe bağlı: oturum açılışında kabuk hazır değilse kısa zamanlayıcıyla birkaç yeniden deneme.
+4. **Eski balon tıklaması yanlış eylemi çalıştırıyor** (`TrayIcon.cs`, tek `_balloonAction` yuvası).
+   - `NIN_BALLOONTIMEOUT` (0x404) ve `NIN_BALLOONHIDE` (0x403) gelince `_balloonAction = null`.
+   - Böylece Bildirim Merkezi'ndeki eski bir bildirim en son pano URL'sini açmaz. Eski bildirim tıklaması yalnız pencereyi göstersin.
+5. **Kapanışta pano balonu** (`App.xaml.cs` `UrlCopied`): `viewModel.IsClosing` ise hiçbir şey yapılmasın, ya da `ShutdownAsync` başında izleme kapatılsın.
+6. **Tepsi menüsü odak deseni** (`App.OpenTrayMenu`).
+   - Menü UIA ile açıldı ve doğru konumda çıktı. Dışarı tıklayınca kapanması gerçek fareyle denenemedi.
+   - Bilinen sağlam desen: önce `IsOpen = true`, ardından `PresentationSource.FromVisual(_trayMenu)` hwnd'sine `SetForegroundWindow`. Bu desene geçilsin.
+
+## Küçük (hepsi yapılacak)
+7. `CommandLineRequest` kullanım metni `--minimized`'ı da ansın.
+8. `App.xaml.cs:129` yorumu gerçeğe uysun (açılıştaki Run eşitleme hatası sessizce yutuluyor).
+9. `MainViewModel.CurrentSettings` kullanılmıyorsa kaldırılsın.
+10. `ClipboardMonitor`: `GetText` sonrası uzunluk sınırı zaten var. Metin 8 KiB'tan uzunsa filtreye hiç verme (erken çık).
+11. `DropData` `.url` okuma:
+    - En çok 64 KiB + 1 bayt oku (TOCTOU yok).
+    - UTF-8 değilse sistem ANSI kod sayfasına düş (`Encoding.Default` .NET'te UTF-8'dir. `CodePagesEncodingProvider` gerekiyorsa ASCII dışı URL'yi yok saymak da kabul edilir; yorumla belirt).
+12. Tepsi ipucu ilk açılışta da sayıları göstersin (şu an yalnız `CountsText` değişince güncelleniyor; UIA'da ilk ipucu "BoltFetch").
+
+## Sonraya (uygulayıcıda iş yok; Opus PLAN.md'ye not düşer)
+- Run yazımı başarısız olursa `StartWithWindows=true` ayarda kalıyor (mesaj gösteriliyor).
+- Pano balonunda tam URL görünüyor; imzalı URL'ler Bildirim Merkezi geçmişinde kalabilir.
+- Geliştirme exe'si ayar açıkken çalıştırılırsa Run o exe'ye eşitlenir.
+
 # REVIEW — Faz 11a (revize 1) — ✅ Kapatıldı
 
 Kapanış: 1–7 uygulandı (sunucu döngüsü OCE dışı istisnada `RecoverAsync` ile yeni örnek kurar, handler hatası = red, `next` sızıntısı giderildi, Mutex `UnauthorizedAccessException` → `Shutdown(5)`, bekleyen istek sınırı 32, `LibraryImport` + `AllowUnsafeBlocks`). 8 PLAN.md Faz 11a notuna yazıldı. Build `-warnaserror` 0 hata, 482/482 test; iki süreç denemesi tekrarlandı (`--add` → 0, URL Ekle penceresinde; `ftp://` → uyarı, ilk pencerede bir şey yok; temiz kapanış).

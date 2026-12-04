@@ -18,7 +18,7 @@ Her fazın genel kabul şartı: `dotnet build -warnaserror` temiz, `dotnet test`
 | 8 | Core kuyruk yöneticisi (`DownloadManager`), kalıcılık, host bütçesi | ✅ Onaylandı (`82f59e4`) |
 | 9 | WPF iskeleti: ana pencere, liste, URL ekleme | ✅ Onaylandı (`12ea74f`) |
 | 10 | Ayrıntı paneli, ayarlar, hata eşleme | ✅ Onaylandı (`1452623`) |
-| 11 | Windows entegrasyonu: tek örnek, tepsi, pano, `--add` | ⏳ Bekliyor |
+| 11 | Windows entegrasyonu: tek örnek, tepsi, pano, `--add` | ✅ Onaylandı (11a `feb17f1`, 11b `ce91e87`) |
 | 12 | Paketleme ve uçtan uca arayüz kontrolü | ⏳ Bekliyor |
 | 13 | (Opsiyonel, ayrı karar) Tarayıcı yakalama: uzantı + native messaging | ⏳ Karar bekliyor |
 
@@ -187,7 +187,8 @@ Kullanım limiti nedeniyle ikiye bölündü (2026-12-04).
 - Core birim testleri: argüman ayrıştırma; geçersiz JSON, kesik uzunluk öneki, 8 KiB üstü mesaj, bilinmeyen `v`/`kind`, http/https dışı şema, userinfo'lu URL reddediliyor. Windows'a özel pipe testleri: gidiş-dönüş; büyük mesaj/sessiz istemci sonrası sunucu geçerli mesajı hâlâ kabul ediyor; canlı sunucunun DACL'i okunuyor → allow girdisi yalnız geçerli kullanıcı SID'i (Everyone/Users/Network allow yok).
 - `dotnet build -warnaserror` temiz, mevcut 438 test + yeniler yeşil, Core'da AOT/trim uyarısı yok.
 
-### Faz 11b — Tepsi, bildirim, pano, sürükle-bırak, Windows ile başlat
+### Faz 11b — Tepsi, bildirim, pano, sürükle-bırak, Windows ile başlat ✅
+**Tepsi kararı (2026-12-04, Opus):** ne WinForms `NotifyIcon` ne NuGet kütüphanesi. Doğrudan `Shell_NotifyIcon` (`LibraryImport`, mevcut `Win32.cs` deseni) + gizli mesaj penceresi (`HwndSource`) + WPF `ContextMenu`; bildirim = `NIF_INFO` balonu (Windows 10/11'de bildirim olarak görünür). Ölçüm (Release, win-x64, self-contained tek dosya, trim yok): bugün 132,1 MB; `UseWindowsForms=true` ile 165,4 MB (+33 MB) ve `Application`/`Brush`/`Pen` belirsizlikleri için `<Using Remove>` gerekir. Kütüphane (ör. H.NotifyIcon) bağımlılık zinciri ve uyarı riski getirir; tepsi kodu ~250 satır, bağımlılıksız, paket boyutuna etkisi yok.
 **Yapılacaklar**
 - Sistem tepsisi simgesi (WinForms `NotifyIcon` mı küçük bir kütüphane mi — Opus faz başında seçer): küçült → tepsi, menü (Göster, Hepsini duraklat, Çıkış), tamamlanma/hata bildirimi.
 - Pano izleme (varsayılan kapalı): http/https URL kopyalanınca "eklensin mi?" bildirimi.
@@ -227,6 +228,38 @@ Kullanım limiti nedeniyle ikiye bölündü (2026-12-04).
 
 - (Faz 11a notu) 1 revize turu (REVIEW.md; `inceleyici` + Opus iki süreç denemesi). 482 test. Core `Ipc/`: `CommandLineRequest` + `UrlValidator` (tek yer), uzunluk önekli UTF-8 JSON (source-gen, 8 KiB, `<=0` red), `SingleInstancePipeServer/Client`. Sunucuda `CurrentUserOnly` + özel `PipeSecurity` birleşmiyor (`ArgumentException`) → sunucu yalnız `PipeSecurity` (kullanıcı allow, NETWORK deny, sahip = kullanıcı SID — elevated süreçte istemcinin sahip denetimi geçsin diye), istemci `CurrentUserOnly`. Dinleyen yeni örnek bağlantı işlenmeden kurulur (ad boşta kalmaz); beklenmeyen istisnada `RecoverAsync`. Çıkış kodları: 0 kabul, 2 argüman hatası, 3 red, 4 pipe'a ulaşılamadı (~3 sn), 5 pipe/mutex adı başkasında. Bekleyen istek sınırı 32. Modal diyalog `IsWindowEnabled(MainWindow)` ile algılanır, istekler sırayla. **Bilinen:** ilk örnek kapanırken gelen istek red (3) alır, yeniden deneme yok. **Doğrulanamayan:** öne alma/küçültülmüş pencereyi geri getirme ve `AllowSetForegroundWindow` etkisi gözle görülmedi (ekran görüntüsü alınamadı, doğrulama UI Automation metniyle); hata kutularından sonra çıkış kodu 2 gözlenmedi (kod incelemesi); mutex ACL yolu ve 32 sınırı çalıştırılmadı.
 
+- (Faz 11b notu) 1 revize turu (REVIEW.md; `inceleyici` + Opus'un UIA/Win32 denemesi). 526 test (+44).
+  - Kod konumu:
+    - Core `Integration/`: `InternetShortcut`, `ClipboardUrlFilter`/`UrlTextExtractor`, `StartupRegistration` (`IRunValueStore` + `Apply` + `BuildCommand`).
+    - `CommandLineRequest`: `--minimized`, yalnız tek başına geçerli.
+    - `AppSettings.MonitorClipboard`/`StartWithWindows`: varsayılan false.
+    - Desktop: `TrayIcon` (gizli üst düzey `HwndSource`; message-only pencere `TaskbarCreated` almaz), `ClipboardMonitor`, `DropData`, `RegistryRunValueStore`.
+  - Davranış:
+    - Küçült → `Hide`, ama yalnız simge eklendiyse. Geri getirme küçültme öncesi duruma döner.
+    - Gizliyken çıkışta onay için pencere sonraki turda gösterilip yeniden kapatılır (Closing içinde `Show` yasak).
+    - Balon eylemi zaman aşımı/gizlenmede silinir. Kendi pano yazımı `GetClipboardOwner` ile ayrılır.
+  - Ekranda doğrulanan (Debug exe, UIA/Win32; computer-use uygulamayı tanımadı, izin kartı yanıtsız kaldı):
+    - Simge taşma alanında; kapanış sonrası hayalet simge yok. Küçült → gizli + görev çubuğu düğmesi yok; geri getirme normal (revizeden önce ikonik kalıyordu).
+    - Menü üç madde.
+    - Tepsideyken tamamlanma balonu → tıkla → öğe seçili.
+    - Gizliyken indirme sürerken tepsi Çıkış → pencere + onay → Paused, `.part`+journal korunur. Yeniden açılınca devam aynı adla tamamlanır, hash eşit. (Revizeden önce "Pencere kapatılırken Show…" hatasıyla kapanmıyordu.)
+    - Pano kapalıyken bildirim yok; açıkken yalnız tek URL'de (düz metin, ftp, iki URL, cümle içi → yok). Balon tıkı → Ekle penceresi URL dolu.
+    - `--minimized`: gizli başlangıç; ikinci örnek 0 döner.
+    - Windows ile başlat: Run açılınca yazılıyor, kapatılınca siliniyor.
+    - Balon tıkları ve menü tepsi geri çağrı mesajı gönderilerek sınandı.
+    - Pakete etkisi yok (WinForms yok).
+  - **Doğrulanamayan (Faz 12 uçtan uca listesine):**
+    - Sürükle-bırak (`.url`, tarayıcı bağlantısı, metin) gerçek fareyle denenmedi; ayrıştırıcılar Core testli.
+    - Balonun gözle görünmesi ve Bildirim Merkezi'nden tıklama.
+    - Menünün dışarı tıklayınca kapanması.
+    - Explorer yeniden başlatılınca simgenin geri gelmesi.
+    - Gerçek oturum açılışında Run ile başlangıç.
+  - **Sonraya:**
+    - Run yazımı başarısızsa `StartWithWindows=true` ayarda kalır (mesaj gösterilir).
+    - Pano balonunda tam URL görünür; imzalı URL Bildirim Merkezi geçmişinde kalabilir.
+    - Geliştirme exe'si ayar açıkken çalışırsa Run o exe'ye eşitlenir.
+    - Explorer, test edilen Debug exe için `HKCU\Control Panel\NotifyIconSettings` altında bir girdi oluşturdu (kabuk önbelleği; silinmedi).
+
 ## Son uçtan uca kontrol (2026-12-04) — ✅
 Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). AOT exe ile gerçek internette (proof.ovh.net 10 MB): `download --sha256` → 0; `--max-speed 1M` ile başlatıp süreç zorla öldürüldü → `.part` + `.idm.meta` kaldı → `resume` → "Resume edildi: evet", hash doğrulandı; yanlış hash → çıkış 6, dosyalar silindi. İki dosya curl referansıyla bayt bayt aynı.
 
@@ -241,3 +274,4 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - Küçük açıklar (1) ve (3) Faz 7'ye alındı; (2) aria2c benchmark'ı açık kalıyor.
 - **Sıradaki (güncelleme 2026-12-04):** "Arayüz Fazları" (7–13) eklendi. WPF onaylandı. Faz 7 (`2a5c2f0`), Faz 8 (`82f59e4`), Faz 9 (`12ea74f`) ve Faz 10 (`1452623`) onaylandı, 438 test. **Sıradaki iş: Faz 11** (tek örnek, tepsi, pano, `--add`) → `uygulayici`; Faz 9/10 notlarındaki Faz 11 maddelerine bak. Faz 11, 11a (tek örnek + `--add`, ✅)  ve 11b olarak bölündü.
 - **Kaldığı yer (2026-12-04):** Faz 11a onaylandı ✅ (1 revize turu; 482 test; ayrıntı Faz 11a notu). **Sıradaki: Faz 11b** (tepsi, bildirim, pano izleme, sürükle-bırak, Windows ile başlat) → `uygulayici`; faz başında tepsi için WinForms `NotifyIcon` mı küçük bir kütüphane mi kararı verilir.
+- **Kaldığı yer (2026-12-04):** Faz 11b onaylandı ✅ (`ce91e87`; 1 revize turu; 526 test; ayrıntı Faz 11b notu). Faz 11 tamam. **Sıradaki: Faz 12** (paketleme ve uçtan uca kontrol) → `uygulayici`. Faz 9/10/11a/11b notlarındaki "doğrulanamayan" maddeler (gerçek %150/%175 ölçek, sürükle-bırak, balonun görünmesi, Explorer yeniden başlatma, Run ile oturum açılışı) Faz 12 uçtan uca listesine eklenmeli. Push yapılmadı.
