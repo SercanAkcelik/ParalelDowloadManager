@@ -105,4 +105,10 @@ public sealed class MockServerOptions
 
     /// <summary>true ise If-Range hiçbir zaman eşleşmez: Range'li istek tam 200 yanıt alır (doğrulayıcı probe'dan sonra değişti simülasyonu).</summary>
     public bool IfRangeAlwaysMismatch { get; set; }
+
+    /// <summary>true ise sunucu TLS (çalışma zamanında üretilen self-signed sertifika) + ALPN ile HTTP/1.1 ve HTTP/2 sunar; adresler https olur.</summary>
+    public bool Http2 { get; init; }
+
+    /// <summary>Doluysa Kestrel'in bağlantı başına eşzamanlı HTTP/2 stream sınırı (SETTINGS_MAX_CONCURRENT_STREAMS). Yalnız <see cref="Http2"/> ile.</summary>
+    public int? MaxConcurrentStreams { get; init; }
 }

@@ -8,12 +8,12 @@ namespace BoltFetch.Engine;
 /// <summary>SocketsHttpHandler/HttpClient üretimi ve HTTP sürüm seçimi.</summary>
 public static class ConnectionFactory
 {
-    public static SocketsHttpHandler CreateHandler(DownloadRequest request)
+    public static SocketsHttpHandler CreateHandler(DownloadRequest request, Action<SocketsHttpHandler>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         EnsureHttpVersionSupported(request.HttpVersion);
 
-        return new SocketsHttpHandler
+        var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.None,
@@ -26,6 +26,8 @@ public static class ConnectionFactory
             ResponseHeaderEncodingSelector = static (name, _) =>
                 string.Equals(name, "Content-Disposition", StringComparison.OrdinalIgnoreCase) ? Encoding.UTF8 : null,
         };
+        configure?.Invoke(handler);
+        return handler;
     }
 
     /// <summary>İndirme için HttpClient; Timeout sonsuzdur (iptal CancellationToken/watchdog ile).</summary>

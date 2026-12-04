@@ -1,7 +1,11 @@
 using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.IO.Compression;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
@@ -38,7 +42,11 @@ public sealed class MockDownloadServer : IAsyncDisposable
             var recorded = new RecordedRequest(
                 request.Method,
                 request.Path + request.QueryString.Value,
-                headers);
+                headers)
+            {
+                Protocol = request.Protocol,
+                ConnectionId = request.HttpContext.Connection.Id,
+            };
 
             lock (_gate)
             {
@@ -133,7 +141,7 @@ public sealed class MockDownloadServer : IAsyncDisposable
         WebApplication? secondary = null;
         Uri? secondaryUri = null;
 
-        var primary = Build(ctx => server!.HandleAsync(ctx, server._primaryLog));
+        var primary = Build(options, ctx => server!.HandleAsync(ctx, server._primaryLog));
         try
         {
             await primary.StartAsync();
@@ -141,7 +149,7 @@ public sealed class MockDownloadServer : IAsyncDisposable
 
             if (options.CrossHost)
             {
-                secondary = Build(ctx => server!.HandleAsync(ctx, server._secondaryLog));
+                secondary = Build(options, ctx => server!.HandleAsync(ctx, server._secondaryLog));
                 await secondary.StartAsync();
                 secondaryUri = GetAddress(secondary);
             }
@@ -170,15 +178,50 @@ public sealed class MockDownloadServer : IAsyncDisposable
         }
     }
 
-    private static WebApplication Build(RequestDelegate handler)
+    private static WebApplication Build(MockServerOptions options, RequestDelegate handler)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        if (options.Http2)
+        {
+            var certificate = CreateSelfSignedCertificate();
+            builder.WebHost.ConfigureKestrel(kestrel =>
+            {
+                if (options.MaxConcurrentStreams is { } streams)
+                {
+                    kestrel.Limits.Http2.MaxStreamsPerConnection = streams;
+                }
+
+                kestrel.Listen(IPAddress.Loopback, 0, listen =>
+                {
+                    listen.Protocols = HttpProtocols.Http1AndHttp2; // TLS + ALPN
+                    listen.UseHttps(certificate);
+                });
+            });
+        }
+        else
+        {
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+        }
+
         var app = builder.Build();
         // Sunucu örneği StartAsync'ten sonra atanır; ilk istekten önce hazırdır.
         app.Run(handler);
         return app;
+    }
+
+    /// <summary>Test için bellekte üretilen self-signed sertifika (dosyaya yazılmaz). Windows SChannel için PFX'ten yeniden yüklenir.</summary>
+    private static X509Certificate2 CreateSelfSignedCertificate()
+    {
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddIpAddress(IPAddress.Loopback);
+        san.AddDnsName("localhost");
+        request.CertificateExtensions.Add(san.Build());
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false));
+        using var ephemeral = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        return X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pfx), null);
     }
 
     private static Uri GetAddress(WebApplication app)

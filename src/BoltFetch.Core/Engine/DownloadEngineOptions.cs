@@ -66,4 +66,7 @@ public sealed class DownloadEngineOptions
 
     /// <summary>Ek durum alıcısı (ör. test/telemetri); ResumeJournal her zaman motor tarafından ayrıca çağrılır. Varsayılan no-op.</summary>
     public IDownloadStateSink StateSink { get; init; } = NullDownloadStateSink.Instance;
+
+    /// <summary>Test kancası: <see cref="ConnectionFactory"/> el değmeden önce SocketsHttpHandler'ı özelleştirir (ör. self-signed sertifika). Varsayılan null (davranış değişmez).</summary>
+    public Action<System.Net.Http.SocketsHttpHandler>? ConfigureHandler { get; init; }
 }

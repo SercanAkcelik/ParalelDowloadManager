@@ -24,7 +24,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         var time = _options.TimeProvider;
         var startTimestamp = time.GetTimestamp();
 
-        using var invoker = new HttpMessageInvoker(ConnectionFactory.CreateHandler(request), disposeHandler: true);
+        using var invoker = new HttpMessageInvoker(ConnectionFactory.CreateHandler(request, _options.ConfigureHandler), disposeHandler: true);
         var probe = new HttpProbe(invoker);
         var info = await ProbeWithTimeoutAsync(probe, request, cancellationToken).ConfigureAwait(false);
 
