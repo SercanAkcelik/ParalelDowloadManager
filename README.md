@@ -15,6 +15,7 @@ Mimari kurallar için `TASARIM.md`, faz takibi için `PLAN.md` dosyalarına bak�
 - Dosya adı temizleme (path traversal, Windows ayrılmış adları), FAT32 / boş alan ön kontrolleri.
 - `probe` ile sunucu yeteneklerini inceleme, `benchmark` ile aria2c / curl karşılaştırması.
 - Canlı Spectre ilerleme çubuğu; çıktı yönlendirilmişse ya da `--quiet` ile sade çıktı.
+- Masaüstü uygulaması (WPF, yalnız Windows): kuyruk, ayrıntı paneli, sürükle-bırak, pano izleme, tepsi ve tamamlanma bildirimi. Ayrıntılar aşağıda.
 
 ## Derleme ve test
 
@@ -34,6 +35,78 @@ dotnet publish src/BoltFetch.Cli -c Release -r win-x64
 Çıktı: `src/BoltFetch.Cli/bin/Release/net10.0/win-x64/publish/boltfetch.exe`.
 Native AOT için MSVC bağlayıcısı (Visual Studio "Desktop development with C++" iş yükü) gerekir. `vswhere.exe` PATH'te
 değilse `C:\Program Files (x86)\Microsoft Visual Studio\Installer` dizinini PATH'e ekleyin.
+
+## Masaüstü uygulaması (Windows)
+
+Masaüstü uygulaması aynı indirme çekirdeğini WPF arayüzüyle sunar. Tek bir `BoltFetch.exe` olarak yayımlanır ve aynı anda yalnız bir örnek çalışır.
+
+### Kurulum
+
+`BoltFetch.exe` tek dosyadır (self-contained; .NET kurulumu gerekmez, yaklaşık 62 MB). Üretmek için depo kökünde PowerShell ile `.\build\publish.ps1` çalıştırın.
+
+Çıktılar `publish\` altına yazılır: masaüstü `publish\desktop\BoltFetch.exe`, CLI (Native AOT) `publish\cli\boltfetch.exe`.
+
+### Ekran görüntüsü
+
+![BoltFetch ana pencere](docs/ekran.png)
+
+### Temel kullanım
+
+- **Ekleme:** `+ Ekle` ile bir ya da birden çok URL girin; hedef klasörü, dosya adını ve isteğe bağlı SHA-256 özetini ön izlemeden sonra belirleyip "Hemen başlat" ya da "Kuyruğa ekle (duraklatılmış)" seçin.
+- **Duraklat / devam:** Başlat, Duraklat, Hepsini başlat ve Hepsini duraklat düğmeleri. Duraklatılan indirme `.part` ve journal sayesinde kaldığı yerden devam eder.
+- **Ayrıntı paneli:** Listeden bir öğe seçildiğinde kaynak ve nihai URL, doğrulayıcı, segment haritası, sayaçlar ve hata açıklaması alt panelde görünür.
+- **Sürükle-bırak:** Explorer'dan bir `.url` dosyası, tarayıcıdan bir bağlantı ya da seçili metin ana pencereye bırakıldığında URL ekle penceresi dolu açılır.
+- **Pano izleme:** Varsayılan kapalıdır; Ayarlar'dan açılır. Açıkken panoya kopyalanan indirme URL'si bildirim ya da öneri olarak sunulur.
+- **Tepsi:** Pencere küçültülünce tepsiye gizlenir; simgeye tıklayınca geri gelir. Pencereyi kapatmak (ya da tepsi menüsünden Çıkış) uygulamadan çıkar; indirme sürüyorsa onay sorulur ve indirmeler sonraki açılışta kaldığı yerden sürer.
+- **Tamamlanma bildirimi:** İndirme bittiğinde tepsi balonuyla bildirilir.
+
+### Komut satırı (masaüstü)
+
+```
+BoltFetch.exe --minimized
+BoltFetch.exe --add URL
+BoltFetch.exe --add URL --start
+```
+
+- `--minimized`: uygulamayı tepside gizli başlatır.
+- `--add URL`: URL'yi çalışan örneğe gönderir; orada bu URL ile dolu bir "URL ekle" penceresi açılır. Örnek çalışmıyorsa uygulama başlatılır.
+- `--add URL --start`: URL'yi diyalog açmadan doğrudan kuyruğa ekleyip başlatır.
+- İkinci `BoltFetch.exe` çağrısı yeni bir örnek açmaz; istek çalışan örneğe iletilir.
+- Geçersiz URL'de çıkış kodu 2 döner ve bir hata kutusu gösterilir.
+
+### Ayarlar
+
+Ayarlar penceresinden şunlar yönetilir:
+
+- İndirme klasörü, eşzamanlı indirme sayısı, öğe başına bağlantı sayısı (varsayılan 4) ve host başına bağlantı bütçesi.
+- Hız sınırı (öğe ve küresel).
+- Proxy: sistem proxy'si, kapalı (`none`) ya da elle adres. Proxy parolası DPAPI ile şifrelenir; `settings.json` içinde düz metin yoktur.
+- User-Agent (varsayılan `BoltFetch/{sürüm}`) ve SHA-256 doğrulama.
+- Pano izleme (varsayılan kapalı).
+- Windows ile başlat.
+
+### Dosya konumları
+
+- `%LOCALAPPDATA%\BoltFetch`: `queue.json` (kuyruk), `settings.json` (ayarlar) ve diğer uygulama verisi.
+- İndirme hedefinin yanında geçici dosyalar: `.part` (veri), `.idm.meta` (devam journal'ı) ve `.lock` (indirme sürerken hedefi kilitler).
+
+### Kaldırma
+
+Uygulamayı kapatın, ardından:
+
+1. Windows ile başlat ayarını kapatın, ya da Run değerini silin:
+
+   ```
+   Remove-ItemProperty -Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name BoltFetch -ErrorAction SilentlyContinue
+   ```
+
+2. Veri klasörünü silin (kuyruk ve ayarlar da gider):
+
+   ```
+   Remove-Item -Recurse -Force "$env:LOCALAPPDATA\BoltFetch"
+   ```
+
+3. `BoltFetch.exe` dosyasını silin.
 
 ## Kullanım
 
@@ -135,6 +208,9 @@ Hata mesajları tek satır Türkçe özet (+ gerekirse "İpucu") şeklindedir; y
 - `Content-Encoding: gzip` gibi kodlanmış yanıtlar desteklenmez.
 - Windows odaklıdır (sparse dosya, uzun yol desteği); Linux/macOS denenmemiştir.
 - `benchmark` yalnızca PATH'te bulunan `aria2c` ve `curl` ile çalışır; hiçbir şey kurmaz.
+- Masaüstü uygulaması yalnız Windows için.
+- Hetzner gibi IP başına istek sınırı koyan sunucularda yüksek bağlantı sayısı 429'a takılabilir; CLI'de `-c 1`, masaüstünde ayarlardan düşük bağlantı sayısı önerilir. <!-- 12b: 429 -->
+- Masaüstünde tarayıcı yakalama yok (Faz 13, opsiyonel).
 
 ## Lisans
 

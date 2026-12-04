@@ -19,7 +19,7 @@ Her fazın genel kabul şartı: `dotnet build -warnaserror` temiz, `dotnet test`
 | 9 | WPF iskeleti: ana pencere, liste, URL ekleme | ✅ Onaylandı (`12ea74f`) |
 | 10 | Ayrıntı paneli, ayarlar, hata eşleme | ✅ Onaylandı (`1452623`) |
 | 11 | Windows entegrasyonu: tek örnek, tepsi, pano, `--add` | ✅ Onaylandı (11a `feb17f1`, 11b `ce91e87`) |
-| 12 | Paketleme ve uçtan uca arayüz kontrolü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README) | 🔨 12a ✅ (`2a25d83`), 12b ✅, 12c bekliyor |
+| 12 | Paketleme ve uçtan uca arayüz kontrolü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README) | ✅ Onaylandı (12a `2a25d83`, 12b `d302682`, 12c ayrı commit) |
 | 13 | (Opsiyonel, ayrı karar) Tarayıcı yakalama: uzantı + native messaging | ⏳ Karar bekliyor |
 
 Durum değerleri: ⏳ Bekliyor · 🔨 Uygulamada · 🔍 İncelemede · ✅ Onaylandı (commit hash ile)
@@ -109,11 +109,17 @@ Ayrıntı: PLAN-ARSIV.md.
   - **Sonraya (Hetzner 429, kök neden doğrulanmadı):** `ConcurrencyController._soloStreak` tüm worker'larda ortak ve olay sayıyor → sınır 1'e inince 8 worker'ın birer 429'u sayacı hemen doldurur; havuzdaki boşta bağlantılar sunucuda sayılmaya devam ediyor olabilir. Öneri: solo vazgeçmeyi süreye bağla (≥60 sn), sınır düşünce boşta bağlantıları kapat, Retry-After yoksa solo backoff 15 sn'den başlasın; MockDownloadServer'a "N'den fazla eşzamanlı bağlantıya 429" modu + test. Ayrıca CLI hata mesajı zaten `-c 1` öneriyor.
   - Gözlemler: geçersiz URL'de ikinci örnek hata kutusunda bekler (betiği kilitleyebilir); indirme yokken pencere kapatılınca süreç tepside kalır (tasarım). Temizlik: Run değeri yok, `%LOCALAPPDATA%\BoltFetch` yok, test dosyaları silindi.
 
-### Faz 12c — Ekran/elle kontroller + README ⏳
+### Faz 12c — Ekran/elle kontroller + README ✅
 - Ekranda: gerçek %150/%175 ölçek (sistem ayarı yalnız kullanıcı onayıyla ya da kullanıcı kendisi değiştirir), gerçek fareyle sürükle-bırak (`.url`, tarayıcı bağlantısı, metin), tepsi balonunun görünmesi ve Bildirim Merkezi'nden tıklama, menünün dışarı tıklayınca kapanması, Explorer yeniden başlatılınca simge, gerçek oturum açılışında Run.
 - Ekranda doğrulanamayanlar için kullanıcıya kısa kontrol listesi (`docs/kontrol-listesi.md`).
 - README'ye arayüz bölümü: kurulum (tek exe), ekran görüntüsü, ayarlar, dosya konumları (`%LOCALAPPDATA%\BoltFetch`), tepsi/pano/`--add`/`--minimized`, kaldırma (Run değeri + veri klasörü).
 - **Kabul:** her madde sonucuyla (doğrulandı / kullanıcı listesine) PLAN.md'de; "Kaldığı yer": proje tamam, Faz 13 opsiyonel.
+- (12c sonuçları, 2026-12-05; ikinci ekranda, computer use — Explorer yalnız "click" yetkisinde, bu yüzden sağ tık/sürükle yapılamadı)
+  - ✅ Gerçek %125 ölçekli ikinci ekranda (N156HMA, 1920×1080 @125%) ana pencere ve ayrıntı paneli kırpılmadan, keskin; pencere simgesi görünüyor. Ekran görüntüsü `docs/ekran.png` (README'de).
+  - ✅ `--add URL --start` çalışan örneğe iletildi (çıkış 0), indirme tamamlandı, gizli/küçültülmüş pencere öne geldi.
+  - 🔎 Bulgu (düzeltildi, yalnız doküman): pencereyi **kapatmak uygulamadan çıkar** (indirme yoksa onaysız); tepsiye gizleme **küçültmeyle** olur. README ve 12b gözlemi "kapatınca tepside kalır" diyordu → README/kontrol listesi düzeltildi. Örnek çalışmıyorken `--add` yeni örneği başlatır ve o süreç uygulamanın kendisi olur (çağıran betik dönmez — tasarım).
+  - → Kullanıcı listesine (`docs/kontrol-listesi.md`): %150/%175 ölçek (sistem ayarı değiştirilmedi), tepsi simgesi (Win11 taşma alanında; UIA ile bulunamadı), gerçek fareyle sürükle-bırak, tepsi balonu + Bildirim Merkezi, tepsi menüsünün dışarı tıklayınca kapanması, Explorer yeniden başlatma, Run ile oturum açılışı, pano izleme, kaldırma sonrası temizlik.
+  - README: "Masaüstü uygulaması (Windows)" bölümü (kurulum, ekran görüntüsü, kullanım, komut satırı, ayarlar, dosya konumları, kaldırma) + Sınırlamalar. Temizlik: Run değeri yok, `%LOCALAPPDATA%\BoltFetch` yok, test indirmeleri silindi.
 
 ## Faz 13 — (Opsiyonel) Tarayıcı yakalama
 - Chrome/Edge MV3 uzantısı + native messaging host (Faz 11'deki pipe'a iletir). Ayrı karar: kapsam, mağaza yayını, güvenlik (hangi sitelerin cookie'si aktarılır). Faz 12 sonrası ayrıca planlanır.
