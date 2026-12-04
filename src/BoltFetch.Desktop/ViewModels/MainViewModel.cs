@@ -5,12 +5,16 @@ using System.IO;
 using System.Windows.Threading;
 using BoltFetch.Desktop.Services;
 using BoltFetch.Engine;
+using BoltFetch.Integration;
 using BoltFetch.Queue;
 using BoltFetch.Settings;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace BoltFetch.Desktop.ViewModels;
+
+/// <summary>Tepsi bildirimi için indirme geçişi (iş kuralı değil; yalnız metin ve hedef öğe).</summary>
+public sealed record DownloadNotice(Guid ItemId, bool IsError, string Title, string Text);
 
 /// <summary>Ana pencere: indirme listesi, komutlar ve durum çubuğu. İş kuralı <see cref="DownloadManager"/>'dadır.</summary>
 public sealed partial class MainViewModel : ObservableObject
@@ -26,6 +30,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly SettingsStore _settingsStore;
     private AppSettings _settings;
     private readonly string? _settingsLoadWarning;
+    private readonly IRunValueStore _runStore;
 
     /// <summary>Çift tıkla açılırken onay istenen (çalıştırılabilir/betik) uzantılar.</summary>
     private static readonly HashSet<string> ExecutableExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -42,8 +47,10 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _initialized;
 
     public MainViewModel(
-        DownloadManager manager, IDialogService dialogs, Dispatcher dispatcher, SettingsStore settingsStore, SettingsLoadResult settings)
+        DownloadManager manager, IDialogService dialogs, Dispatcher dispatcher, SettingsStore settingsStore, SettingsLoadResult settings,
+        IRunValueStore runStore)
     {
+        _runStore = runStore;
         _manager = manager;
         _dialogs = dialogs;
         _dispatcher = dispatcher;
@@ -58,6 +65,40 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Çağıran, ekleme sonrası satırı seçip görünür kılmak için kullanır.</summary>
     public event Action<DownloadItemViewModel>? ItemRevealRequested;
+
+    /// <summary>Bir indirme tamamlandı/başarısız oldu (yalnız durum geçişinde; ilk yükleme, duraklatma ve kaldırma değil). UI iş parçacığı.</summary>
+    public event Action<DownloadNotice>? NoticeRaised;
+
+    /// <summary>Ayarlar uygulandı (kaydedildi): tepsi/pano izleme canlı güncellenir.</summary>
+    public event Action<AppSettings>? SettingsApplied;
+
+    /// <summary>Verilen öğeyi listede seçip görünür kılar (bildirim tıklaması).</summary>
+    public void RevealItem(Guid id)
+    {
+        if (_byId.TryGetValue(id, out var row))
+        {
+            ItemRevealRequested?.Invoke(row);
+        }
+    }
+
+    /// <summary>Aynı URL kuyrukta zaten var mı (pano bildirimi tekrarını önler).</summary>
+    public bool HasUrl(Uri url) =>
+        Items.Any(r => string.Equals(r.Item.Url.AbsoluteUri, url.AbsoluteUri, StringComparison.Ordinal));
+
+    /// <summary>
+    /// "Windows ile başlat" Run değerini ayarla eşitler (kapalıyken yalnız varsa silinir). Hata metni ya da null.
+    /// <paramref name="report"/> true ise hata kullanıcıya gösterilir.
+    /// </summary>
+    public string? SyncStartupRegistration(bool report)
+    {
+        var error = StartupRegistration.Apply(_runStore, _settings.StartWithWindows, Environment.ProcessPath);
+        if (error is not null && report)
+        {
+            _dialogs.ShowMessage("Windows ile başlat", error);
+        }
+
+        return error;
+    }
 
     [ObservableProperty]
     private string _totalSpeedText = "0 B/sn";
@@ -181,7 +222,9 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (_byId.TryGetValue(item.Id, out var row))
             {
+                var previous = row.State;
                 row.Update(item);
+                NotifyOnTransition(row, previous);
             }
             else if (_manager.Get(item.Id) is not null)
             {
@@ -191,6 +234,25 @@ public sealed partial class MainViewModel : ObservableObject
             RaiseCommandStates();
             UpdateStatusBar();
         });
+    }
+
+    /// <summary>Yalnız → Completed ve → Failed geçişleri bildirilir; yeni yüklenen (AddRow) terminal öğeler geçiş sayılmaz.</summary>
+    private void NotifyOnTransition(DownloadItemViewModel row, DownloadState previous)
+    {
+        if (IsClosing || previous == row.State)
+        {
+            return;
+        }
+
+        if (row.State == DownloadState.Completed)
+        {
+            NoticeRaised?.Invoke(new DownloadNotice(row.Id, false, "İndirme tamamlandı", row.Name));
+        }
+        else if (row.State == DownloadState.Failed)
+        {
+            var info = row.Item.ErrorCode is { } code ? ErrorCatalog.Get(code, row.Item.HttpStatus).Message : "Bilinmeyen hata";
+            NoticeRaised?.Invoke(new DownloadNotice(row.Id, true, "İndirme başarısız", $"{row.Name} — {info}"));
+        }
     }
 
     private void OnItemProgress(ItemProgressEventArgs e) => _latestProgress[e.Id] = e.Progress;
@@ -286,6 +348,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Tek örnek IPC / <c>--add</c>: URL dolu Ekle penceresini açar (start=false).</summary>
     public void OpenAddDialogFor(Uri url) => AddUrlCore(url.AbsoluteUri);
+
+    /// <summary>Sürükle-bırak: birden çok URL, Ekle penceresinin çok satırlı alanında (start=false).</summary>
+    public void OpenAddDialogFor(IReadOnlyList<Uri> urls) =>
+        AddUrlCore(string.Join(Environment.NewLine, urls.Select(static u => u.AbsoluteUri)));
 
     /// <summary>Tek örnek IPC / <c>--add --start</c>: varsayılan ayarlarla Core ekleme yolundan ekler ve başlatır.</summary>
     public void AddAndStart(Uri url)
@@ -572,6 +638,8 @@ public sealed partial class MainViewModel : ObservableObject
         _settings.ApplyTo(_manager);
         OnPropertyChanged(nameof(GlobalLimitEnabled));
         OnPropertyChanged(nameof(GlobalLimitText));
+        SyncStartupRegistration(report: true);
+        SettingsApplied?.Invoke(_settings.Clone());
     }
 
     // ---- Hata eylemleri ----

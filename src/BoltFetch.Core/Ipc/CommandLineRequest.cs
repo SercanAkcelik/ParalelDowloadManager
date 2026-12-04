@@ -12,14 +12,20 @@ public enum CommandKind
     Invalid,
 }
 
-/// <summary>Komut satırından ya da pipe'tan gelen, doğrulanmış istek. Yalnız URL ve start taşır (klasör/ad yok).</summary>
-public sealed record CommandLineRequest(CommandKind Kind, Uri? Url = null, bool Start = false, string? Error = null)
+/// <summary>
+/// Komut satırından ya da pipe'tan gelen, doğrulanmış istek. Yalnız URL ve start taşır (klasör/ad yok).
+/// <see cref="Minimized"/> yalnız komut satırından (<c>--minimized</c>) gelir; pipe'a yazılmaz.
+/// </summary>
+public sealed record CommandLineRequest(CommandKind Kind, Uri? Url = null, bool Start = false, string? Error = null, bool Minimized = false)
 {
     public static CommandLineRequest Show { get; } = new(CommandKind.Show);
 
+    /// <summary><c>--minimized</c>: ilk örnek pencereyi göstermeden tepside başlar; ikinci örnek hiçbir şey göndermeden çıkar.</summary>
+    public static CommandLineRequest ShowMinimized { get; } = new(CommandKind.Show, Minimized: true);
+
     public static CommandLineRequest Invalid(string error) => new(CommandKind.Invalid, Error: error);
 
-    /// <summary>argümansız → Show; <c>--add URL [--start]</c> → Add; başka her şey → Invalid.</summary>
+    /// <summary>argümansız → Show; <c>--minimized</c> (tek başına) → Show+Minimized; <c>--add URL [--start]</c> → Add; başka her şey → Invalid.</summary>
     public static CommandLineRequest Parse(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -31,6 +37,7 @@ public sealed record CommandLineRequest(CommandKind Kind, Uri? Url = null, bool 
         string? urlText = null;
         var add = false;
         var start = false;
+        var minimized = false;
         foreach (var arg in args)
         {
             switch (arg)
@@ -45,6 +52,9 @@ public sealed record CommandLineRequest(CommandKind Kind, Uri? Url = null, bool 
                     break;
                 case "--start":
                     start = true;
+                    break;
+                case "--minimized":
+                    minimized = true;
                     break;
                 default:
                     if (arg.StartsWith("--", StringComparison.Ordinal))
@@ -62,9 +72,16 @@ public sealed record CommandLineRequest(CommandKind Kind, Uri? Url = null, bool 
             }
         }
 
+        if (minimized)
+        {
+            return add || start || urlText is not null
+                ? Invalid("--minimized yalnız tek başına kullanılabilir.")
+                : ShowMinimized;
+        }
+
         if (!add)
         {
-            return Invalid("Beklenmeyen argüman. Kullanım: BoltFetch.Desktop.exe [--add URL [--start]]");
+            return Invalid("Beklenmeyen argüman. Kullanım: BoltFetch.Desktop.exe [--minimized | --add URL [--start]]");
         }
 
         if (urlText is null)

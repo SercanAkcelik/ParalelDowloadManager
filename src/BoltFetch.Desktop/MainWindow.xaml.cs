@@ -26,6 +26,67 @@ public partial class MainWindow : Window
             Grid.ScrollIntoView(row);
         };
         Loaded += (_, _) => _viewModel.Initialize();
+        // Küçült → tepsi: pencere gizlenir (görev çubuğundan kalkar); simge tepside zaten hep görünür.
+        StateChanged += (_, _) =>
+        {
+            if (WindowState != WindowState.Minimized)
+            {
+                RestoreState = WindowState; // küçültmeden önceki durum (Normal/Maximized)
+            }
+            else if (TrayAvailable?.Invoke() == true)
+            {
+                Hide(); // simge tepside yoksa gizlenmez (uygulama kaybolmasın)
+            }
+        };
+    }
+
+    /// <summary>Küçültmeden önceki durum; tepsiden geri getirmede bu duruma dönülür.</summary>
+    public WindowState RestoreState { get; private set; } = WindowState.Normal;
+
+    /// <summary>Tepsi simgesi eklenmiş mi; yalnızca öyleyse küçültünce pencere gizlenir.</summary>
+    public Func<bool>? TrayAvailable { get; set; }
+
+    /// <summary>Pencere görünür ve küçültülmemiş mi (tepside/gizliyken bildirim gösterilir).</summary>
+    public bool IsShownNormally => IsVisible && WindowState != WindowState.Minimized;
+
+    /// <summary>Geçerli URL(ler) bırakıldı (UI iş parçacığı; modal açmadan, App sıraya alır).</summary>
+    public event Action<IReadOnlyList<Uri>>? UrlsDropped;
+
+    /// <summary>Pencere hiç gösterilmeden başlatma (<c>--minimized</c>): <c>Loaded</c> gelmeyeceği için Initialize elle çalışır.</summary>
+    public void InitializeWithoutShowing()
+    {
+        new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
+        _viewModel.Initialize();
+    }
+
+    /// <summary>Tepsideyken sahipli diyalog görünmeyen sahibe bağlanmasın: göstermeden önce pencere geri getirilir.</summary>
+    private void EnsureVisibleForDialog()
+    {
+        if (!IsShownNormally && Application.Current is App app)
+        {
+            app.BringToFront();
+        }
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = _viewModel.IsInteractive && Services.DropData.HasSupportedData(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (!_viewModel.IsInteractive)
+        {
+            return;
+        }
+
+        var urls = Services.DropData.ExtractUrls(e.Data);
+        if (urls.Count > 0)
+        {
+            UrlsDropped?.Invoke(urls); // diyalog sürükleyen uygulamayı bekletmesin: App ertelenmiş sıradan açar
+        }
     }
 
     private void OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) =>
@@ -91,15 +152,29 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_viewModel.HasRunningDownloads
-            && MessageBox.Show(
-                this,
-                "İndirmeler sürüyor. Devam ettirilebilen indirmeler sonraki açılışta kaldığı yerden sürer; devam desteklemeyenler baştan başlar. Çıkılsın mı?",
-                "BoltFetch",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question) != MessageBoxResult.Yes)
+        if (_viewModel.HasRunningDownloads && !IsShownNormally && Application.Current is App app)
         {
+            // Closing içinde Show() çağrılamaz: pencere sonraki turda görünür olarak yeniden kapatılır, onay o zaman sorulur.
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                app.BringToFront();
+                Close();
+            });
             return;
+        }
+
+        if (_viewModel.HasRunningDownloads)
+        {
+            EnsureVisibleForDialog();
+            if (MessageBox.Show(
+                    this,
+                    "İndirmeler sürüyor. Devam ettirilebilen indirmeler sonraki açılışta kaldığı yerden sürer; devam desteklemeyenler baştan başlar. Çıkılsın mı?",
+                    "BoltFetch",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question) != MessageBoxResult.Yes)
+            {
+                return;
+            }
         }
 
         _shuttingDown = true;
@@ -107,6 +182,7 @@ public partial class MainWindow : Window
         {
             if (!await _viewModel.ShutdownAsync())
             {
+                EnsureVisibleForDialog();
                 MessageBox.Show(
                     this, "Kapanış 15 saniyede tamamlanamadı; uygulama yine de kapatılıyor. Son kuyruk durumu tam kaydedilmemiş olabilir.",
                     "BoltFetch", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -114,6 +190,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            EnsureVisibleForDialog();
             MessageBox.Show(this, "Kapanışta hata: " + ex.Message, "BoltFetch", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 

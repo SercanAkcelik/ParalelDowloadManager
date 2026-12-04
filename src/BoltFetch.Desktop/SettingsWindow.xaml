@@ -154,6 +154,17 @@
                     </Grid>
                 </GroupBox>
 
+                <GroupBox Header="Windows ile bütünleşme">
+                    <StackPanel>
+                        <CheckBox Margin="0,2,0,4" IsChecked="{Binding StartWithWindows}"
+                                  Content="Windows ile başlat (oturum açılınca tepside, pencere gösterilmeden)" />
+                        <CheckBox Margin="0,2,0,2" IsChecked="{Binding MonitorClipboard}"
+                                  Content="Panoya kopyalanan bağlantıları yakala" />
+                        <TextBlock Style="{StaticResource Hint}"
+                                   Text="Yakalama açıkken yalnız tek bir http/https bağlantısı kopyalanınca eklemek için bildirim çıkar. Pano içeriği saklanmaz." />
+                    </StackPanel>
+                </GroupBox>
+
                 <TextBlock Foreground="#B91C1C" TextWrapping="Wrap" Margin="0,0,0,6" Text="{Binding ErrorText}">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">

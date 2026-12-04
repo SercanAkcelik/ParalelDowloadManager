@@ -53,6 +53,12 @@ public sealed class AppSettings
     /// <summary>Tamamlanınca SHA-256 hesapla (yeni eklenen indirmeler için).</summary>
     public bool ComputeHash { get; set; }
 
+    /// <summary>Panoya kopyalanan tek http/https bağlantı için bildirim göster (varsayılan kapalı).</summary>
+    public bool MonitorClipboard { get; set; }
+
+    /// <summary>HKCU Run değeriyle Windows oturumu açılınca tepside başlat (varsayılan kapalı).</summary>
+    public bool StartWithWindows { get; set; }
+
     /// <summary>
     /// Proxy kimlik bilgisi kaydedilemedi ya da geri yüklenemedi (koruyucu yok / çözülemedi): kullanıcı yeniden girmeli.
     /// Dosyaya işaret olarak yazılır, yeni kimlik bilgisi girilince temizlenir.

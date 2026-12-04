@@ -10,7 +10,19 @@ namespace BoltFetch.Desktop.Services;
 /// <summary>WPF iletişim kutuları ve pencereleri.</summary>
 public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IDialogService
 {
-    private static Window? Owner => Application.Current?.MainWindow;
+    /// <summary>Sahip ana pencere; tepsideyse (gizli/küçültülmüş) diyalogdan önce geri getirilir.</summary>
+    private static Window? Owner
+    {
+        get
+        {
+            if (Application.Current is App { MainWindow: MainWindow { IsShownNormally: false } } app)
+            {
+                app.BringToFront();
+            }
+
+            return Application.Current?.MainWindow;
+        }
+    }
 
     public IReadOnlyList<AddDownloadRequest>? ShowAddUrl(string? initialUrl = null)
     {

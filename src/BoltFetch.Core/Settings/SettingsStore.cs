@@ -140,6 +140,8 @@ public sealed class SettingsStore
             HttpVersion = s.HttpVersion,
             UserAgent = s.UserAgent,
             ComputeHash = s.ComputeHash,
+            MonitorClipboard = s.MonitorClipboard,
+            StartWithWindows = s.StartWithWindows,
         };
         credentialsUnavailable = s.ProxyCredentialsUnavailable;
         if (s.ProxyUser is not null || s.ProxyPassword is not null)
@@ -184,6 +186,8 @@ public sealed class SettingsStore
             HttpVersion = f.HttpVersion,
             UserAgent = f.UserAgent,
             ComputeHash = f.ComputeHash,
+            MonitorClipboard = f.MonitorClipboard,
+            StartWithWindows = f.StartWithWindows,
             ProxyCredentialsUnavailable = f.ProxyCredentialsUnavailable,
         };
 
@@ -282,6 +286,10 @@ internal sealed class SettingsFile
     public string? UserAgent { get; set; }
 
     public bool ComputeHash { get; set; }
+
+    public bool MonitorClipboard { get; set; }
+
+    public bool StartWithWindows { get; set; }
 
     /// <summary>Korumalı (DPAPI) <see cref="ProxyCredentialPayload"/> (base64); yoksa null.</summary>
     public string? ProtectedProxyCredentials { get; set; }

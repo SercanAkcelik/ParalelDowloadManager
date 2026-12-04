@@ -3,8 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:BoltFetch.Desktop.Controls"
         Title="BoltFetch" MinWidth="760" MinHeight="360"
-        WindowStartupLocation="CenterScreen">
-    <DockPanel IsEnabled="{Binding IsInteractive}">
+        WindowStartupLocation="CenterScreen"
+        AllowDrop="True" DragEnter="OnDragOver" DragOver="OnDragOver" Drop="OnDrop">
+    <DockPanel IsEnabled="{Binding IsInteractive}" AllowDrop="True">
         <WrapPanel DockPanel.Dock="Top" Margin="8,8,8,4">
             <Button Style="{StaticResource ToolButton}" Content="+ Ekle" Command="{Binding AddUrlCommand}" />
             <Button Style="{StaticResource ToolButton}" Content="Başlat" Command="{Binding StartCommand}" />
@@ -183,6 +184,7 @@
                       EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
                       VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
                       ScrollViewer.CanContentScroll="True"
+                      AllowDrop="True" DragEnter="OnDragOver" DragOver="OnDragOver" Drop="OnDrop"
                       SelectionChanged="OnSelectionChanged" MouseDoubleClick="OnRowDoubleClick" PreviewKeyDown="OnGridKeyDown">
                 <DataGrid.ContextMenu>
                     <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">

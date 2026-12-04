@@ -53,6 +53,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         };
         _userAgent = current.UserAgent ?? string.Empty;
         _computeHash = current.ComputeHash;
+        _monitorClipboard = current.MonitorClipboard;
+        _startWithWindows = current.StartWithWindows;
         CredentialsWarning = current.ProxyCredentialsUnavailable
             ? "Proxy kimlik bilgisi kaydedilemedi ya da okunamadı; gerekiyorsa yeniden girin."
             : null;
@@ -119,6 +121,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     private bool _computeHash;
 
     [ObservableProperty]
+    private bool _monitorClipboard;
+
+    [ObservableProperty]
+    private bool _startWithWindows;
+
+    [ObservableProperty]
     private string? _errorText;
 
     public bool IsManualProxy => ProxyModeIndex == (int)ProxyMode.Manual;
@@ -164,6 +172,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         };
         draft.UserAgent = UserAgent;
         draft.ComputeHash = ComputeHash;
+        draft.MonitorClipboard = MonitorClipboard;
+        draft.StartWithWindows = StartWithWindows;
 
         if (draft.Validate() is { Count: > 0 } errors)
         {

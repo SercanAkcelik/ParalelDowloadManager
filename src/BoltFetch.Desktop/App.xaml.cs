@@ -1,9 +1,11 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using BoltFetch.Desktop.Services;
 using BoltFetch.Desktop.ViewModels;
+using BoltFetch.Integration;
 using BoltFetch.Ipc;
 using BoltFetch.Queue;
 using BoltFetch.Settings;
@@ -20,13 +22,20 @@ public partial class App : Application
     /// <summary>Bekleyen (henüz işlenmemiş) uzak istek üst sınırı; aşılınca yeni istek reddedilir.</summary>
     private const int MaxPendingRequests = 32;
 
-    private readonly Queue<CommandLineRequest> _pending = new();
+    /// <summary>İşlenmeyi bekleyen Ekle isteği (komut satırı/pipe tek URL; sürükle-bırak ve pano çok/tek URL; start=false → Ekle penceresi).</summary>
+    private sealed record PendingAdd(IReadOnlyList<Uri> Urls, bool Start);
+
+    private readonly Queue<PendingAdd> _pending = new();
     private int _outstanding; // kabul edilmiş ama henüz işlenmemiş istekler (sunucu + UI iş parçacığı)
     private SingleInstancePipeServer? _server;
     private MainViewModel? _viewModel;
     private DispatcherTimer? _retryTimer;
     private bool _ready;
     private bool _pumping;
+    private TrayIcon? _tray;
+    private ClipboardMonitor? _clipboard;
+    private ContextMenu? _trayMenu;
+    private MenuItem? _pauseAllItem;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -71,6 +80,12 @@ public partial class App : Application
         if (!first)
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            if (request.Minimized)
+            {
+                Shutdown(0); // --minimized (ör. Windows ile başlat) ikinci örnekte: ilk örneğe hiçbir şey göndermez, öne almaz
+                return;
+            }
+
             _ = RunSecondInstanceAsync(request);
             return;
         }
@@ -93,7 +108,7 @@ public partial class App : Application
         var dialogs = new WpfDialogService(() => viewModel!);
         var settingsStore = new SettingsStore();
         var settings = settingsStore.Load(); // bozuk dosya yedeklenir, varsayılanlar; hata Initialize'da gösterilir
-        viewModel = new MainViewModel(new DownloadManager(), dialogs, Dispatcher, settingsStore, settings);
+        viewModel = new MainViewModel(new DownloadManager(), dialogs, Dispatcher, settingsStore, settings, new RegistryRunValueStore());
         _viewModel = viewModel;
         var window = new MainWindow(viewModel);
         MainWindow = window;
@@ -103,18 +118,42 @@ public partial class App : Application
             _ready = true;
             Pump();
         };
-        if (request.Kind == CommandKind.Add)
+        window.UrlsDropped += urls => QueueLocalAdd(new PendingAdd(urls, false));
+        if (request is { Kind: CommandKind.Add, Url: { } firstUrl })
         {
             Interlocked.Increment(ref _outstanding);
-            _pending.Enqueue(request);
+            _pending.Enqueue(new PendingAdd([firstUrl], request.Start));
         }
 
-        window.Show();
+        SetUpTray(window, viewModel, settings.Settings);
+        // Ayar açıksa Run değeri bu exe yoluyla eşitlenir (kapalıyken yalnız varsa silinir). Açılıştaki eşitleme hatası sessizce yutulur
+        // (kullanıcıya yalnız ayar kaydında gösterilir).
+        viewModel.SyncStartupRegistration(report: false);
+
+        if (request.Minimized && _tray is { IsAdded: true })
+        {
+            // Pencere hiç gösterilmez: Loaded gelmez → başlatma ve istek sırası elle çalıştırılır.
+            window.InitializeWithoutShowing();
+            _ready = true;
+            Pump();
+        }
+        else if (request.Minimized)
+        {
+            window.WindowState = WindowState.Minimized; // simge yok: görev çubuğunda küçültülmüş kalır (kaybolmaz)
+            window.Show();
+        }
+        else
+        {
+            window.Show();
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
         _retryTimer?.Stop();
+        _clipboard?.Dispose();
+        _tray?.Dispose(); // NIM_DELETE: hayalet simge kalmaz
+        _tray = null;
         try
         {
             _server?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3));
@@ -212,9 +251,9 @@ public partial class App : Application
         }
 
         BringToFront();
-        if (request.Kind == CommandKind.Add)
+        if (request is { Kind: CommandKind.Add, Url: { } url })
         {
-            _pending.Enqueue(request); // sayaç Pump'ta kuyruktan çıkarılınca düşer
+            _pending.Enqueue(new PendingAdd([url], request.Start)); // sayaç Pump'ta kuyruktan çıkarılınca düşer
             Pump();
         }
         else
@@ -251,19 +290,26 @@ public partial class App : Application
 
                 var request = _pending.Dequeue();
                 Interlocked.Decrement(ref _outstanding);
-                if (request.Url is null)
+                if (request.Urls.Count == 0)
                 {
                     continue;
                 }
 
-                BringToFront();
+                BringToFront(); // gizliyse (tepside) pencere önce geri gelir; Ekle penceresi görünmeyen sahibe bağlanmaz
                 if (request.Start)
                 {
-                    _viewModel.AddAndStart(request.Url);
+                    foreach (var url in request.Urls)
+                    {
+                        _viewModel.AddAndStart(url);
+                    }
+                }
+                else if (request.Urls.Count == 1)
+                {
+                    _viewModel.OpenAddDialogFor(request.Urls[0]);
                 }
                 else
                 {
-                    _viewModel.OpenAddDialogFor(request.Url);
+                    _viewModel.OpenAddDialogFor(request.Urls);
                 }
             }
         }
@@ -289,19 +335,144 @@ public partial class App : Application
         _retryTimer.Start();
     }
 
-    private void BringToFront()
+    // ---- Tepsi, bildirim, pano ----
+
+    private void SetUpTray(MainWindow window, MainViewModel viewModel, AppSettings settings)
+    {
+        var tray = new TrayIcon($"BoltFetch — {viewModel.CountsText}");
+        _tray = tray;
+        window.TrayAvailable = () => tray.IsAdded;
+        BuildTrayMenu(window, viewModel);
+        tray.Selected += BringToFront;
+        tray.ContextMenuRequested += OpenTrayMenu;
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.CountsText))
+            {
+                tray.SetTooltip($"BoltFetch — {viewModel.CountsText}");
+            }
+        };
+
+        // Tamamlanma/hata balonu yalnız pencere görünmüyorken (tepside/gizli ya da küçültülmüş); tıklanınca pencere gelir, öğe seçilir.
+        viewModel.NoticeRaised += notice =>
+        {
+            if (!window.IsShownNormally)
+            {
+                tray.ShowBalloon(notice.Title, notice.Text, notice.IsError, () =>
+                {
+                    BringToFront();
+                    viewModel.RevealItem(notice.ItemId);
+                });
+            }
+        };
+
+        var clipboard = new ClipboardMonitor(tray, viewModel.HasUrl, Dispatcher);
+        _clipboard = clipboard;
+        clipboard.UrlCopied += url =>
+        {
+            if (viewModel.IsClosing)
+            {
+                return;
+            }
+
+            tray.ShowBalloon(
+                "Bağlantı kopyalandı — eklemek için tıklayın", url.AbsoluteUri, isError: false,
+                () => QueueLocalAdd(new PendingAdd([url], false))); // mevcut bekleyen kuyruk/Pump yolu: modal açıksa beklenir
+        };
+        clipboard.SetEnabled(settings.MonitorClipboard);
+        viewModel.SettingsApplied += applied => clipboard.SetEnabled(applied.MonitorClipboard);
+    }
+
+    private void BuildTrayMenu(MainWindow window, MainViewModel viewModel)
+    {
+        var show = new MenuItem { Header = "Göster", FontWeight = FontWeights.SemiBold };
+        show.Click += (_, _) => BringToFront();
+
+        var pauseAll = new MenuItem { Header = "Hepsini duraklat" };
+        pauseAll.Click += (_, _) =>
+        {
+            // Modal bir diyalog açıkken ikinci diyalog açılmaz; onay gerekirse diyalog pencereyi kendisi geri getirir.
+            if (IsMainWindowBlocked())
+            {
+                BringToFront();
+            }
+            else if (viewModel.PauseAllCommand.CanExecute(null))
+            {
+                viewModel.PauseAllCommand.Execute(null);
+            }
+        };
+        _pauseAllItem = pauseAll;
+
+        var exit = new MenuItem { Header = "Çıkış" };
+        exit.Click += (_, _) =>
+        {
+            if (IsMainWindowBlocked())
+            {
+                BringToFront(); // açık diyalog önce kapatılsın
+                return;
+            }
+
+            if (viewModel.HasRunningDownloads)
+            {
+                BringToFront(); // onay kutusu görünür pencereyle açılsın (Closing içinde Show çağrılamaz)
+            }
+
+            window.Close(); // tek çıkış yolu: OnClosing → onay (pencere görünür) → ShutdownAsync → queue.json
+        };
+
+        _trayMenu = new ContextMenu { Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
+        _trayMenu.Items.Add(show);
+        _trayMenu.Items.Add(pauseAll);
+        _trayMenu.Items.Add(new Separator());
+        _trayMenu.Items.Add(exit);
+    }
+
+    private void OpenTrayMenu()
+    {
+        if (_trayMenu is null || _tray is null || _pauseAllItem is null)
+        {
+            return;
+        }
+
+        _pauseAllItem.IsEnabled = _viewModel is { } vm && vm.PauseAllCommand.CanExecute(null);
+        _trayMenu.IsOpen = false;
+        _trayMenu.IsOpen = true;
+        // Menü popup'ının kendi hwnd'si ön plana alınır (yoksa dışarı tıklayınca menü kapanmaz).
+        if (PresentationSource.FromVisual(_trayMenu) is HwndSource source)
+        {
+            Win32.SetForegroundWindow(source.Handle);
+        }
+    }
+
+    /// <summary>Sürükle-bırak ve pano balonu: istek ertelenir (kaynak uygulama bloklanmaz) ve bekleyen kuyruk/Pump yolundan geçer.</summary>
+    private void QueueLocalAdd(PendingAdd add) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_viewModel is not { IsClosing: false })
+            {
+                return;
+            }
+
+            Interlocked.Increment(ref _outstanding);
+            _pending.Enqueue(add);
+            BringToFront();
+            Pump();
+        });
+
+    /// <summary>Tek geri getirme yolu: tepsi simgesi/menü, balon tıklaması, IPC ve diyalog öncesi. Gizliyse Show, küçültülmüşse Normal.</summary>
+    internal void BringToFront()
     {
         if (MainWindow is not { } window)
         {
             return;
         }
 
+        window.Show();
         if (window.WindowState == WindowState.Minimized)
         {
-            window.WindowState = WindowState.Normal;
+            window.WindowState = (window as MainWindow)?.RestoreState ?? WindowState.Normal; // önce Show: HWND gizliyken durum değişikliği uygulanmıyordu (pencere ikonik kalıyordu)
         }
 
-        window.Show();
         window.Activate();
         window.Topmost = true; // ön plan kısıtına takılırsa görev çubuğunda yanıp sönmek yerine öne çıkar
         window.Topmost = false;

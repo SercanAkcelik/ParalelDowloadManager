@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace BoltFetch.Desktop.Services;
 
-internal static partial class Win32
+internal static unsafe partial class Win32
 {
     /// <summary>Hedef sürece (ilk örneğe) öne alma hakkı tanır.</summary>
     [LibraryImport("user32.dll", SetLastError = true)]
@@ -13,4 +13,81 @@ internal static partial class Win32
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool IsWindowEnabled(IntPtr hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetForegroundWindow(IntPtr hWnd);
+
+    [LibraryImport("user32.dll", EntryPoint = "LoadIconW")]
+    internal static partial IntPtr LoadIcon(IntPtr hInstance, IntPtr iconName);
+
+    [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial uint RegisterWindowMessage(string message);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool AddClipboardFormatListener(IntPtr hWnd);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool RemoveClipboardFormatListener(IntPtr hWnd);
+
+    [LibraryImport("user32.dll")]
+    internal static partial IntPtr GetClipboardOwner();
+
+    [LibraryImport("user32.dll")]
+    internal static partial uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [LibraryImport("shell32.dll", EntryPoint = "Shell_NotifyIconW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool Shell_NotifyIcon(uint message, ref NOTIFYICONDATAW data);
+
+    internal const uint NIM_ADD = 0;
+    internal const uint NIM_MODIFY = 1;
+    internal const uint NIM_DELETE = 2;
+    internal const uint NIM_SETVERSION = 4;
+
+    internal const uint NIF_MESSAGE = 0x01;
+    internal const uint NIF_ICON = 0x02;
+    internal const uint NIF_TIP = 0x04;
+    internal const uint NIF_INFO = 0x10;
+    internal const uint NIF_SHOWTIP = 0x80;
+
+    internal const uint NIIF_INFO = 0x01;
+    internal const uint NIIF_ERROR = 0x03;
+
+    internal const uint NOTIFYICON_VERSION_4 = 4;
+
+    internal const int WM_APP = 0x8000;
+    internal const int WM_CONTEXTMENU = 0x007B;
+    internal const int WM_LBUTTONUP = 0x0202;
+    internal const int WM_CLIPBOARDUPDATE = 0x031D;
+    internal const int NIN_SELECT = 0x0400;
+    internal const int NIN_KEYSELECT = 0x0401;
+    internal const int NIN_BALLOONHIDE = 0x0403;
+    internal const int NIN_BALLOONTIMEOUT = 0x0404;
+    internal const int NIN_BALLOONUSERCLICK = 0x0405;
+
+    internal const int IDI_APPLICATION = 32512;
+
+    /// <summary>Shell_NotifyIconW için NOTIFYICONDATAW (Vista+ düzeni; x64'te 976 bayt).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NOTIFYICONDATAW
+    {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public uint uFlags;
+        public uint uCallbackMessage;
+        public IntPtr hIcon;
+        public fixed char szTip[128];
+        public uint dwState;
+        public uint dwStateMask;
+        public fixed char szInfo[256];
+        public uint uTimeoutOrVersion;
+        public fixed char szInfoTitle[64];
+        public uint dwInfoFlags;
+        public Guid guidItem;
+        public IntPtr hBalloonIcon;
+    }
 }
