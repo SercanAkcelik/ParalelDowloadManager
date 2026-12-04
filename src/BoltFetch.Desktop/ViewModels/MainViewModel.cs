@@ -281,6 +281,31 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        AddRequests(requests);
+    }
+
+    /// <summary>Tek örnek IPC / <c>--add</c>: URL dolu Ekle penceresini açar (start=false).</summary>
+    public void OpenAddDialogFor(Uri url) => AddUrlCore(url.AbsoluteUri);
+
+    /// <summary>Tek örnek IPC / <c>--add --start</c>: varsayılan ayarlarla Core ekleme yolundan ekler ve başlatır.</summary>
+    public void AddAndStart(Uri url)
+    {
+        var request = new AddDownloadRequest
+        {
+            Uri = url,
+            TargetFolder = string.IsNullOrWhiteSpace(_settings.DefaultFolder) ? AddUrlViewModel.DefaultFolder() : _settings.DefaultFolder,
+            StartImmediately = true,
+            Connections = _settings.DefaultConnections,
+            Proxy = _settings.CreateProxySettings(),
+            UserAgent = _settings.UserAgent,
+            HttpVersion = _settings.EffectiveHttpVersion,
+            ComputeHash = _settings.ComputeHash,
+        };
+        AddRequests([request]);
+    }
+
+    private void AddRequests(IReadOnlyList<AddDownloadRequest> requests)
+    {
         var errors = new List<string>();
         DownloadItem? last = null;
         var existed = 0;

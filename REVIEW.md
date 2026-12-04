@@ -1,3 +1,20 @@
+# REVIEW — Faz 11a (revize 1) — ✅ Kapatıldı
+
+Kapanış: 1–7 uygulandı (sunucu döngüsü OCE dışı istisnada `RecoverAsync` ile yeni örnek kurar, handler hatası = red, `next` sızıntısı giderildi, Mutex `UnauthorizedAccessException` → `Shutdown(5)`, bekleyen istek sınırı 32, `LibraryImport` + `AllowUnsafeBlocks`). 8 PLAN.md Faz 11a notuna yazıldı. Build `-warnaserror` 0 hata, 482/482 test; iki süreç denemesi tekrarlandı (`--add` → 0, URL Ekle penceresinde; `ftp://` → uyarı, ilk pencerede bir şey yok; temiz kapanış).
+
+İnceleme: REVİZE (küçük). Kaynak: çalışma ağacındaki Faz 11a (commit edilmedi), `inceleyici` raporu + Opus iki süreç denemesi. Güvenlik tasarımı ve kabul testleri yeterli bulundu (ACL, FirstPipeInstance, istemci CurrentUserOnly, 8 KiB/negatif uzunluk, zaman aşımı, URL doğrulama, ikinci örnek SettingsStore'dan önce çıkıyor).
+
+1. `src/BoltFetch.Core/Ipc/SingleInstancePipe.cs` `RunAsync`: döngü yalnız OCE yakalıyor. `CreateInstance(first:false)` hatası, `_handler` istisnası veya `ServeAsync`'ten beklenmeyen istisna (ör. ObjectDisposedException) sunucu görevini bitirir → oturumun geri kalanında `--add` "ulaşılamadı". Düzeltme: `_handler` çağrısı try/catch (hata = red); döngüde OCE dışı istisnaları yut (gerekirse kısa bekle) ve yeni örnekle devam et. Testle sabitle (fırlatan handler sonrası geçerli mesaj kabul).
+2. Aynı yer: `ServeAsync` kapanış token'ıyla OCE fırlatırsa `pipe = next` atanmadan çıkılıyor; `next` (dinleyen örnek) dispose edilmiyor, `served` iki kez kapatılıyor. Düzeltme: `next`'i finally'de de dispose et veya atamayı `ServeAsync`'ten önce yap.
+3. `src/BoltFetch.Desktop/App.xaml.cs` `new Mutex(...)`/`WaitOne(0)`: aynı oturumda başka kullanıcı adı kısıtlayıcı ACL ile önceden oluşturursa `UnauthorizedAccessException` yakalanmıyor → OnStartup çöker. Düzeltme: yakala, MessageBox + `Shutdown(5)`; devralma yok.
+4. `App.xaml.cs` `_pending`: sınırsız kuyruk (Faz 13 tarayıcı girişi buraya bağlanacak). Üst sınır 32; aşılınca `OnRemoteRequest` false (red).
+5. (nit) `OnRemoteRequest` içinde `_viewModel.IsClosing` arka plan iş parçacığından kilitsiz okunuyor — yorumla belirt (asıl karar UI iş parçacığında `Enqueue`'da).
+6. (nit) `SingleInstancePipe.cs` `CurrentUserSid()`/`CreateSecurity()`: `WindowsIdentity.GetCurrent()` için `using var`.
+7. (nit) `src/BoltFetch.Desktop/Services/Win32.cs`: `AllowSetForegroundWindow` özeti → "Hedef sürece (ilk örneğe) öne alma hakkı tanır."; tutarlılık için `LibraryImport`.
+8. (not) İlk örnek kapanırken gelen istek Rejected → ikinci süreç 3 ile çıkıyor (yeniden deneme yok). Kabul edilebilir; PLAN.md Faz 11a notuna yazılacak.
+
+Opus iki süreç denemesi (düzeltmelerden önce, Debug exe, boş `%LOCALAPPDATA%\BoltFetch` ile; deneme sonrası oluşan queue.json silindi): ilk örnek açıkken `--add http://127.0.0.1:9/test-a.bin` → ikinci süreç 0 ile çıktı, ilk pencerede "URL ekle" URL dolu açıldı (UI Automation ile okundu). Ekle penceresi açıkken `--add … --start` → 0, pencere kapanınca öğe listede ve başlatıldı. `--add ftp://x/y` → "Yalnız http/https URL'leri desteklenir." kutusu, ilk pencerede bir şey yok. Fazla argüman → "Yalnız tek bir URL verilebilir." Hata kutularının çıkış kodu (2) gözle doğrulanmadı (kutu UIA ile kapatılamadı, süreç sonlandırıldı). İlk örnek pencere kapatılınca temiz çıktı. Ekran görüntüsü alınamadı (computer-use uygulamayı tanımadı); doğrulama UIA metniyle.
+
 # REVIEW — Faz 10 (revize 1–3) — ✅ Kapatıldı (`1452623`)
 
 İnceleme: REVİZE. Kaynak: çalışma ağacındaki Faz 10 (commit edilmedi), `inceleyici` raporu + Opus.
