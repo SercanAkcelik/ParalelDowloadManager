@@ -1,0 +1,1017 @@
+using BoltFetch.Engine;
+using BoltFetch.Models;
+using BoltFetch.Storage;
+using BoltFetch.Throttling;
+
+namespace BoltFetch.Queue;
+
+/// <summary>
+/// İndirme kuyruğu: durum makinesi, zamanlayıcı (eşzamanlılık sınırı + host bağlantı bütçesi), küresel hız sınırı ve
+/// kalıcılık (<c>queue.json</c>). Arayüz teknolojisinden bağımsızdır; olaylar herhangi bir iş parçacığından tetiklenir
+/// (UI kendi Dispatcher'ına taşımalıdır) ve HİÇBİR ZAMAN yöneticinin kilidi tutulurken çağrılmaz.
+/// <para>Bütün durum geçişleri tek bir kilit altında yapılır. Zamanlama: <see cref="Start"/> çağrılana kadar hiçbir öğe başlamaz.
+/// Sıra: <see cref="Items"/> listesi sırasıyla (FIFO; <see cref="Move"/> ile değiştirilir) — <see cref="DownloadState.Queued"/> öğeler
+/// bu sırayla başlatılır, devam ettirilen öğe listedeki yerini korur.</para>
+/// <para>Host bütçesi anahtarı <b>ilk URL'nin</b> <c>IdnHost:port</c> değeridir; yönlendirmeyle farklı host'a gidilse de bütçe
+/// ilk URL'nin host'una göre sayılır (basit kural).</para>
+/// </summary>
+public sealed partial class DownloadManager : IAsyncDisposable
+{
+    private enum StopIntent
+    {
+        None = 0,
+        Pause,
+        Cancel,
+        Remove,
+    }
+
+    /// <summary>Çalışan bir indirme denemesi (Starting..Pausing). Alanlara yalnız yönetici kilidi altında dokunulur.</summary>
+    private sealed class Run
+    {
+        public required CancellationTokenSource Cts { get; init; }
+
+        public required DownloadControl Control { get; init; }
+
+        public required string HostKey { get; init; }
+
+        public int Granted { get; set; }
+
+        public StopIntent Intent { get; set; }
+
+        public bool ResumeAfterPause { get; set; }
+
+        /// <summary>Görev duraklatma (iptal) nedeniyle döndü; sonradan yeniden kuyruğa alınmış olsa bile.</summary>
+        public bool StoppedByPause { get; set; }
+
+        public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class Entry
+    {
+        public required DownloadItem Item { get; set; }
+
+        public SecretPayload? Secrets { get; set; }
+
+        public string? ProtectedSecrets { get; set; }
+
+        public bool SecretsNotSaved { get; set; }
+
+        public ProxySettings Proxy { get; set; } = ProxySettings.System;
+
+        public string? UserAgent { get; set; }
+
+        public HttpVersionPreference HttpVersion { get; set; } = HttpVersionPreference.Http2;
+
+        public bool KeepHeadersOnRedirect { get; set; }
+
+        public bool ComputeHash { get; set; }
+
+        public bool ForceResume { get; set; }
+
+        public Run? Run { get; set; }
+    }
+
+    /// <summary>Kilit altında toplanan, kilit bırakıldıktan sonra yapılacak işler.</summary>
+    private sealed class Pending
+    {
+        public List<(Entry Entry, Run Run)> Starts { get; } = [];
+
+        public List<Action> Actions { get; } = [];
+
+        public bool Write { get; set; }
+    }
+
+    private readonly Lock _lock = new();
+    private readonly Lock _eventGate = new();
+    private readonly Queue<Action> _events = new();
+    private bool _draining;
+    private readonly List<Entry> _entries = [];
+    private readonly DownloadManagerOptions _options;
+    private readonly TimeProvider _time;
+    private readonly DownloadEngine _engine;
+    private readonly SharedTokenBucket _globalBucket;
+    private readonly ISecretProtector? _protector;
+    private readonly string _queuePath;
+    private readonly int _ceiling;
+    private int _maxConcurrent;
+    private int _hostBudget;
+    private bool _started;
+    private bool _disposing;
+    private readonly Lock _disposeGate = new();
+    private Task? _disposeTask;
+
+    public DownloadManager(DownloadManagerOptions? options = null)
+    {
+        _options = options ?? new DownloadManagerOptions();
+        ArgumentOutOfRangeException.ThrowIfLessThan(_options.MaxConcurrentDownloads, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(_options.HostConnectionBudget, 1);
+        _time = _options.TimeProvider;
+        _maxConcurrent = _options.MaxConcurrentDownloads;
+        _hostBudget = _options.HostConnectionBudget;
+        _protector = _options.SecretProtector ?? (_options.DisableDefaultSecretProtector ? null : SecretProtector.CreateDefault());
+        _queuePath = _options.QueueFilePath ?? DefaultQueuePath();
+
+        _globalBucket = SharedTokenBucket.CreateUnlimited();
+        if (_options.GlobalMaxBytesPerSecond is { } limit)
+        {
+            _globalBucket.SetRate(limit);
+        }
+
+        var engineOptions = _options.EngineOptionsFactory?.Invoke(_globalBucket) ?? new DownloadEngineOptions { SharedBucket = _globalBucket };
+        if (!ReferenceEquals(engineOptions.SharedBucket, _globalBucket))
+        {
+            throw new ArgumentException("EngineOptionsFactory, verilen küresel kovayı SharedBucket olarak ayarlamalı.", nameof(options));
+        }
+
+        _ceiling = Math.Max(1, engineOptions.MaxConnectionsCeiling);
+        _engine = new DownloadEngine(engineOptions);
+        LoadQueueFile();
+    }
+
+    /// <summary>Varsayılan kuyruk dosyası: <c>%LOCALAPPDATA%\BoltFetch\queue.json</c>.</summary>
+    public static string DefaultQueuePath() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BoltFetch", "queue.json");
+
+    /// <summary>Öğe durumu değişti (ilerleme baytları hariç; onlar için <see cref="ItemProgress"/>). Kilit dışında, iş parçacığından bağımsız çağrılır.</summary>
+    public event Action<DownloadItem>? ItemChanged;
+
+    /// <summary>
+    /// Aktif öğenin ilerlemesi (motorun raporlama sıklığında; kısma UI'nın işidir). Motor iş parçacığından doğrudan tetiklenir, sıralı
+    /// <see cref="ItemChanged"/> kuyruğunun DIŞINDADIR: terminal/Paused <see cref="ItemChanged"/> sonrası geç bir ItemProgress gelebilir;
+    /// tüketici aktif olmayan öğenin ilerlemesini yok saymalıdır.
+    /// </summary>
+    public event Action<ItemProgressEventArgs>? ItemProgress;
+
+    /// <summary>Öğe listeden kaldırıldı.</summary>
+    public event Action<Guid>? ItemRemoved;
+
+    public int MaxConcurrentDownloads
+    {
+        get { lock (_lock) { return _maxConcurrent; } }
+    }
+
+    public int HostConnectionBudget
+    {
+        get { lock (_lock) { return _hostBudget; } }
+    }
+
+    /// <summary>Küresel hız sınırı (bayt/sn); null = sınırsız.</summary>
+    public long? GlobalMaxBytesPerSecond => _globalBucket.IsLimited ? _globalBucket.BytesPerSecond : null;
+
+    /// <summary>Öğelerin sıra düzeninde anlık görüntüsü.</summary>
+    public IReadOnlyList<DownloadItem> Items
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _entries.Select(static e => e.Item)];
+            }
+        }
+    }
+
+    public DownloadItem? Get(Guid id)
+    {
+        lock (_lock)
+        {
+            return Find(id)?.Item;
+        }
+    }
+
+    /// <summary>Zamanlayıcıyı açar (açılışta yüklenen Queued öğeler de başlar). Birden çok çağrı zararsızdır.</summary>
+    public void Start()
+    {
+        var p = new Pending();
+        lock (_lock)
+        {
+            if (_disposing)
+            {
+                return;
+            }
+
+            _started = true;
+            ScheduleLocked(p);
+        }
+
+        Complete(p);
+    }
+
+    /// <summary>
+    /// Yeni öğe ekler (<see cref="DownloadState.Queued"/>, <c>StartImmediately=false</c> ise <see cref="DownloadState.Paused"/>).
+    /// Aynı URL (<c>AbsoluteUri</c>) aynı klasöre, tamamlanmamış/iptal edilmemiş bir öğe olarak zaten eklenmişse yeni öğe OLUŞTURULMAZ
+    /// ve mevcut öğe (aynı <see cref="DownloadItem.Id"/>) döner; iki öğe aynı .part dosyasını paylaşamaz.
+    /// Ayırt etmek için <see cref="Add(AddDownloadRequest, out bool)"/>.
+    /// </summary>
+    public DownloadItem Add(AddDownloadRequest request) => Add(request, out _);
+
+    /// <inheritdoc cref="Add(AddDownloadRequest)"/>
+    /// <param name="request">Eklenecek indirme.</param>
+    /// <param name="alreadyExisted">true: aynı URL + klasörde öğe vardı ve o döndürüldü (yeni öğe eklenmedi).</param>
+    public DownloadItem Add(AddDownloadRequest request, out bool alreadyExisted)
+    {
+        alreadyExisted = false;
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Uri);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.TargetFolder);
+        ArgumentOutOfRangeException.ThrowIfLessThan(request.Connections, 1);
+        if (!request.Uri.IsAbsoluteUri || (request.Uri.Scheme != Uri.UriSchemeHttp && request.Uri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ArgumentException("URL http:// veya https:// ile başlayan mutlak bir adres olmalı.", nameof(request));
+        }
+
+        if (request.Uri.UserInfo.Length > 0)
+        {
+            // Motor URL'deki user:pass'i hiç göndermez; üstelik journal'a düz yazılırdı. Açıkça reddedilir.
+            throw new ArgumentException("URL içinde kullanıcı adı/parola desteklenmiyor; Authorization başlığı kullanın.", nameof(request));
+        }
+
+        // Motora verilen URL her çalıştırmada aynı AbsoluteUri'dir (journal URL eşleşmesi ve (1) kaymasını önlemek için).
+        var cleanUri = request.Uri;
+        var folderFull = Path.GetFullPath(request.TargetFolder);
+        var credential = request.Proxy.GetCredential();
+        var secrets = new SecretPayload
+        {
+            Headers = [.. (request.Headers ?? []).Select(static h => new SecretHeader { Name = h.Key, Value = h.Value })],
+            Cookie = request.Cookie,
+            ProxyUser = credential?.UserName,
+            ProxyPassword = credential?.Password,
+        };
+
+        var id = Guid.NewGuid();
+        var entry = new Entry
+        {
+            Item = new DownloadItem
+            {
+                Id = id,
+                Url = cleanUri,
+                TargetFolder = folderFull,
+                State = request.StartImmediately ? DownloadState.Queued : DownloadState.Paused,
+                AddedAt = _time.GetUtcNow(),
+                Connections = request.Connections,
+                MaxBytesPerSecond = request.MaxBytesPerSecond,
+                ExpectedHash = request.ExpectedHash,
+            },
+            Proxy = request.Proxy,
+            UserAgent = request.UserAgent,
+            HttpVersion = request.HttpVersion,
+            KeepHeadersOnRedirect = request.KeepHeadersOnRedirect,
+            ComputeHash = request.ComputeHash,
+            ForceResume = request.ForceResume,
+        };
+        ApplySecrets(entry, secrets);
+
+        var p = new Pending();
+        DownloadItem current;
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            foreach (var other in _entries)
+            {
+                if (other.Item.State is not (DownloadState.Completed or DownloadState.Cancelled)
+                    && string.Equals(other.Item.Url.AbsoluteUri, cleanUri.AbsoluteUri, StringComparison.Ordinal)
+                    && string.Equals(other.Item.TargetFolder, folderFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    alreadyExisted = true;
+                    return other.Item;
+                }
+            }
+
+            _entries.Add(entry);
+            SetItem(entry, entry.Item, p);
+            ScheduleLocked(p);
+            current = entry.Item;
+        }
+
+        Complete(p);
+        return current;
+    }
+
+    /// <summary>
+    /// Duraklatır ve motor görevi gerçekten dönene (kilitler bırakılana) kadar bekler. Öğe resume edilemiyorsa
+    /// (<see cref="DownloadItem.CanResume"/> false) ve <paramref name="allowProgressLoss"/> false ise duraklatmaz,
+    /// <see cref="PauseResult.RequiresConfirmation"/> döner (ilerleme kaybolacak bilgisi).
+    /// </summary>
+    public async Task<PauseResult> PauseAsync(Guid id, bool allowProgressLoss = false)
+    {
+        var p = new Pending();
+        Run? run;
+        PauseResult early;
+        lock (_lock)
+        {
+            var e = Find(id);
+            if (e is null)
+            {
+                return PauseResult.NotFound;
+            }
+
+            run = null;
+            early = PauseResult.InvalidState;
+            switch (e.Item.State)
+            {
+                case DownloadState.Paused:
+                    early = PauseResult.Paused;
+                    break;
+                case DownloadState.Queued:
+                    SetItem(e, e.Item with { State = DownloadState.Paused }, p);
+                    ScheduleLocked(p);
+                    early = PauseResult.Paused;
+                    break;
+                case DownloadState.Starting or DownloadState.Downloading:
+                    if (e.Item.CanResume == false && !allowProgressLoss)
+                    {
+                        early = PauseResult.RequiresConfirmation;
+                        break;
+                    }
+
+                    if (e.Run is not { } startedRun)
+                    {
+                        break;
+                    }
+
+                    run = startedRun;
+                    run.Intent = StopIntent.Pause;
+                    run.ResumeAfterPause = false;
+                    SetItem(e, e.Item with { State = DownloadState.Pausing }, p);
+                    p.Actions.Add(() => CancelQuietly(run.Cts));
+                    break;
+                case DownloadState.Pausing when e.Run is { } pausingRun:
+                    run = pausingRun;
+                    if (run.Intent == StopIntent.Pause)
+                    {
+                        run.ResumeAfterPause = false; // "duraklatma bitince yeniden kuyruğa al" iptal
+                    }
+
+                    break;
+            }
+        }
+
+        Complete(p);
+        if (run is null)
+        {
+            return early;
+        }
+
+        await run.Done.Task.ConfigureAwait(false);
+        lock (_lock)
+        {
+            return run.StoppedByPause ? PauseResult.Paused : PauseResult.InvalidState;
+        }
+    }
+
+    /// <summary>
+    /// Paused → Queued. <see cref="DownloadState.Pausing"/> sırasında gelirse geçersiz sayılmaz: duraklatma bitince öğe yeniden kuyruğa alınır.
+    /// Kimlik bilgisi gerekiyorsa (<see cref="DownloadItem.CredentialsRequired"/>) false.
+    /// </summary>
+    public bool Resume(Guid id)
+    {
+        var p = new Pending();
+        bool ok;
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            var e = Find(id);
+            ok = e is not null && TryResumeLocked(e, p);
+            if (ok)
+            {
+                ScheduleLocked(p);
+            }
+        }
+
+        Complete(p);
+        return ok;
+    }
+
+    /// <summary>Failed → Queued (yeniden dene). <c>RemoteFileChanged</c>/<c>CorruptJournal</c> sonrası motor baştan başlar.</summary>
+    public bool Retry(Guid id)
+    {
+        var p = new Pending();
+        bool ok;
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            var e = Find(id);
+            ok = e is { Item: { State: DownloadState.Failed, CredentialsRequired: false } };
+            if (ok)
+            {
+                SetItem(e!, e!.Item with { State = DownloadState.Queued, ErrorCode = null, ErrorMessage = null, FinishedAt = null }, p);
+                ScheduleLocked(p);
+            }
+        }
+
+        Complete(p);
+        return ok;
+    }
+
+    /// <summary>Başlamamış/aktif/duraklatılmış öğeyi iptal eder (dosyalara dokunmaz; silmek için <see cref="RemoveAsync"/>).</summary>
+    public async Task<bool> CancelAsync(Guid id)
+    {
+        var p = new Pending();
+        Run? run = null;
+        bool ok;
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            var e = Find(id);
+            ok = e is not null && e.Item.State is not (DownloadState.Completed or DownloadState.Failed or DownloadState.Cancelled);
+            if (ok)
+            {
+                if (e!.Run is { } r)
+                {
+                    run = r;
+                    r.Intent = StopIntent.Cancel;
+                    r.ResumeAfterPause = false;
+                    SetItem(e, e.Item with { State = DownloadState.Pausing }, p);
+                    p.Actions.Add(() => CancelQuietly(r.Cts));
+                }
+                else
+                {
+                    SetItem(e, e.Item with { State = DownloadState.Cancelled, FinishedAt = _time.GetUtcNow() }, p);
+                    ScheduleLocked(p);
+                }
+            }
+        }
+
+        Complete(p);
+        if (run is not null)
+        {
+            await run.Done.Task.ConfigureAwait(false);
+        }
+
+        return ok;
+    }
+
+    /// <summary>
+    /// Öğeyi listeden kaldırır; aktifse önce durdurulur ve görev dönene kadar beklenir. <paramref name="deleteFiles"/> true ise
+    /// yalnız öğenin kendi <see cref="DownloadItem.FinalPath"/> dosyaları silinir: <c>.part</c>, <c>.idm.meta</c> ve öğe tamamlanmışsa nihai dosya.
+    /// </summary>
+    public async Task<bool> RemoveAsync(Guid id, bool deleteFiles)
+    {
+        var p = new Pending();
+        Run? run = null;
+        lock (_lock)
+        {
+            var e = Find(id);
+            if (e is null)
+            {
+                return false;
+            }
+
+            if (e.Run is { } r)
+            {
+                run = r;
+                r.Intent = StopIntent.Remove;
+                r.ResumeAfterPause = false;
+                if (e.Item.State != DownloadState.Pausing)
+                {
+                    SetItem(e, e.Item with { State = DownloadState.Pausing }, p);
+                }
+
+                p.Actions.Add(() => CancelQuietly(r.Cts));
+            }
+        }
+
+        Complete(p);
+        if (run is not null)
+        {
+            await run.Done.Task.ConfigureAwait(false);
+        }
+
+        DownloadItem? removed;
+        bool shared;
+        var p2 = new Pending();
+        lock (_lock)
+        {
+            var e = Find(id);
+            if (e is null)
+            {
+                return false; // eşzamanlı başka kaldırma
+            }
+
+            shared = SharesFinalPathWithOther(e, activeOnly: false);
+            _entries.Remove(e);
+            removed = e.Item;
+            EnqueueEvent(() => Raise(ItemRemoved, id));
+            p2.Write = true;
+            ScheduleLocked(p2);
+        }
+
+        Complete(p2);
+        if (deleteFiles && !shared && removed.FinalPath is { } finalPath)
+        {
+            // Başka bir öğe aynı FinalPath'e başvuruyorsa (elle düzenlenmiş/bozuk kuyruk dosyası) hiçbir şey silinmez.
+            DeleteItemFiles(finalPath, removed.Url, completed: removed.State == DownloadState.Completed);
+        }
+
+        return true;
+    }
+
+    /// <summary>Öğeyi sıra listesinde verilen konuma taşır (0 tabanlı, sınırlara kırpılır).</summary>
+    public bool Move(Guid id, int index)
+    {
+        var p = new Pending();
+        bool ok;
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            var e = Find(id);
+            ok = e is not null;
+            if (ok)
+            {
+                _entries.Remove(e!);
+                _entries.Insert(Math.Clamp(index, 0, _entries.Count), e!);
+                SetItem(e!, e!.Item, p);
+                ScheduleLocked(p);
+            }
+        }
+
+        Complete(p);
+        return ok;
+    }
+
+    /// <summary>
+    /// Öğenin istenen bağlantı sayısı. Aktifse hemen uygulanır, ancak host bütçesinin kalanıyla kırpılır
+    /// (aynı host'taki diğer aktif indirmelerin payı düşüldükten sonra).
+    /// </summary>
+    public bool SetConnections(Guid id, int connections)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(connections, 1);
+        var p = new Pending();
+        bool ok;
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            var e = Find(id);
+            ok = e is not null;
+            if (ok)
+            {
+                var item = e!.Item with { Connections = connections };
+                if (e.Run is { Intent: StopIntent.None } run)
+                {
+                    var allowed = Math.Max(1, Math.Min(Math.Min(connections, _ceiling), _hostBudget - UsedBudgetLocked(run.HostKey, except: run)));
+                    run.Granted = allowed;
+                    item = item with { GrantedConnections = allowed };
+                    var control = run.Control;
+                    p.Actions.Add(() => control.SetConnections(allowed));
+                }
+
+                SetItem(e, item, p);
+                ScheduleLocked(p);
+            }
+        }
+
+        Complete(p);
+        return ok;
+    }
+
+    /// <summary>Öğe başına hız sınırı (bayt/sn); null = sınırsız. Çalışırken uygulanır.</summary>
+    public bool SetMaxSpeed(Guid id, long? bytesPerSecond)
+    {
+        if (bytesPerSecond is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(bytesPerSecond), "Hız pozitif olmalı; sınırsız için null verin.");
+        }
+
+        var p = new Pending();
+        bool ok;
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            var e = Find(id);
+            ok = e is not null;
+            if (ok)
+            {
+                SetItem(e!, e!.Item with { MaxBytesPerSecond = bytesPerSecond }, p);
+                if (e.Run is { } run)
+                {
+                    var control = run.Control;
+                    p.Actions.Add(() => control.SetMaxSpeed(bytesPerSecond));
+                }
+            }
+        }
+
+        Complete(p);
+        return ok;
+    }
+
+    /// <summary>Tüm indirmeler için tek küresel hız sınırı (bayt/sn); null = sınırsız. Çalışırken çağrılabilir.</summary>
+    public void SetGlobalSpeedLimit(long? bytesPerSecond)
+    {
+        if (bytesPerSecond is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(bytesPerSecond), "Hız pozitif olmalı; sınırsız için null verin.");
+        }
+
+        _globalBucket.SetRate(bytesPerSecond);
+    }
+
+    public void SetMaxConcurrentDownloads(int value)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(value, 1);
+        var p = new Pending();
+        lock (_lock)
+        {
+            _maxConcurrent = value;
+            ScheduleLocked(p);
+        }
+
+        Complete(p);
+    }
+
+    public void SetHostConnectionBudget(int value)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(value, 1);
+        var p = new Pending();
+        lock (_lock)
+        {
+            _hostBudget = value; // düşürme sürmekte olan bağlantıları kesmez; yeni başlayanlar yeni bütçeye göre alır
+            ScheduleLocked(p);
+        }
+
+        Complete(p);
+    }
+
+    /// <summary>Tüm Queued/aktif öğeleri duraklatır. Onay gerektirenler (resume edilemeyen) <paramref name="allowProgressLoss"/> false iken atlanır ve döndürülür.</summary>
+    public async Task<IReadOnlyList<Guid>> PauseAllAsync(bool allowProgressLoss = false)
+    {
+        var ids = Items.Where(static i => i.State is DownloadState.Queued or DownloadState.Starting or DownloadState.Downloading).Select(static i => i.Id).ToList();
+        var needConfirm = new List<Guid>();
+        foreach (var id in ids)
+        {
+            if (await PauseAsync(id, allowProgressLoss).ConfigureAwait(false) == PauseResult.RequiresConfirmation)
+            {
+                needConfirm.Add(id);
+            }
+        }
+
+        return needConfirm;
+    }
+
+    /// <summary>Paused öğelerin hepsini sıraya alır; kabul edilen sayıyı döndürür.</summary>
+    public int ResumeAll() => Items.Where(static i => i.State == DownloadState.Paused).Count(i => Resume(i.Id));
+
+    /// <summary>
+    /// Geri yüklenemeyen ya da değiştirilmek istenen kimlik bilgilerini (başlık/cookie/proxy) yeniden verir;
+    /// <see cref="DownloadItem.CredentialsRequired"/> temizlenir.
+    /// </summary>
+    public bool SetCredentials(Guid id, IReadOnlyList<KeyValuePair<string, string>> headers, string? cookie, ProxySettings proxy)
+    {
+        ArgumentNullException.ThrowIfNull(headers);
+        ArgumentNullException.ThrowIfNull(proxy);
+        var credential = proxy.GetCredential();
+        var p = new Pending();
+        bool ok;
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            var e = Find(id);
+            ok = e is not null && e.Run is null;
+            if (ok)
+            {
+                ApplySecrets(e!, new SecretPayload
+                {
+                    Headers = [.. headers.Select(static h => new SecretHeader { Name = h.Key, Value = h.Value })],
+                    Cookie = cookie,
+                    ProxyUser = credential?.UserName,
+                    ProxyPassword = credential?.Password,
+                });
+                e!.Proxy = proxy;
+                SetItem(e, e.Item with { CredentialsRequired = false }, p);
+            }
+        }
+
+        Complete(p);
+        return ok;
+    }
+
+    /// <summary>Bekleyen kuyruk dosyası yazımlarının bitmesini bekler (kapanış/test).</summary>
+    public Task FlushAsync()
+    {
+        lock (_writeGate)
+        {
+            return _writeLoop;
+        }
+    }
+
+    /// <summary>
+    /// Tüm aktif indirmeleri temizce duraklatır, <see cref="DownloadState.Pausing"/> bitene (görevler dönene) kadar bekler
+    /// ve kuyruk dosyasını son kez yazar.
+    /// </summary>
+    public ValueTask DisposeAsync()
+    {
+        lock (_disposeGate)
+        {
+            _disposeTask ??= DisposeCoreAsync(); // eşzamanlı ikinci çağrı aynı görevi bekler
+            return new ValueTask(_disposeTask);
+        }
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        var p = new Pending();
+        List<Run> runs = [];
+        lock (_lock)
+        {
+            _disposing = true;
+            foreach (var e in _entries)
+            {
+                if (e.Run is { } run)
+                {
+                    runs.Add(run);
+                    if (run.Intent == StopIntent.None)
+                    {
+                        run.Intent = StopIntent.Pause;
+                        SetItem(e, e.Item with { State = DownloadState.Pausing }, p);
+                    }
+
+                    run.ResumeAfterPause = false;
+                    p.Actions.Add(() => CancelQuietly(run.Cts));
+                }
+            }
+        }
+
+        Complete(p);
+        foreach (var run in runs)
+        {
+            await run.Done.Task.ConfigureAwait(false);
+        }
+
+        try
+        {
+            await FlushAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Volatile.Write(ref _lastPersistError, ex);
+        }
+
+        try
+        {
+            WriteQueueFile(); // son yazım bekleyen döngüye bağlı değil
+        }
+        catch (Exception ex)
+        {
+            Volatile.Write(ref _lastPersistError, ex);
+        }
+    }
+
+    // ---- iç yardımcılar (kilit altında) ----
+
+    private Entry? Find(Guid id)
+    {
+        foreach (var e in _entries)
+        {
+            if (e.Item.Id == id)
+            {
+                return e;
+            }
+        }
+
+        return null;
+    }
+
+    private void SetItem(Entry e, DownloadItem item, Pending p)
+    {
+        e.Item = item;
+        EnqueueEvent(() => Raise(ItemChanged, item));
+        p.Write = true;
+    }
+
+    private bool TryResumeLocked(Entry e, Pending p)
+    {
+        switch (e.Item.State)
+        {
+            case DownloadState.Paused when !e.Item.CredentialsRequired:
+                SetItem(e, QueuedItem(e.Item), p);
+                return true;
+            case DownloadState.Pausing when e.Run is { Intent: StopIntent.Pause } run:
+                run.ResumeAfterPause = true;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>Paused → Queued. Resume edilemeyen, başlamış öğe baştan başlayacağı için bu açıkça işaretlenir.</summary>
+    private static DownloadItem QueuedItem(DownloadItem item)
+    {
+        var restart = item.CanResume == false && item.FinalPath is not null;
+        return item with
+        {
+            State = DownloadState.Queued,
+            ErrorCode = null,
+            ErrorMessage = null,
+            RestartedFromScratch = item.RestartedFromScratch || restart,
+            PersistedBytes = restart ? 0 : item.PersistedBytes,
+        };
+    }
+
+    private static bool SamePath(string? a, string? b) =>
+        a is not null && b is not null
+        && string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Başka bir öğe (yalnız aktif olanlar ya da hepsi) aynı <c>FinalPath</c>'e başvuruyor mu.</summary>
+    private bool SharesFinalPathWithOther(Entry e, bool activeOnly)
+    {
+        if (e.Item.FinalPath is null)
+        {
+            return false;
+        }
+
+        foreach (var other in _entries)
+        {
+            if (!ReferenceEquals(other, e) && (!activeOnly || other.Run is not null) && SamePath(other.Item.FinalPath, e.Item.FinalPath))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string HostKeyOf(Uri url) => $"{url.IdnHost.ToLowerInvariant()}:{url.Port}";
+
+    private int UsedBudgetLocked(string hostKey, Run? except)
+    {
+        var used = 0;
+        foreach (var e in _entries)
+        {
+            if (e.Run is { } r && !ReferenceEquals(r, except) && r.HostKey == hostKey)
+            {
+                used += r.Granted;
+            }
+        }
+
+        return used;
+    }
+
+    /// <summary>
+    /// Zamanlayıcı (kilit altında). Başlatılacak öğeler <paramref name="p"/>'ye eklenir; görev kilit dışında başlar.
+    /// Host bütçesi tükenmiş öğe bekler ama sıradaki başka host'a ait öğeler başlayabilir (baş-tıkanma yok).
+    /// Not: bağlantı sayısını düşürmek sürmekte olan istekleri kesmez; bütçe bu yüzden kısa süre taşabilir.
+    /// </summary>
+    private void ScheduleLocked(Pending p)
+    {
+        if (!_started || _disposing)
+        {
+            return;
+        }
+
+        var active = 0;
+        foreach (var e in _entries)
+        {
+            if (e.Run is not null)
+            {
+                active++;
+            }
+        }
+
+        foreach (var e in _entries)
+        {
+            if (active >= _maxConcurrent)
+            {
+                break;
+            }
+
+            if (e.Item.State != DownloadState.Queued || e.Run is not null || e.Item.CredentialsRequired)
+            {
+                continue;
+            }
+
+            if (SharesFinalPathWithOther(e, activeOnly: true))
+            {
+                continue; // aynı FinalPath'i kullanan başka öğe çalışıyor: aynı .part'ı paylaşıp çakışmasınlar
+            }
+
+            var hostKey = HostKeyOf(e.Item.Url);
+            var remaining = _hostBudget - UsedBudgetLocked(hostKey, except: null);
+            if (remaining <= 0)
+            {
+                continue;
+            }
+
+            var granted = Math.Min(Math.Min(e.Item.Connections, remaining), _ceiling);
+            var control = new DownloadControl();
+            control.SetConnections(granted);
+            if (e.Item.MaxBytesPerSecond is { } speed)
+            {
+                control.SetMaxSpeed(speed);
+            }
+
+            var run = new Run { Cts = new CancellationTokenSource(), Control = control, HostKey = hostKey, Granted = granted };
+            e.Run = run;
+            control.TargetSelected += info => OnTargetSelected(e, run, info);
+            SetItem(e, e.Item with { State = DownloadState.Starting, GrantedConnections = granted }, p);
+            p.Starts.Add((e, run));
+            active++;
+        }
+
+        // Bütçesi daralıp az bağlantıyla başlamış öğeler, bütçe boşalınca istedikleri sayıya yükseltilir.
+        foreach (var e in _entries)
+        {
+            if (e.Run is not { Intent: StopIntent.None } run || e.Item.State is not (DownloadState.Starting or DownloadState.Downloading))
+            {
+                continue;
+            }
+
+            var want = Math.Min(Math.Min(e.Item.Connections, _ceiling), run.Granted + Math.Max(0, _hostBudget - UsedBudgetLocked(run.HostKey, except: null)));
+            if (want > run.Granted)
+            {
+                run.Granted = want;
+                SetItem(e, e.Item with { GrantedConnections = want }, p);
+                var control = run.Control;
+                p.Actions.Add(() => control.SetConnections(want));
+            }
+        }
+    }
+
+    private static void CancelQuietly(CancellationTokenSource cts)
+    {
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    /// <summary>Kilit DIŞINDA: olayları tetikler, görevleri başlatır, eylemleri yürütür ve yazımı ister.</summary>
+    private void Complete(Pending p)
+    {
+        DrainEvents();
+        foreach (var action in p.Actions)
+        {
+            action();
+        }
+
+        if (p.Write)
+        {
+            RequestWrite();
+        }
+
+        foreach (var (entry, run) in p.Starts)
+        {
+            _ = Task.Run(() => RunAsync(entry, run));
+        }
+    }
+
+    /// <summary>
+    /// Olaylar geçişlerle aynı sırada (kilit altında kuyruğa alınır) ve tek seferde tek iş parçacığında teslim edilir; böylece öğe başına
+    /// sıra bozulmaz. İşleyici yöneticiyi yeniden çağırırsa kilitlenme olmaz (kuyruğa eklenir, çalışan boşaltıcı teslim eder).
+    /// </summary>
+    private void EnqueueEvent(Action action)
+    {
+        lock (_eventGate)
+        {
+            _events.Enqueue(action);
+        }
+    }
+
+    private void DrainEvents()
+    {
+        lock (_eventGate)
+        {
+            if (_draining)
+            {
+                return;
+            }
+
+            _draining = true;
+        }
+
+        while (true)
+        {
+            Action? next;
+            lock (_eventGate)
+            {
+                if (!_events.TryDequeue(out next))
+                {
+                    _draining = false;
+                    return;
+                }
+            }
+
+            next();
+        }
+    }
+
+    private static void Raise<T>(Action<T>? handler, T arg)
+    {
+        if (handler is null)
+        {
+            return;
+        }
+
+        foreach (var d in handler.GetInvocationList())
+        {
+            try
+            {
+                ((Action<T>)d)(arg);
+            }
+            catch (Exception)
+            {
+                // Abone hatası yöneticinin durumunu bozmamalı.
+            }
+        }
+    }
+}

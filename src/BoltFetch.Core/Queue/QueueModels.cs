@@ -1,0 +1,163 @@
+using BoltFetch.Models;
+using BoltFetch.Telemetry;
+
+namespace BoltFetch.Queue;
+
+/// <summary>Kuyruk öğesinin durumu. <c>Queued → Starting → Downloading → (Pausing → Paused) | Completed | Failed | Cancelled</c>.</summary>
+public enum DownloadState
+{
+    Queued = 0,
+    Starting,
+    Downloading,
+
+    /// <summary>Duraklatma istendi; motor görevi gerçekten dönene (kilitler bırakılana) kadar sürer.</summary>
+    Pausing,
+    Paused,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+/// <summary><see cref="DownloadManager.PauseAsync"/> sonucu.</summary>
+public enum PauseResult
+{
+    /// <summary>Öğe duraklatıldı (görev dönene kadar beklendi).</summary>
+    Paused,
+
+    /// <summary>Öğe resume edilemiyor (<see cref="DownloadItem.CanResume"/> false): duraklatma ilerlemeyi kaybettirir. <c>allowProgressLoss: true</c> ile yeniden çağırın.</summary>
+    RequiresConfirmation,
+
+    /// <summary>Öğe bu durumda duraklatılamaz (tamamlandı/başarısız/iptal) ya da duraklatma istenirken bitti.</summary>
+    InvalidState,
+
+    NotFound,
+}
+
+/// <summary>
+/// Kuyruğa eklenecek indirme. Başlıklar, cookie, proxy kimlik bilgisi ve URL'deki kullanıcı bilgisi hassastır:
+/// kuyruk dosyasına yalnız <see cref="ISecretProtector"/> ile korunarak yazılır.
+/// </summary>
+public sealed class AddDownloadRequest
+{
+    public required Uri Uri { get; init; }
+
+    /// <summary>Hedef klasör (yoksa oluşturulur).</summary>
+    public required string TargetFolder { get; init; }
+
+    public int Connections { get; init; } = 8;
+
+    public long? MaxBytesPerSecond { get; init; }
+
+    /// <summary>Beklenen özet (bkz. <see cref="DownloadRequest.ExpectedHash"/>).</summary>
+    public string? ExpectedHash { get; init; }
+
+    public IReadOnlyList<KeyValuePair<string, string>> Headers { get; init; } = [];
+
+    public string? Cookie { get; init; }
+
+    public ProxySettings Proxy { get; init; } = ProxySettings.System;
+
+    public string? UserAgent { get; init; }
+
+    public HttpVersionPreference HttpVersion { get; init; } = HttpVersionPreference.Http2;
+
+    public bool KeepHeadersOnRedirect { get; init; }
+
+    public bool ComputeHash { get; init; }
+
+    public bool ForceResume { get; init; }
+
+    /// <summary>true (varsayılan): <see cref="DownloadState.Queued"/>; false: <see cref="DownloadState.Paused"/> olarak eklenir.</summary>
+    public bool StartImmediately { get; init; } = true;
+}
+
+/// <summary>
+/// Kuyruk öğesinin değişmez anlık görüntüsü (olaylarla iş parçacığı güvenle taşınır). Hassas veriler burada yoktur.
+/// </summary>
+public sealed record DownloadItem
+{
+    public required Guid Id { get; init; }
+
+    /// <summary>Kullanıcı bilgisi içermeyen URL.</summary>
+    public required Uri Url { get; init; }
+
+    public required string TargetFolder { get; init; }
+
+    /// <summary>Motorun seçtiği nihai yol (<c>TargetSelected</c> anında yazılır); henüz seçilmediyse null.</summary>
+    public string? FinalPath { get; init; }
+
+    public long? TotalBytes { get; init; }
+
+    public DownloadState State { get; init; }
+
+    public BoltFetchErrorCode? ErrorCode { get; init; }
+
+    public string? ErrorMessage { get; init; }
+
+    public DateTimeOffset AddedAt { get; init; }
+
+    public DateTimeOffset? FinishedAt { get; init; }
+
+    /// <summary>İstenen en çok bağlantı (kullanıcı değeri).</summary>
+    public int Connections { get; init; } = 8;
+
+    /// <summary>Host bütçesi sonrası şu an verilen bağlantı sınırı (aktif değilse null).</summary>
+    public int? GrantedConnections { get; init; }
+
+    public long? MaxBytesPerSecond { get; init; }
+
+    public string? ExpectedHash { get; init; }
+
+    /// <summary>Probe'a göre resume edilebilir mi; bilinmiyorsa null.</summary>
+    public bool? CanResume { get; init; }
+
+    /// <summary>Diske yazılmış bayt (son bilinen).</summary>
+    public long PersistedBytes { get; init; }
+
+    /// <summary>Resume edilemeyen öğe duraklatılıp devam ettirildiği için indirme baştan başladı.</summary>
+    public bool RestartedFromScratch { get; init; }
+
+    /// <summary>Kimlik bilgileri (başlık/cookie/proxy) geri yüklenemedi; <see cref="DownloadManager.SetCredentials"/> ile yeniden verilmeli.</summary>
+    public bool CredentialsRequired { get; init; }
+
+    /// <summary>Tamamlandıysa hesaplanan özet.</summary>
+    public string? Hash { get; init; }
+
+    public bool IsActive => State is DownloadState.Starting or DownloadState.Downloading or DownloadState.Pausing;
+}
+
+/// <summary><see cref="DownloadManager.ItemProgress"/> verisi.</summary>
+public sealed record ItemProgressEventArgs(Guid Id, DownloadProgress Progress);
+
+/// <summary>Yöneticinin bağımlılıkları ve ayarları (testler hepsini geçersiz kılar).</summary>
+public sealed class DownloadManagerOptions
+{
+    /// <summary>Kuyruk dosyası; null → <c>%LOCALAPPDATA%\BoltFetch\queue.json</c>.</summary>
+    public string? QueueFilePath { get; init; }
+
+    /// <summary>
+    /// Motor ayarlarını üretir; verilen küresel kova <see cref="Engine.DownloadEngineOptions.SharedBucket"/> olarak ayarlanmalıdır
+    /// (null → varsayılan ayarlar + küresel kova). Motora yöneticinin <see cref="TimeProvider"/> değeri verilmemelidir.
+    /// </summary>
+    public Func<Throttling.SharedTokenBucket, Engine.DownloadEngineOptions>? EngineOptionsFactory { get; init; }
+
+    /// <summary>Yöneticinin kendi zamanı (kuyruk zaman damgaları, ilerleme yazım debounce'u, .bad adı). Motora VERİLMEZ.</summary>
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
+    /// <summary>Sırları koruyan sağlayıcı. null → <see cref="SecretProtector.CreateDefault"/>; o da yoksa sırlar kaydedilmez.</summary>
+    public ISecretProtector? SecretProtector { get; init; }
+
+    /// <summary>true ise <see cref="SecretProtector"/> null olsa bile varsayılan seçilmez (korumasız mod testi).</summary>
+    public bool DisableDefaultSecretProtector { get; init; }
+
+    public int MaxConcurrentDownloads { get; init; } = 3;
+
+    /// <summary>Aynı host'a (IdnHost + port) giden aktif indirmelerin toplam bağlantı bütçesi.</summary>
+    public int HostConnectionBudget { get; init; } = 8;
+
+    /// <summary>Küresel hız sınırı başlangıç değeri (bayt/sn); null = sınırsız.</summary>
+    public long? GlobalMaxBytesPerSecond { get; init; }
+
+    /// <summary>İlerleme baytlarının kuyruk dosyasına en sık yazılma aralığı.</summary>
+    public TimeSpan ProgressPersistInterval { get; init; } = TimeSpan.FromSeconds(5);
+}
