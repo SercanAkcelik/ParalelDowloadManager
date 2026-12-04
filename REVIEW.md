@@ -1,17 +1,31 @@
-# REVIEW — Faz 7 (revize 1) — ✅ Kapatıldı (`2a5c2f0`)
+# REVIEW — Faz 8 (revize 1) — ✅ Kapatıldı (`82f59e4`)
 
-İnceleme: REVİZE. Kaynak: çalışma ağacındaki Faz 7 değişiklikleri (commit edilmedi). Genel yapı iyi; aşağıdakiler düzeltilmeden onay yok. Her madde için mümkünse test ekle.
+İnceleme: REVİZE. Kaynak: çalışma ağacındaki Faz 8 (Queue/*, QueueTests.cs; commit edilmedi), `inceleyici` raporu + Opus kontrolü. Build temiz, 378 test 3/3 yeşil. Kilit sırası, olayların kilit dışı teslimi, bütçe iadesi, Pausing semantiği, DPAPI interop ve AOT uyumu doğru bulundu. Aşağıdakiler düzeltilmeden onay yok; her madde için test ekle (aksi belirtilmedikçe).
 
 ## Önemli
-1. **Satır sonları (20 dosya):** Değiştirilen tüm dosyalar LF → CRLF'e çevrilmiş (`git diff --stat` 3970+/3541-, gerçek değişiklik `--ignore-cr-at-eol` ile 528+/99-). Depodaki biçim LF. Tüm değişen ve yeni dosyaları LF'e geri çevir; `git diff --stat` yalnız gerçek satırları göstermeli. Gerekirse `.gitattributes` (`* text=auto eol=lf`) ekle — ama bu dosyanın kendisi de LF olsun ve mevcut dosyaları yeniden normalize etmesin (yalnız `git add --renormalize` sonrası diff boş çıkıyorsa ekle).
-2. **ConcurrencyGate.SetUserLimit (~27-40):** Kullanıcı sınırı her çağrıda uyarlamalı sınırı da o değere çekiyor. Düşürmede bu yanlış: 429 nedeniyle `Limit=2` iken kullanıcı 8→6 yaparsa sınır 6'ya fırlar ve sunucu yeniden sınırlar. Kural:
-   - Değer düşüyorsa (`clamped < _userLimit`): `_limit = Math.Min(_limit, clamped)`.
-   - Değer artıyorsa: açık kullanıcı isteği; `_limit = clamped` kalabilir (429 gelirse denetleyici yeniden düşürür). Bu kararı XML yorumda yaz.
-   - Değişmiyorsa (`clamped == _userLimit`): hiçbir şey değişmez (kaydırıcı aynı değeri tekrar gönderirse uyarlamalı düşüş sıfırlanmamalı).
-   Test: 429 ile sınır 2'ye düşmüşken `SetConnections(6)` (önceki 8) → `CurrentConnectionLimit` 2 kalır; `SetConnections(8)` tekrarı → değişmez.
-3. **Kararsız test:** `DownloadEngineTests.LowMaxSpeed_WithManyWorkers_IsNotMistakenForStall` tam suitte başarısız oldu (incelemede 1/1 tam çalıştırma; tek başına 3/3 geçiyor). Faz 7 öncesinde kararlıydı. Nedenini bul (büyük olasılıkla yeni yük/zaman duyarlı testlerle eşzamanlılık veya yeni kova davranışı: `--max-speed` artık 0 token ile başlıyor, ilk bayt gecikmesi StallTimeout'a yaklaşıyor olabilir). Davranışı düzelt (ör. sınırlı kovaya geçişte ve başlangıçta küçük bir başlangıç patlaması: `MinBurstBytes`) ya da test toleransını gerekçesiyle genişlet. Tam suiti en az 5 kez üst üste yeşil çalıştır ve raporla.
-4. **DownloadControl tekil kullanım koruması geç (DownloadEngine.cs ~40 / DownloadControl.Attach):** Aynı control ikinci bir indirmeye verilirse hata `.part`/journal oluştuktan ve `TargetSelected` tetiklendikten sonra geliyor, diskte artık dosya kalıyor. Korumayı `DownloadAsync` girişine al (probe'dan önce, ağa çıkmadan): `control.TryBeginUse()` → değilse `InvalidOperationException`; `finally` içinde bırak. Attach yalnız gate/kova bağlasın. Test: aynı control ile ikinci eşzamanlı `DownloadAsync` → hemen hata, hedef klasörde yeni dosya yok.
+1. **Aynı URL + aynı klasör → iki öğe tek .part'ı paylaşıyor (veri kaybı).** `DownloadManager.cs:195-256` (Add), `Run.cs:64-66`, `Run.cs:236-259` (DeleteItemFiles), `Run.cs:81-99` (DiscardCorruptJournal). Senaryo: A Paused (`FinalPath=X`, journal Url=U); aynı U aynı klasöre B eklenir → motor `AcquireTarget` X'i kabul eder, B A'nın .part'ını devralır → ikisi aynı FinalPath; `RemoveAsync(A, true)` B'nin verisini siler; ikisi aynı anda çalışırsa `DownloadInProgress`; B bitince A `X (1)`'e kayar.
+   Düzeltme:
+   - `Add`: terminal olmayan (Completed/Cancelled dışı) öğede aynı `Url.AbsoluteUri` + aynı `Path.GetFullPath(TargetFolder)` (OrdinalIgnoreCase) varsa **mevcut öğeyi döndür** (yeni öğe oluşturma; çağıran bunun mevcut öğe olduğunu anlayabilsin, ör. `AddResult` ya da belgelenmiş "aynı Id döner").
+   - Yüklemede/zamanlayıcıda: aynı `FinalPath`'i (GetFullPath, OrdinalIgnoreCase) paylaşan iki öğe aynı anda başlatılmaz.
+   - `DeleteItemFiles` ve `DiscardCorruptJournal`: başka bir öğe aynı `FinalPath`'e başvuruyorsa silme. Ayrıca `deleteFiles` yalnız kilit altında journal `Ok` ve `meta.Url == item.Url.AbsoluteUri` iken ya da journal yokken siler; başka URL'nin journal'ı varsa dokunmaz.
+   - Test: A Paused + aynı URL tekrar Add → aynı öğe; elle aynı FinalPath'li iki öğe içeren kuyruk dosyası → biri dosyayla silinince diğerinin .part'ı kalıyor.
+2. **`PauseAsync` NRE (Remove penceresi).** `DownloadManager.cs:301-307` + `Run.cs:201-202`: Remove niyetiyle Finish sonrası durum `Pausing`, `e.Run=null`; o arada `PauseAsync` → `e.Run!` NRE. Düzeltme: `case Pausing when e.Run is { } r`, aksi `InvalidState`; tercihen Remove niyetli öğe "kaldırılıyor" diye işaretlenip tüm public çağrılarda filtrelensin.
+3. **`Finish` tamamlanmayı garanti etmiyor.** `Run.cs:171-230`: `e.Run=null`, `Cts.Dispose()`, `Done.TrySetResult()` `try/finally` dışında; arada istisna → Pause/Cancel/Remove/Dispose sonsuza kadar bekler, yuva dolu kalır. `finally` içine al.
+4. **Kuyruk dosyası rename öncesi diske flush edilmiyor.** `Persistence.cs:111-112`: elektrik kesintisinde `queue.json` 0 bayt → açılışta `.bad-` → tüm kuyruk kaybı. tmp'yi `FileStream` ile yaz, `Flush(flushToDisk: true)`, sonra `File.Move`. (Test gerekmez.)
+5. **`queue.json` içinde null öğe kurucuyu çökertiyor.** `Persistence.cs:187-193`: `{"FormatVersion":1,"Items":[null]}` → NRE. `persisted is null` → `FormatException`; bad-item testine `[null]` ekle. Genel kural: yüklemede IOException dışındaki her beklenmeyen istisna bozuk dosya yoluna düşsün.
 
-## Küçük
-5. **README/CLI:** `--max-speed` başlangıç patlamasının kalkması kullanıcıya görünen bir değişiklik; madde 3'teki karara göre davranışı README'de bir cümleyle belirt (değişmediyse gerek yok).
-6. **SharedTokenBucket.SetRate (~68):** `_changed` CTS'leri hiç dispose edilmiyor; uzun süreli küresel kovada kaydırıcı çok oynatılırsa birikir. Eski CTS'i, iptal sonrası bekleyenler kendi linked kaynaklarını dispose ettiği için güvenle dispose edebilirsin; ya da yorumdaki gerekçeyi koru ama `CancellationTokenSource` yerine her değişimde yeni `TaskCompletionSource` sinyali kullan (DownloadSession.WorkChanged gibi). Hangisini seçtiğini raporla.
+## Küçük (hepsi yapılacak)
+6. **`FinalPath` doğrulanmıyor** (`Persistence.cs:222`): yüklemede `GetFullPath(FinalPath)` `GetFullPath(TargetFolder)` altında değilse `null`. Test: dışarıyı gösteren FinalPath → null, silme dışarıya dokunmuyor.
+7. **`Redact` dar** (`Run.cs:233-234`): `ErrorMessage` saklanmadan önce `SecretPayload`'daki tüm boş olmayan değerler (başlık değerleri, cookie, proxy kullanıcı/parola) maskelensin.
+8. **URL userinfo saklanıyor ama kullanılmıyor** (`DownloadManager.cs:208-218`). Karar: `Add`'de **reddet** (`ArgumentException`: "URL içinde kullanıcı adı/parola desteklenmiyor; Authorization başlığı kullanın"). Saklama kodunu kaldır. Test.
+9. **İptal/kaldırma niyeti + motor hatası = Failed** (`Run.cs:194-221`): niyet Cancel/Remove ise sonuç her durumda Cancelled/kaldırıldı; niyet Pause ise `RemoteFileChanged` ve `HashMismatch` Failed kalır, diğer hatalar Paused (ErrorMessage öğede görünsün).
+10. **Dispose sonrası değiştiriciler çalışıyor** (Add, Resume, Retry, Move, SetConnections, SetMaxSpeed, SetCredentials, CancelAsync): `_disposing` sonrası `ObjectDisposedException`. İkinci eşzamanlı `DisposeAsync` aynı dispose görevini beklesin (`DownloadManager.cs:660-666`).
+11. **Düz metin tamponlar** (`Persistence.cs:39`, `260`): `ApplySecrets`/`Restore`'daki düz JSON byte dizileri kullanım sonrası `CryptographicOperations.ZeroMemory`. (`Entry.Secrets` bellekte düz kalabilir.) Test gerekmez.
+12. **`ItemProgress` sıralı kuyruğun dışında** (`Run.cs:168`): XML yorumda belgele ("terminal/Paused ItemChanged sonrası geç ItemProgress gelebilir; tüketici aktif olmayan öğenin ilerlemesini yok saymalı"). İsteğe bağlı: `ItemProgressEventArgs`'a çalıştırma sayacı.
+13. **`Add` null `Headers`** (`DownloadManager.cs:213`): null → boş liste; test.
+
+## Testler
+14. **Hızlı duraklat/devam testi** (`QueueTests.cs:~310`): indirme 20 turdan önce bitebiliyor, duraklatmaların çoğu probe/Starting'e denk geliyor. Öğeye düşük hız sınırı ver (20 tur bitmeden tamamlanamasın), en az 5 turun `Downloading` durumundayken duraklatıldığını sayaçla doğrula; sonra sınırı kaldırıp tamamlanmayı bekle. Toplam test süresini artırma, mümkünse azalt (Queue testleri şu an ~2 dk).
+
+## Plan notuna (Opus yazacak; uygulayıcıda iş yok)
+- Host bütçesi çalışırken düşürülürse uçuştaki bağlantılar kesilmez (geçici aşım); HTTP/2'de bütçe TCP bağlantısı değil akış sayısını sınırlar.

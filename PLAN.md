@@ -15,7 +15,7 @@ Her fazın genel kabul şartı: `dotnet build -warnaserror` temiz, `dotnet test`
 | 5 | ResumeJournal, If-Range, SHA-256, Ctrl+C | ✅ Onaylandı |
 | 6 | CLI (System.CommandLine + Spectre), benchmark, Native AOT publish | ✅ Onaylandı |
 | 7 | Motor: canlı denetim (bağlantı/hız), dış kova, erken hedef yolu, proxy, açıklar | ✅ Onaylandı (`2a5c2f0`) |
-| 8 | Core kuyruk yöneticisi (`DownloadManager`), kalıcılık, host bütçesi | ⏳ Bekliyor |
+| 8 | Core kuyruk yöneticisi (`DownloadManager`), kalıcılık, host bütçesi | ✅ Onaylandı (`82f59e4`) |
 | 9 | WPF iskeleti: ana pencere, liste, URL ekleme | ⏳ Bekliyor |
 | 10 | Ayrıntı paneli, ayarlar, hata eşleme | ⏳ Bekliyor |
 | 11 | Windows entegrasyonu: tek örnek, tepsi, pano, `--add` | ⏳ Bekliyor |
@@ -206,6 +206,7 @@ Durum değerleri: ⏳ Bekliyor · 🔨 Uygulamada · 🔍 İncelemede · ✅ Ona
 - (Faz 6 notu) System.CommandLine 2.0.15 + Spectre.Console 0.57.2; AOT exe ~9,2 MB, uyarısız, bastırma yok. Git Bash'ten publish için `C:\Program Files (x86)\Microsoft Visual Studio\Installer` PATH'te olmalı (vswhere). Doğrulanamayan: canlı progress görünümü, gerçek aria2c, H2/H3 indirme, elle Ctrl+C.
 
 - (Faz 7 notu) 1 revize turu (REVIEW.md). `DownloadControl` yalnız verildiğinde tavan (`MaxConnectionsCeiling`=32) uygulanır; worker'lar tembel başlatılır. `SetConnections` düşürmede 429 ile inmiş sınırı yükseltmez, artırmada açık istek sayılır. İstekteki `--max-speed` 1 sn patlamayla başlar; çalışırken sınırsız→sınırlı geçişte patlama yok. `AllStalled` = stall nedeniyle tükenen deneme + hiçbir worker'dan StallTimeout boyunca bayt yok (çıkış kodu 3). Faz 8 için: her indirmeye ayrı `DownloadControl`; `TargetSelected` indirme iş parçacığında eşzamanlı, işleyici hızlı olmalı. Doğrulanamayan: gerçek proxy, https/NTLM proxy, AOT exe ile `--proxy`. Depoda satır sonları karışık (birkaç dosya CRLF); dosyaların özgün biçimi korunur.
+- (Faz 8 notu) 1 revize turu (REVIEW.md; `inceleyici` + Opus). `Start()` çağrılmadan hiçbir öğe başlamaz; `RemoveAsync` async. Aynı URL + aynı klasör (terminal olmayan öğe) → `Add` mevcut öğeyi döndürür (`Add(req, out alreadyExisted)`); aynı FinalPath'li öğeler birlikte başlamaz; dosya silme yalnız journal yoksa veya journal URL'si öğeninkiyse. URL içinde user:pass reddedilir (Authorization başlığı kullanılır). Resume edilemeyen öğe devamda `ResumeMode.Never`; bozuk journal devam öncesi silinir (aynı ad korunur). Pause niyetinde RemoteFileChanged/HashMismatch dışındaki hatalar Paused + ErrorMessage. **Bilinen istisnalar:** host bütçesi çalışırken düşürülürse uçuştaki bağlantılar kesilmez (geçici aşım); HTTP/2'de bütçe TCP bağlantısı değil akış sayısını sınırlar; bütçe yönlendirme öncesi host'a göre sayılır. İstek hız sınırı her devamda 1 sn patlamayla başlar. `ItemProgress` sıralı olay kuyruğunun dışında — UI aktif olmayan öğenin ilerlemesini yok saymalı. Doğrulanamayan: Windows dışı koruyucu yolu, gerçek süreç ölümünde journal'ın son anlık görüntüsüyle kuyruk devamı (motor testleri kapsıyor). Test sayısı 385; Queue testleri ~1,8 dk.
 
 ## Son uçtan uca kontrol (2026-12-04) — ✅
 Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). AOT exe ile gerçek internette (proof.ovh.net 10 MB): `download --sha256` → 0; `--max-speed 1M` ile başlatıp süreç zorla öldürüldü → `.part` + `.idm.meta` kaldı → `resume` → "Resume edildi: evet", hash doğrulandı; yanlış hash → çıkış 6, dosyalar silindi. İki dosya curl referansıyla bayt bayt aynı.
@@ -219,4 +220,4 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - Gerçek sunucu bulguları: GitHub ✅; Hetzner 429 → uyarlamalı sınır + resume ile ✅; OVH ~37 MiB sonra IP'yi tamamen kesiyor (curl dahil) — istemci sorunu değil.
 - Küçük açıklar: (1) herkes stall olduğunda hata mesajı "sunucu yanıt vermeyi kesti, sonra `resume`" gibi daha açık olsun; (2) aria2c ile benchmark yapılmadı; (3) bozuk journal'lı adaylar `ad (1)`'e geçildiği için diskte artık dosya kalabilir.
 - Küçük açıklar (1) ve (3) Faz 7'ye alındı; (2) aria2c benchmark'ı açık kalıyor.
-- **Sıradaki (güncelleme 2026-12-04):** "Arayüz Fazları" (7–13) eklendi. WPF onaylandı. Faz 7 onaylandı (`2a5c2f0`), 347 test. **Sıradaki iş: Faz 8** (Core kuyruk yöneticisi) → `uygulayici`.
+- **Sıradaki (güncelleme 2026-12-04):** "Arayüz Fazları" (7–13) eklendi. WPF onaylandı. Faz 7 (`2a5c2f0`) ve Faz 8 (`82f59e4`) onaylandı, 385 test. **Sıradaki iş: Faz 9** (WPF iskeleti) → `uygulayici`; arayüz kabulü elle kontrol + Opus ekran görüntüsü.
