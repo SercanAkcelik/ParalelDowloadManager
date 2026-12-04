@@ -117,6 +117,9 @@ public sealed class MockDownloadServer : IAsyncDisposable
     /// <summary>Verilen token sayısı.</summary>
     public int TokensIssued => Volatile.Read(ref _tokenCounter);
 
+    /// <summary>Aynı anda fiilen sunulan (429'lanmayan, askıya alınmayan) GET'lerin görülen en yüksek sayısı.</summary>
+    public int PeakConcurrentServed => Volatile.Read(ref _peakServing);
+
     /// <summary>Gzip senaryosunda sunulan sıkıştırılmış baytlar.</summary>
     public byte[] GzipBytes => _gzipBytes.Value;
 
@@ -351,6 +354,8 @@ public sealed class MockDownloadServer : IAsyncDisposable
         return output.ToArray();
     }
 
+    private int _serving;
+    private int _peakServing;
     private int _concurrentGets;
     private int _getRequests;
     private int _tooManySent;
@@ -373,7 +378,46 @@ public sealed class MockDownloadServer : IAsyncDisposable
                 return;
             }
 
-            await ServeEntityCoreAsync(ctx);
+            if (!isGet)
+            {
+                await ServeEntityCoreAsync(ctx);
+                return;
+            }
+
+            var serving = Interlocked.Increment(ref _serving);
+            try
+            {
+                if (Options.HoldRequestsAboveConcurrency is { } hold && serving > hold)
+                {
+                    // Sunulmuyor: sayaçtan hemen düş (askıdakiler sonraki istekleri de askıya almasın), başlık göndermeden bekle.
+                    Interlocked.Decrement(ref _serving);
+                    serving = -1;
+                    try
+                    {
+                        await Task.Delay(Timeout.Infinite, ctx.RequestAborted);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+
+                    return;
+                }
+
+                int peak;
+                while (serving > (peak = Volatile.Read(ref _peakServing))
+                    && Interlocked.CompareExchange(ref _peakServing, serving, peak) != peak)
+                {
+                }
+
+                await ServeEntityCoreAsync(ctx);
+            }
+            finally
+            {
+                if (serving >= 0)
+                {
+                    Interlocked.Decrement(ref _serving);
+                }
+            }
         }
         finally
         {

@@ -10,7 +10,7 @@ public sealed class MockServerOptions
     public long Size { get; set; } = 256 * 1024;
 
     /// <summary>Accept-Ranges: bytes başlığı gönderilsin mi (Range işlenmesini de açar).</summary>
-    public bool AcceptRanges { get; init; } = true;
+    public bool AcceptRanges { get; set; } = true;
 
     /// <summary>true ise Range yok sayılır; Accept-Ranges ilan edilse bile 200 + tam içerik döner.</summary>
     public bool IgnoreRange { get; init; }
@@ -102,6 +102,12 @@ public sealed class MockServerOptions
 
     /// <summary>429 yanıtına eklenecek Retry-After ham değeri (saniye ya da HTTP-date); null = yok.</summary>
     public string? RetryAfter { get; init; }
+
+    /// <summary>
+    /// Doluysa aynı anda bu sayıdan fazla İÇERİK GET'i SUNULMAZ: fazlası yanıt başlığı bile gönderilmeden (429 yok) istemci vazgeçene
+    /// kadar askıda tutulur — sessiz eşzamanlılık sınırı (gerçek dünya: proof.ovh.net). Yalnız fiilen sunulanlar sayılır.
+    /// </summary>
+    public int? HoldRequestsAboveConcurrency { get; init; }
 
     /// <summary>true ise If-Range hiçbir zaman eşleşmez: Range'li istek tam 200 yanıt alır (doğrulayıcı probe'dan sonra değişti simülasyonu).</summary>
     public bool IfRangeAlwaysMismatch { get; set; }

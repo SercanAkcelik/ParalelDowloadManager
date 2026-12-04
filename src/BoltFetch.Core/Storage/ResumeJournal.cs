@@ -67,18 +67,40 @@ public sealed class ResumeJournal : IDownloadStateSink, IDisposable
     {
         ArgumentException.ThrowIfNullOrEmpty(finalPath);
         var lockPath = LockPathFor(finalPath);
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            var stream = new FileStream(
-                PathHelper.ToLongPath(lockPath), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1,
-                FileOptions.DeleteOnClose);
-            return new ResumeJournal(finalPath, stream, time ?? TimeProvider.System);
-        }
-        catch (IOException ex) when (File.Exists(PathHelper.ToLongPath(lockPath)))
-        {
-            throw new BoltFetchException(
-                BoltFetchErrorCode.DownloadInProgress,
-                $"'{finalPath}' için başka bir indirme zaten çalışıyor (kilit: {lockPath}).", inner: ex);
+            try
+            {
+                var stream = new FileStream(
+                    PathHelper.ToLongPath(lockPath), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1,
+                    FileOptions.DeleteOnClose);
+                return new ResumeJournal(finalPath, stream, time ?? TimeProvider.System);
+            }
+            catch (IOException ex) when (File.Exists(PathHelper.ToLongPath(lockPath)))
+            {
+                throw new BoltFetchException(
+                    BoltFetchErrorCode.DownloadInProgress,
+                    $"'{finalPath}' için başka bir indirme zaten çalışıyor (kilit: {lockPath}).", inner: ex);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                // Windows: önceki sahibin DeleteOnClose kilit dosyası silinmeyi beklerken açma "erişim reddedildi" verir.
+                // Kısa süre yeniden dene; sürüyorsa kilit dosyası hâlâ oradadır (başka indirme) → DownloadInProgress; yoksa gerçek yetki hatası.
+                if (attempt < 5)
+                {
+                    Thread.Sleep(20 * attempt);
+                    continue;
+                }
+
+                if (File.Exists(PathHelper.ToLongPath(lockPath)))
+                {
+                    throw new BoltFetchException(
+                        BoltFetchErrorCode.DownloadInProgress,
+                        $"'{finalPath}' için başka bir indirme zaten çalışıyor ya da kilit dosyası siliniyor (kilit: {lockPath}).", inner: ex);
+                }
+
+                throw;
+            }
         }
     }
 
@@ -141,6 +163,16 @@ public sealed class ResumeJournal : IDownloadStateSink, IDisposable
             }
 
             expectedStart = s.End;
+        }
+
+        // Doğrulayıcı türü ile değeri tutarlı olmalı (G3): güçlü ETag türü + yok/zayıf ETag, LastModified türü + yok değer = bozuk.
+        switch (meta.ValidatorKind)
+        {
+            case ResumeValidatorKind.StrongETag
+                when string.IsNullOrEmpty(meta.ETag) || meta.ETag.StartsWith("W/", StringComparison.OrdinalIgnoreCase):
+                return false;
+            case ResumeValidatorKind.LastModified when meta.LastModified is null:
+                return false;
         }
 
         return expectedStart == meta.TotalBytes;

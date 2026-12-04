@@ -87,9 +87,10 @@ public sealed class UrlRefresher
         {
             changed = true;
         }
-        else if (_etag is not null && result.ETag is not null)
+        else if (_etag is not null)
         {
-            changed = !string.Equals(_etag, result.ETag, StringComparison.Ordinal);
+            // Baseline'da güçlü ETag vardı: ETag'siz ya da zayıf dönen re-probe doğrulanamaz → değişti say (RemoteFileChanged).
+            changed = result.ETag is null || result.IsWeakETag || !string.Equals(_etag, result.ETag, StringComparison.Ordinal);
         }
         else if (_etag is null && _lastModified is { } lm && result.LastModified is { } newLm)
         {

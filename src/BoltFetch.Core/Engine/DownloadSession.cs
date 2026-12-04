@@ -29,71 +29,67 @@ internal sealed class DownloadSession(
     private int _slowMarks;
     private int _connectionsUsed;
     private int _rateLimits;
-    private int _reductions;
-    private int _consecutiveRateLimits;
-    private long _lastRateLimitTimestamp;
-    private long _lastReduceTimestamp;
-    private bool _hasReduced;
-    private readonly Lock _rlGate = new();
+    private long _lastByteTimestamp;
+    private int _idleWorkers;
+    private TaskCompletionSource _workChanged = NewSignal();
 
-    /// <summary>Uyarlamalı eşzamanlı bağlantı sınırı (429 sonrası düşer).</summary>
-    public ConcurrencyGate Gate { get; } = new(rangeMode ? request.Connections : 1);
+    /// <summary>Uyarlamalı eşzamanlı bağlantı sınırı (429 ve sessiz eşzamanlılık sinyali sonrası düşer).</summary>
+    public ConcurrencyController Concurrency { get; } = new(rangeMode ? request.Connections : 1, options);
+
+    public ConcurrencyGate Gate => Concurrency.Gate;
 
     public int RateLimitCount => Volatile.Read(ref _rateLimits);
 
-    public int ConcurrencyReductions => Volatile.Read(ref _reductions);
+    public int ConcurrencyReductions => Concurrency.Reductions;
 
-    /// <summary>429 alındı: sayaçları artırır, (bekleme süresi dolduysa) bağlantı sınırını yarıya indirir. Dönüş: ilerlemesiz ardışık 429 sayısı.</summary>
-    public int OnRateLimited()
+    /// <summary>429 alındı: sayaçları artırır, eşzamanlılık sinyali verir.</summary>
+    public ConcurrencyController.SignalResult OnRateLimited(bool soloAttempt)
     {
-        var time = Options.TimeProvider;
         Interlocked.Increment(ref _rateLimits);
-        var consecutive = Interlocked.Increment(ref _consecutiveRateLimits);
-        var now = time.GetTimestamp();
-        lock (_rlGate)
-        {
-            _lastRateLimitTimestamp = now;
-            if (!_hasReduced || time.GetElapsedTime(_lastReduceTimestamp, now) >= Options.RateLimitReduceCooldown)
-            {
-                _hasReduced = true;
-                _lastReduceTimestamp = now;
-                if (Gate.TryReduce())
-                {
-                    Interlocked.Increment(ref _reductions);
-                }
-            }
-        }
-
-        return consecutive;
+        return Concurrency.OnSignal(soloAttempt);
     }
 
-    /// <summary>Diske bayt yazıldı: ilerlemesiz 429 serisi sıfırlanır.</summary>
-    public void NoteProgress()
-    {
-        if (Volatile.Read(ref _consecutiveRateLimits) != 0)
-        {
-            Interlocked.Exchange(ref _consecutiveRateLimits, 0);
-        }
-    }
+    /// <summary>Sessiz eşzamanlılık sınırı (yanıt gelmedi) — 429 ile aynı yol, ama <see cref="RateLimitCount"/>'a girmez.</summary>
+    public ConcurrencyController.SignalResult OnSilentLimit(bool soloAttempt) => Concurrency.OnSignal(soloAttempt);
 
-    /// <summary>Uzun süre 429 gelmediyse sınırı 1 artırır (monitor çağırır).</summary>
+    /// <summary>Diske bayt yazıldı: ilerlemesiz sinyal serileri sıfırlanır.</summary>
+    public void NoteProgress() => Concurrency.NoteProgress();
+
+    /// <summary>Uzun süre sinyal gelmediyse sınırı 1 artırır (monitor çağırır).</summary>
     public void TryRecoverLimit()
     {
-        var time = Options.TimeProvider;
-        var now = time.GetTimestamp();
-        lock (_rlGate)
+        if (Concurrency.TryRecover())
         {
-            if (!_hasReduced || time.GetElapsedTime(_lastRateLimitTimestamp, now) < Options.RateLimitRecoveryInterval)
-            {
-                return;
-            }
-
-            if (Gate.TryIncrease())
-            {
-                _lastRateLimitTimestamp = now; // sonraki artış için yeniden bekle
-            }
+            NotifyWorkChanged();
         }
     }
+
+    /// <summary>Herhangi bir worker'dan bayt geldi (her okumada).</summary>
+    public void NoteBytes() => Volatile.Write(ref _lastByteTimestamp, Options.TimeProvider.GetTimestamp());
+
+    /// <summary>
+    /// Bir denemenin başlangıcından (<paramref name="attemptStart"/>) beri, hâlâ yakın zamanda (StallTimeout içinde) başka bir
+    /// worker'dan bayt geldi mi? Deneme kendisi hiç bayt almadığı için bu zaman damgası başkalarına aittir.
+    /// </summary>
+    public bool OthersProgressedSince(long attemptStart)
+    {
+        var last = Volatile.Read(ref _lastByteTimestamp);
+        return last > attemptStart && Options.TimeProvider.GetElapsedTime(last) < Options.StallTimeout;
+    }
+
+    /// <summary>İş kalmadığı halde iş bekleyen (yuvasız) worker sayısı.</summary>
+    public int IdleWorkers => Volatile.Read(ref _idleWorkers);
+
+    /// <summary>Bir sonraki iş değişikliği sinyali; <see cref="NotifyWorkChanged"/> tamamlar. Durumu denetlemeden ÖNCE alınmalıdır.</summary>
+    public Task WorkChanged => Volatile.Read(ref _workChanged).Task;
+
+    public void NotifyWorkChanged() => Interlocked.Exchange(ref _workChanged, NewSignal()).TrySetResult();
+
+    public void EnterIdle() => Interlocked.Increment(ref _idleWorkers);
+
+    public void LeaveIdle() => Interlocked.Decrement(ref _idleWorkers);
+
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public DownloadRequest Request { get; } = request;
 
@@ -159,10 +155,15 @@ internal sealed class DownloadSession(
 }
 
 /// <summary>Tek bir bağlantı denemesinin iptal/durma durumu; her deneme kendi nesnesini taşır (eski deneme bayrağı yenisine sızmaz).</summary>
-internal sealed class AttemptState(CancellationTokenSource cts)
+internal sealed class AttemptState(CancellationTokenSource cts, long startTimestamp)
 {
     public readonly CancellationTokenSource Cts = cts;
+    public readonly long StartTimestamp = startTimestamp;
     public int StalledFlag;
+    public int GotBytesFlag;
+
+    /// <summary>Bu denemede gövdeden en az bir bayt okundu (ilk bayttan önce stall ayrımı için).</summary>
+    public bool GotBytes => Volatile.Read(ref GotBytesFlag) != 0;
 
     public bool WasStalled => Volatile.Read(ref StalledFlag) != 0;
 }
@@ -191,12 +192,21 @@ internal sealed class WorkerActivity(int id)
 
     public AttemptState BeginAttempt(CancellationTokenSource cts, TimeProvider time)
     {
-        var state = new AttemptState(cts);
+        var state = new AttemptState(cts, time.GetTimestamp());
         Volatile.Write(ref _attempt, state);
         Throttled = false;
         Touch(time);
         InAttempt = true;
         return state;
+    }
+
+    /// <summary>Mevcut denemede bayt alındı.</summary>
+    public void MarkBytes()
+    {
+        if (Volatile.Read(ref _attempt) is { } attempt)
+        {
+            Volatile.Write(ref attempt.GotBytesFlag, 1);
+        }
     }
 
     public void EndAttempt()

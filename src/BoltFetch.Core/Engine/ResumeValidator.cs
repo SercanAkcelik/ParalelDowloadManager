@@ -16,7 +16,8 @@ public static class ResumeValidator
             return ResumeValidatorKind.StrongETag; // zayıf ETag zaten ProbeResult.ETag'e girmez
         }
 
-        if (info.LastModified is { } lm && ((info.Date ?? time.GetUtcNow()) - lm) >= MinLastModifiedAge)
+        // RFC 9110 §8.8.2.2: Date yoksa Last-Modified'ın güçlü olduğu doğrulanamaz (yerel saat sunucuyla kıyaslanamaz) → güvenilmez.
+        if (info.LastModified is { } lm && info.Date is { } date && (date - lm) >= MinLastModifiedAge)
         {
             return ResumeValidatorKind.LastModified;
         }
@@ -27,7 +28,7 @@ public static class ResumeValidator
     /// <summary>If-Range başlık değeri; doğrulayıcı yoksa null (başlık gönderilmez).</summary>
     public static string? IfRangeValue(ResumeValidatorKind kind, string? etag, DateTimeOffset? lastModified) => kind switch
     {
-        ResumeValidatorKind.StrongETag => etag,
+        ResumeValidatorKind.StrongETag when etag is not null && !etag.StartsWith("W/", StringComparison.OrdinalIgnoreCase) => etag, // zayıf asla (G3)
         ResumeValidatorKind.LastModified when lastModified is { } lm => lm.UtcDateTime.ToString("R", CultureInfo.InvariantCulture),
         _ => null,
     };

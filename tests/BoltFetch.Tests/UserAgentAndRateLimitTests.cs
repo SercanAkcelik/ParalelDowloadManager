@@ -44,6 +44,7 @@ public sealed class UserAgentAndRateLimitTests : IDisposable
             RateLimitReduceCooldown = TimeSpan.FromMilliseconds(30),
             MaxRetryAfter = t.MaxRetryAfter,
             RateLimitRecoveryInterval = t.Recovery,
+            StallTimeout = t.Stall,
         };
     }
 
@@ -54,6 +55,8 @@ public sealed class UserAgentAndRateLimitTests : IDisposable
         public TimeSpan MaxRetryAfter { get; set; } = TimeSpan.FromSeconds(60);
 
         public TimeSpan Recovery { get; set; } = TimeSpan.FromSeconds(30);
+
+        public TimeSpan Stall { get; set; } = TimeSpan.FromSeconds(15);
     }
 
     private DownloadRequest Req(MockDownloadServer server, int connections = 4, IReadOnlyList<KeyValuePair<string, string>>? headers = null, string? ua = null) => new()
@@ -352,5 +355,68 @@ public sealed class UserAgentAndRateLimitTests : IDisposable
 
         Assert.Equal(server.ExpectedSha256Hex, await HashFileAsync(Out()));
         Assert.True(result.RateLimitCount >= 1);
+    }
+
+    [Fact]
+    public async Task Retry_after_zero_still_waits_at_least_the_backoff()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+        {
+            Size = 1024 * 1024,
+            TooManyRequestsAfter = 0,
+            TooManyRequestsCount = 3,
+            RetryAfter = "0",
+        });
+
+        var sw = Stopwatch.StartNew();
+        var result = await new DownloadEngine(Opts(t => t.BaseDelay = TimeSpan.FromMilliseconds(100))).DownloadAsync(Req(server, connections: 1));
+        sw.Stop();
+
+        Assert.True(result.RateLimitCount >= 3);
+        Assert.True(sw.Elapsed >= TimeSpan.FromMilliseconds(250), $"Retry-After: 0 sıkı döngü yaptı: {sw.Elapsed}"); // 100 + 200 + 400 ms geri çekilme
+        Assert.Equal(server.ExpectedSha256Hex, await HashFileAsync(Out()));
+    }
+
+    [Fact]
+    public async Task Short_429_burst_with_many_connections_completes_and_capacity_comes_back()
+    {
+        // 8 bağlantı, ilk 10 GET 429: sınır düşer. Sonra sınır geri artınca (Recovery kısa) eşzamanlı sunum tek bağlantıdan fazla olmalı.
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+        {
+            Size = 16L * 1024 * 1024,
+            BytesPerSecond = 2 * 1024 * 1024,
+            TooManyRequestsAfter = 0,
+            TooManyRequestsCount = 10,
+        });
+
+        var result = await new DownloadEngine(Opts(t => t.Recovery = TimeSpan.FromMilliseconds(100))).DownloadAsync(Req(server, connections: 8));
+
+        Assert.Equal(server.ExpectedSha256Hex, await HashFileAsync(Out()));
+        Assert.True(result.RateLimitCount >= 1);
+        Assert.True(result.ConcurrencyReductions >= 1);
+        Assert.True(server.PeakConcurrentServed >= 3, $"sınır geri artmadı: en çok {server.PeakConcurrentServed} eşzamanlı");
+        // Tek bağlantıyla 16 MiB / 2 MiB/sn = 8 sn; kapasite geri geldiyse belirgin biçimde kısa.
+        Assert.True(result.Elapsed < TimeSpan.FromSeconds(7), $"kapasite kullanılmadı: {result.Elapsed}");
+    }
+
+    // ---- Sessiz eşzamanlılık sınırı (madde 11, H1) ----
+
+    [Fact]
+    public async Task Silent_concurrency_limit_is_treated_as_signal_and_download_completes_over_http11()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+        {
+            Size = 24L * 1024 * 1024,
+            BytesPerSecond = 4 * 1024 * 1024,
+            HoldRequestsAboveConcurrency = 3,
+        });
+
+        var result = await new DownloadEngine(Opts(t => t.Stall = TimeSpan.FromMilliseconds(700))).DownloadAsync(Req(server, connections: 8));
+
+        Assert.Equal(server.ExpectedSha256Hex, await HashFileAsync(Out()));
+        Assert.True(result.StallCount >= 1, "askıda tutulan istek stall sayılmadı");
+        Assert.True(result.ConcurrencyReductions >= 1, "sessiz sınır bağlantı sınırını düşürmedi");
+        Assert.Equal(0, result.RateLimitCount); // 429 değil
+        Assert.True(result.Elapsed < TimeSpan.FromSeconds(12), $"çok yavaş: {result.Elapsed}");
     }
 }

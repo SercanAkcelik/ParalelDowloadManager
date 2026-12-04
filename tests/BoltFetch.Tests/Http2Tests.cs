@@ -26,7 +26,8 @@ public sealed class Http2Tests : IDisposable
 
     private string Out() => Path.Combine(_dir, "out.bin");
 
-    private static DownloadEngineOptions Opts(TimeSpan? stall = null, long minSplit = 256 * 1024, int maxRetries = 5) => new()
+    private static DownloadEngineOptions Opts(
+        TimeSpan? stall = null, long minSplit = 256 * 1024, int maxRetries = 5, TimeSpan? reduceCooldown = null, TimeSpan? rateLimitBaseDelay = null) => new()
     {
         MinSplitBytes = minSplit,
         ConnectionCostFactor = 0,
@@ -36,6 +37,8 @@ public sealed class Http2Tests : IDisposable
         ProgressInterval = TimeSpan.FromMilliseconds(50),
         SnapshotInterval = TimeSpan.FromMilliseconds(100),
         MaxReProbes = 10,
+        RateLimitReduceCooldown = reduceCooldown ?? TimeSpan.FromSeconds(1),
+        RateLimitBaseDelay = rateLimitBaseDelay ?? TimeSpan.FromSeconds(1),
         ConfigureHandler = static handler =>
             handler.SslOptions.RemoteCertificateValidationCallback = static (_, _, _, _) => true, // yalnız test: self-signed
     };
@@ -265,6 +268,30 @@ public sealed class Http2Tests : IDisposable
         Assert.Equal(server.ExpectedSha256Hex, await HashFileAsync(Out()));
         Assert.True(result.RateLimitCount >= 1);
         Assert.Equal(0, result.StallCount);
+        AssertAllHttp2(server);
+    }
+
+    [Fact]
+    public async Task SilentConcurrencyLimit_OverHttp2_IsTreatedAsSignal_AndCompletes()
+    {
+        // OVH bulgusu: ilk N eşzamanlı isteğe yanıt, fazlasına başlık bile yok (429 yok).
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+        {
+            Http2 = true,
+            Size = 24L * 1024 * 1024,
+            BytesPerSecond = 4 * 1024 * 1024,
+            HoldRequestsAboveConcurrency = 3,
+        });
+
+        var result = await new DownloadEngine(Opts(
+            stall: TimeSpan.FromMilliseconds(700), reduceCooldown: TimeSpan.FromMilliseconds(30), rateLimitBaseDelay: TimeSpan.FromMilliseconds(20)))
+            .DownloadAsync(Req(server));
+
+        Assert.Equal(server.ExpectedSha256Hex, await HashFileAsync(Out()));
+        Assert.True(result.StallCount >= 1);
+        Assert.True(result.ConcurrencyReductions >= 1, "sessiz sınır bağlantı sınırını düşürmedi");
+        Assert.Equal(0, result.RateLimitCount);
+        Assert.True(result.Elapsed < TimeSpan.FromSeconds(12), $"çok yavaş: {result.Elapsed}");
         AssertAllHttp2(server);
     }
 }

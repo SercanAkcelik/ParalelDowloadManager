@@ -38,17 +38,16 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
 
         var total = info.TotalBytes;
         var rangeMode = info.SupportsRanges && total is > 0;
-        var finalPath = SelectTarget(request, info.FileName);
-        var partPath = ResumeJournal.PartPathFor(finalPath);
         var warnings = new List<string>();
 
-        // Kilit sırası: önce journal kilidi, sonra .part yazıcısı; bırakma ters sırada.
-        using var journal = ResumeJournal.Acquire(finalPath, _options.TimeProvider);
+        // Kilit sırası: önce journal kilidi, sonra .part yazıcısı; bırakma ters sırada. Hedef, kilit ALTINDA doğrulanarak seçilir.
+        using var journal = AcquireTarget(request, info.FileName, _options.TimeProvider, out var finalPath);
+        var partPath = ResumeJournal.PartPathFor(finalPath);
         var resume = PrepareResume(request, info, rangeMode, finalPath, journal, warnings);
 
         RandomAccessFileWriter writer;
         long existingPartLength = resume is null ? 0 : new FileInfo(partPath).Length;
-        writer = RandomAccessFileWriter.Open(partPath, total ?? 0, existingPartLength, _options.DriveInfo);
+        writer = (_options.WriterFactory ?? RandomAccessFileWriter.Open)(partPath, total ?? 0, existingPartLength, _options.DriveInfo);
         try
         {
             SegmentManager manager;
@@ -162,7 +161,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         var (status, meta) = ResumeJournal.TryLoad(finalPath); // kilit altında yeniden oku (yarış)
         if (status == JournalLoadStatus.Ok && !string.Equals(meta!.Url, request.Uri.AbsoluteUri, StringComparison.Ordinal))
         {
-            // Yalnız OverwriteExisting ile aynı hedefe farklı bir indirme gelirse buraya düşer.
+            // Hedef seçimi başka URL'nin journal'ını atlar; buraya yalnız OverwriteExisting ile aynı hedefe farklı bir indirme gelirse düşülür.
             status = JournalLoadStatus.Missing;
             meta = null;
         }
@@ -214,8 +213,16 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
 
         if (!rangeMode)
         {
-            throw new BoltFetchException(
-                BoltFetchErrorCode.RangeNotHonored, "Sunucu artık bayt aralığı (Range) desteklediğini bildirmiyor; devam edilemiyor.");
+            if (mode == ResumeMode.Required)
+            {
+                throw new BoltFetchException(
+                    BoltFetchErrorCode.RangeNotHonored, "Sunucu artık bayt aralığı (Range) desteklediğini bildirmiyor; devam edilemiyor.");
+            }
+
+            // Auto: devam mümkün değil; sahibi bu indirme olan (URL eşleşti) meta + .part atılır, baştan (sıralı) başlanır.
+            warnings.Add("Sunucu artık bayt aralığı (Range) desteklediğini bildirmiyor; devam edilemedi, indirme baştan başlatıldı.");
+            ResumeJournal.DiscardFiles(finalPath, includePart: true);
+            return null;
         }
 
         if (info.TotalBytes != meta.TotalBytes)
@@ -351,13 +358,17 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                 $"İndirme tutarsız bitti: yazılan {persisted} bayt, beklenen {total?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?"}, tamamlanan segment {summary.Completed}/{summary.Total}.");
         }
 
-        // Write-before-journal: sink'e gidecek PersistedOffset değerleri önce diske zorlanır (FlushToDisk).
+        // Write-before-journal (K1): anlık görüntü flush'tan ÖNCE alınır; böylece flush sürerken yazılan ofsetler fsync edilmeden
+        // journal'a giremez (en kötü durumda journal gerçek diskten geridedir, asla ilerisinde değil).
+        var finalSnapshot = manager.Snapshot();
+        var flushed = true;
         try
         {
             await writer.FlushAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
+            flushed = false;
             Fail(ex);
             firstError ??= ex;
         }
@@ -367,14 +378,19 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             : DownloadOutcome.Completed;
         var errorCode = (firstError as BoltFetchException)?.Code ?? (firstError is not null ? BoltFetchErrorCode.Unknown : (BoltFetchErrorCode?)null);
 
-        try
+        // Son flush başarısızsa son görüntü yazılmaz (diske inmemiş ofsetler journal'a girmesin; son periyodik meta korunur).
+        // İstisna: RemoteFileChanged — sink journal'ı YAZMAZ, geçersiz kılar (K4).
+        if (flushed || errorCode == BoltFetchErrorCode.RemoteFileChanged)
         {
-            // Yalnız diske yazılmış ofsetleri içerir (K1); K4: Failed + RemoteFileChanged journal'ı geçersiz kılmalıdır.
-            await sink.SnapshotAsync(manager.Snapshot(), outcome, errorCode, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            Fail(ex);
+            try
+            {
+                // Yalnız diske yazılmış ofsetleri içerir (K1); K4: Failed + RemoteFileChanged journal'ı geçersiz kılmalıdır.
+                await sink.SnapshotAsync(finalSnapshot, outcome, errorCode, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Fail(ex);
+            }
         }
 
         if (firstError is { } error)
@@ -436,6 +452,10 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
 
                 var median = session.Speed.MedianWorkerBytesPerSecond(ids);
                 session.Manager.UpdateConnectionCost(session.ConnectOverhead, median);
+                if (session.IdleWorkers > 0)
+                {
+                    session.NotifyWorkChanged(); // bölme eşiği değişmiş olabilir: boşta bekleyen worker'lar yeniden baksın
+                }
 
                 foreach (var a in active)
                 {
@@ -466,8 +486,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                 if (time.GetElapsedTime(lastSnapshot, now) >= _options.SnapshotInterval)
                 {
                     lastSnapshot = now;
-                    await session.Writer.FlushAsync(stop).ConfigureAwait(false); // journal'a girecek ofsetler diskte olsun
-                    await sink.SnapshotAsync(session.Manager.Snapshot(), DownloadOutcome.Periodic, null, stop).ConfigureAwait(false);
+                    await FlushThenSnapshotAsync(session.Manager, session.Writer, sink, DownloadOutcome.Periodic, null, stop).ConfigureAwait(false);
                 }
             }
         }
@@ -479,6 +498,19 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         {
             fail(ex);
         }
+    }
+
+    /// <summary>
+    /// K1 sırası: önce anlık görüntü, SONRA flush, sonra sink. Görüntü flush'tan sonra alınsaydı, flush sürerken
+    /// <c>ReportPersisted</c> olan (henüz fsync edilmemiş) aralıklar journal'a girebilirdi. Flush başarısızsa sink çağrılmaz.
+    /// </summary>
+    internal static async ValueTask FlushThenSnapshotAsync(
+        SegmentManager manager, RandomAccessFileWriter writer, IDownloadStateSink sink,
+        DownloadOutcome outcome, BoltFetchErrorCode? errorCode, CancellationToken ct)
+    {
+        var snapshot = manager.Snapshot();
+        await writer.FlushAsync(ct).ConfigureAwait(false);
+        await sink.SnapshotAsync(snapshot, outcome, errorCode, ct).ConfigureAwait(false);
     }
 
     private static void Report(
@@ -508,34 +540,60 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
     }
 
     /// <summary>
-    /// Hedef yolu seçer. Aday adlar sırayla denenir ("ad.ext", "ad (1).ext", ...): aynı URL'ye ait (ya da bozuk) bir journal'ı
-    /// olan aday → resume için bu aday seçilir (çakışma çözümü resume ile tutarlı kalır); başka indirmenin journal'ı olan ya da
-    /// dolu aday atlanır; boş aday yeni indirme için seçilir. OverwriteExisting yalnız temel adayı dener.
+    /// Hedef yolu seçer ve kilidini alır. Aday adlar sırayla denenir ("ad.ext", "ad (1).ext", ...); her aday için KİLİT ALINIP
+    /// durum kilit altında doğrulanır:
+    /// aynı URL'nin journal'ı → resume için bu aday; başka URL'nin journal'ı, bozuk (Corrupt) journal, kilitli (başka indirme),
+    /// ya da dolu (journal'sız dosya/dizin) aday ATLANIR ve hiçbir şeye dokunulmaz (başkasının .part'ı/meta'sı silinmez);
+    /// boş aday yeni indirme içindir. İstisnalar: kilitli adayın journal'ı AYNI URL'yse <see cref="BoltFetchErrorCode.DownloadInProgress"/>
+    /// atılır; <see cref="ResumeMode.Required"/> ile bozuk journal'lı aday seçilir ki <see cref="BoltFetchErrorCode.CorruptJournal"/>
+    /// bildirilsin (Required hiçbir şey silmez). OverwriteExisting yalnız temel adayı dener.
     /// </summary>
-    private static string SelectTarget(DownloadRequest request, string fileName)
+    private static ResumeJournal AcquireTarget(DownloadRequest request, string fileName, TimeProvider time, out string finalPath)
     {
         var basePath = ResolveBasePath(request, fileName);
+        var url = request.Uri.AbsoluteUri;
         foreach (var candidate in Candidates(basePath, request.OverwriteExisting))
         {
-            var (status, meta) = ResumeJournal.TryLoad(candidate);
-            switch (status)
+            ResumeJournal journal;
+            try
             {
-                case JournalLoadStatus.Corrupt:
-                    return candidate;
-                case JournalLoadStatus.Ok:
-                    if (request.OverwriteExisting || string.Equals(meta!.Url, request.Uri.AbsoluteUri, StringComparison.Ordinal))
-                    {
-                        return candidate;
-                    }
+                journal = ResumeJournal.Acquire(candidate, time);
+            }
+            catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.DownloadInProgress && !request.OverwriteExisting)
+            {
+                // Kilitli: aynı URL'nin indirmesi sürüyorsa hata; başka (ya da henüz journal'ı olmayan) indirme ise sonraki aday.
+                var (lockedStatus, lockedMeta) = ResumeJournal.TryLoad(candidate);
+                if (lockedStatus == JournalLoadStatus.Ok && string.Equals(lockedMeta!.Url, url, StringComparison.Ordinal))
+                {
+                    throw;
+                }
 
-                    continue;
-                default:
-                    if (request.OverwriteExisting || !(File.Exists(PathHelper.ToLongPath(candidate)) || Directory.Exists(PathHelper.ToLongPath(candidate))))
-                    {
-                        return candidate;
-                    }
+                continue;
+            }
 
-                    continue;
+            var accept = false;
+            try
+            {
+                var (status, meta) = ResumeJournal.TryLoad(candidate); // kilit altında
+                accept = request.OverwriteExisting || status switch
+                {
+                    JournalLoadStatus.Ok => string.Equals(meta!.Url, url, StringComparison.Ordinal),
+                    JournalLoadStatus.Corrupt => request.ResumeMode == ResumeMode.Required,
+                    _ => !(File.Exists(PathHelper.ToLongPath(candidate)) || Directory.Exists(PathHelper.ToLongPath(candidate))),
+                };
+            }
+            finally
+            {
+                if (!accept)
+                {
+                    journal.Dispose();
+                }
+            }
+
+            if (accept)
+            {
+                finalPath = candidate;
+                return journal;
             }
         }
 

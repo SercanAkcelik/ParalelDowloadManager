@@ -12,6 +12,12 @@ internal sealed class TransientFailureException(string message, Exception? inner
     public TimeSpan? RetryAfter { get; } = retryAfter;
 }
 
+/// <summary>
+/// Sessiz eşzamanlılık sınırı: bu deneme ilk bayttan önce durdu (yanıt/gövde gelmedi), oysa başka worker'lar aynı dönemde ilerliyordu.
+/// 429 gibi işlenir (bağlantı sınırı düşer, ilerlemesiz hata sayacı tüketilmez).
+/// </summary>
+internal sealed class SilentLimitException(string message) : Exception(message);
+
 /// <summary>429: sunucu hız sınırı uyguluyor. Normal hata sayacını tüketmez; bağlantı sınırı düşürülür.</summary>
 internal sealed class RateLimitedException(string message, TimeSpan? retryAfter) : Exception(message)
 {
@@ -36,41 +42,81 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
     private readonly TimeProvider _time = session.Options.TimeProvider;
     private long _attemptPersistedBytes;
     private bool _holdsSlot;
+    private bool _attemptSolo;
 
     public async Task RunAsync(CancellationToken ct)
     {
         var usedAny = false;
         while (!ct.IsCancellationRequested)
         {
+            var changed = session.WorkChanged; // yuva/iş denetiminden ÖNCE: kaçan uyandırma olmasın
             await EnterSlotAsync(ct).ConfigureAwait(false);
+            var acquired = false;
             try
             {
-                if (ct.IsCancellationRequested || !session.Manager.TryAcquire(out var segment, out _))
+                if (ct.IsCancellationRequested)
                 {
                     return;
                 }
 
-                if (!usedAny)
+                acquired = session.Manager.TryAcquire(out var segment, out _);
+                if (!acquired)
                 {
-                    usedAny = true;
-                    session.AddConnectionUsed();
+                    if (!session.Manager.HasOutstandingWork)
+                    {
+                        return; // gerçekten iş kalmadı
+                    }
                 }
+                else
+                {
+                    if (!usedAny)
+                    {
+                        usedAny = true;
+                        session.AddConnectionUsed();
+                    }
 
-                activity.Segment = segment;
-                try
-                {
-                    await RunSegmentAsync(segment!, ct).ConfigureAwait(false);
-                }
-                finally
-                {
-                    activity.Segment = null;
-                    session.Speed.ResetWorker(activity.Id);
+                    activity.Segment = segment;
+                    try
+                    {
+                        await RunSegmentAsync(segment!, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        activity.Segment = null;
+                        session.Speed.ResetWorker(activity.Id);
+                    }
+
+                    session.NotifyWorkChanged(); // segment bitti: boşta bekleyenler yeniden baksın / çıksın
                 }
             }
             finally
             {
                 LeaveSlot();
             }
+
+            if (!acquired)
+            {
+                // İş var ama şu an alınabilir parça yok (başkaları çalışıyor): yuvayı tutmadan bekle. Sınır sonra artsa ya da
+                // bölme eşiği düşse kapasite kullanılabilsin diye çıkma; iş bitince/iptalde uyanıp çıkılır.
+                await WaitForWorkAsync(changed, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task WaitForWorkAsync(Task changed, CancellationToken ct)
+    {
+        session.EnterIdle();
+        try
+        {
+            await changed.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // İptal: döngü koşulu çıkışı sağlar.
+        }
+        finally
+        {
+            session.LeaveIdle();
         }
     }
 
@@ -137,23 +183,32 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
 
                 refreshGeneration = rp.Generation;
             }
-            catch (RateLimitedException rl)
+            catch (Exception ex) when (ex is RateLimitedException or SilentLimitException)
             {
                 MadeProgress(segment, ref furthest);
-                var consecutive = session.OnRateLimited();
-                if (consecutive > options.MaxRateLimitRetries && session.Gate.Limit <= 1)
+                var rl = ex as RateLimitedException;
+                var signal = rl is not null ? session.OnRateLimited(_attemptSolo) : session.OnSilentLimit(_attemptSolo);
+                if (signal.SoloStreak > options.MaxRateLimitRetries)
                 {
                     throw new BoltFetchException(
                         BoltFetchErrorCode.RateLimited,
-                        $"Sunucu hız sınırı uyguluyor (429); tek bağlantıda bile {consecutive} kez ilerleme kaydedilemedi.",
-                        HttpStatusCode.TooManyRequests,
-                        rl);
+                        rl is not null
+                            ? $"Sunucu hız sınırı uyguluyor (429); tek bağlantıda bile {signal.SoloStreak} kez ilerleme kaydedilemedi."
+                            : $"Sunucu eşzamanlılık sınırı uyguluyor (yanıt gelmedi); tek bağlantıda bile {signal.SoloStreak} kez ilerleme kaydedilemedi.",
+                        rl is not null ? HttpStatusCode.TooManyRequests : null,
+                        ex);
+                }
+
+                if (rl is null)
+                {
+                    session.AddRetry();
                 }
 
                 var backoff = TimeSpan.FromTicks(Math.Min(
                     options.RateLimitMaxDelay.Ticks,
-                    options.RateLimitBaseDelay.Ticks * (1L << Math.Min(consecutive - 1, 20))));
-                await WaitReleasingSlotAsync(rl.RetryAfter ?? backoff, ct).ConfigureAwait(false);
+                    options.RateLimitBaseDelay.Ticks * (1L << Math.Clamp(signal.BackoffStreak - 1, 0, 20))));
+                var wait = rl?.RetryAfter is { } serverWait && serverWait > backoff ? serverWait : backoff; // Retry-After: 0 sıkı döngü yapmaz
+                await WaitReleasingSlotAsync(wait, ct).ConfigureAwait(false);
                 continue; // hata sayacı (failures) tüketilmez
             }
             catch (Exception ex) when (IsTransient(ex))
@@ -237,6 +292,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             return;
         }
 
+        _attemptSolo = session.Gate.Limit <= 1; // yuva elimizde: sınır 1 ise bu deneme gerçekten tek bağlantı
         using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var attempt = activity.BeginAttempt(attemptCts, _time);
         try
@@ -245,6 +301,12 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && attempt.WasStalled)
         {
+            if (!attempt.GotBytes && session.OthersProgressedSince(attempt.StartTimestamp))
+            {
+                // İlk bayttan önce stall + başkaları ilerliyor = sunucunun sessiz eşzamanlılık sınırı (429 göndermeden askıda tutma).
+                throw new SilentLimitException("Yanıt gelmedi (watchdog) ama diğer bağlantılar ilerliyor: sessiz eşzamanlılık sınırı.");
+            }
+
             throw new TransientFailureException("Bağlantı durdu (watchdog: bayt gelmedi).");
         }
         finally
@@ -326,6 +388,8 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                     }
 
                     activity.Touch(_time);
+                    activity.MarkBytes();
+                    session.NoteBytes();
                     session.Speed.Record(activity.Id, read);
                     if (bucket is not null)
                     {

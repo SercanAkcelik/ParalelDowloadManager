@@ -209,7 +209,7 @@ public sealed class ResumeAndJournalTests : IDisposable
     [InlineData("garbage")]
     [InlineData("truncated")]
     [InlineData("version")]
-    public async Task CorruptMeta_AutoRestartsFresh_RequiredRefuses(string variant)
+    public async Task CorruptMeta_AutoSkipsToNextName_WithoutDeleting_RequiredRefuses(string variant)
     {
         await using var server = await Start();
         await CancelMidwayAsync(server, Req(server));
@@ -229,11 +229,15 @@ public sealed class ResumeAndJournalTests : IDisposable
         Assert.Equal(BoltFetchErrorCode.CorruptJournal, ex.Code);
         Assert.True(File.Exists(Part())); // reddedildi ama veri silinmedi
 
+        // Bozuk journal kimin olduğu bilinemeyen bir indirmeye ait olabilir: Auto onu "benim" saymaz, silmez, sonraki adaya geçer.
+        var partBefore = await File.ReadAllBytesAsync(Part());
         var result = await new DownloadEngine(Opts()).DownloadAsync(Req(server));
         Assert.False(result.Resumed);
-        Assert.NotEmpty(result.Warnings);
-        Assert.Equal(server.ExpectedSha256Hex, await HashFileAsync(Out()));
-        AssertNoLeftovers();
+        Assert.Equal(Out("out (1).bin"), result.FilePath);
+        Assert.Equal(server.ExpectedSha256Hex, await HashFileAsync(Out("out (1).bin")));
+        Assert.Equal(broken, await File.ReadAllTextAsync(Meta())); // bozuk meta ve .part dokunulmadan duruyor
+        Assert.Equal(partBefore, await File.ReadAllBytesAsync(Part()));
+        AssertNoLeftovers("out (1).bin");
     }
 
     [Fact]
@@ -518,5 +522,43 @@ public sealed class ResumeAndJournalTests : IDisposable
         Assert.False(result.Resumed);
         Assert.Equal(Out("out (1).bin"), result.FilePath);
         Assert.Equal(JournalLoadStatus.Ok, ResumeJournal.TryLoad(Out()).Status); // ilk indirmenin journal'ı bozulmadı
+        Assert.True(File.Exists(Part())); // .part'ı silinmedi
+        Assert.Equal(server.FileUri.AbsoluteUri, LoadMeta().Url);
+    }
+
+    [Fact]
+    public async Task ConflictingTargetName_LockedCandidateWithoutJournal_IsSkipped()
+    {
+        await using var server = await Start(new MockServerOptions { Size = 1024 * 1024 });
+        using var foreign = ResumeJournal.Acquire(Out()); // başka bir indirme bu adı tutuyor (journal'ı henüz yok)
+
+        var result = await new DownloadEngine(Opts()).DownloadAsync(Req(server));
+
+        Assert.Equal(Out("out (1).bin"), result.FilePath);
+        Assert.Equal(server.ExpectedSha256Hex, await HashFileAsync(Out("out (1).bin")));
+        Assert.True(File.Exists(ResumeJournal.LockPathFor(Out()))); // yabancı kilit bozulmadı
+    }
+
+    [Fact]
+    public async Task ServerLosesRangeSupport_AutoRestartsFreshWithWarning_RequiredKeepsFilesAndFails()
+    {
+        await using var server = await Start();
+        await CancelMidwayAsync(server, Req(server));
+        Assert.True(File.Exists(Part()));
+        server.Options.AcceptRanges = false; // sunucu Range desteğini kaybetti
+
+        var ex = await Assert.ThrowsAsync<BoltFetchException>(() =>
+            new DownloadEngine(Opts()).DownloadAsync(Req(server, ResumeMode.Required)));
+        Assert.Equal(BoltFetchErrorCode.RangeNotHonored, ex.Code);
+        Assert.True(File.Exists(Part()));
+        Assert.Equal(JournalLoadStatus.Ok, ResumeJournal.TryLoad(Out()).Status);
+
+        var result = await new DownloadEngine(Opts()).DownloadAsync(Req(server));
+
+        Assert.False(result.Resumed);
+        Assert.NotEmpty(result.Warnings);
+        Assert.Equal(Out(), result.FilePath);
+        Assert.Equal(server.ExpectedSha256Hex, await HashFileAsync(Out()));
+        AssertNoLeftovers();
     }
 }

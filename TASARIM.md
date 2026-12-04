@@ -78,6 +78,7 @@ C:\dev\BoltFetch\
 
 ### K6. Watchdog ve `--max-speed`
 - `--max-speed` aktifken medyan-hız yavaşlık kuralı kapalı; watchdog yalnızca mutlak sıfır-ilerleme / soket durmasını izler.
+- İlk bayttan önce stall, başka worker'lar ilerlerken, eşzamanlılık sinyali sayılır.
 
 ## 3. Güvenlik, Dayanıklılık, Protokol
 

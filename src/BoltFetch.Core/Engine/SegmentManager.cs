@@ -381,6 +381,26 @@ public sealed class SegmentManager
         }
     }
 
+    /// <summary>Hâlâ Pending ya da Active (sahibi çalışan) segment var mı. Yoksa yeni iş çıkmaz; boşta bekleyen worker'lar çıkabilir.</summary>
+    public bool HasOutstandingWork
+    {
+        get
+        {
+            lock (_gate)
+            {
+                foreach (var s in _segments)
+                {
+                    if (s.State is SegmentState.Pending or SegmentState.Active)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+    }
+
     /// <summary>Tüm segmentlerin tutarlı kopyası (Start sırasıyla).</summary>
     public IReadOnlyList<SegmentInfo> GetSegments()
     {
