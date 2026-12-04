@@ -19,7 +19,7 @@ Her fazın genel kabul şartı: `dotnet build -warnaserror` temiz, `dotnet test`
 | 9 | WPF iskeleti: ana pencere, liste, URL ekleme | ✅ Onaylandı (`12ea74f`) |
 | 10 | Ayrıntı paneli, ayarlar, hata eşleme | ✅ Onaylandı (`1452623`) |
 | 11 | Windows entegrasyonu: tek örnek, tepsi, pano, `--add` | ✅ Onaylandı (11a `feb17f1`, 11b `ce91e87`) |
-| 12 | Paketleme ve uçtan uca arayüz kontrolü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README) | 🔨 12a uygulamada |
+| 12 | Paketleme ve uçtan uca arayüz kontrolü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README) | 🔨 12a ✅ (`2a25d83`), 12b/12c bekliyor |
 | 13 | (Opsiyonel, ayrı karar) Tarayıcı yakalama: uzantı + native messaging | ⏳ Karar bekliyor |
 
 Durum değerleri: ⏳ Bekliyor · 🔨 Uygulamada · 🔍 İncelemede · ✅ Onaylandı (commit hash ile)
@@ -209,10 +209,11 @@ Kullanım limiti nedeniyle ikiye bölündü (2026-12-04).
 
 Faz 12 üç alt adıma bölündü. Her biri tek başına incelenip commit edilir ve güvenli bir durma noktasıdır.
 
-### Faz 12a — Paketleme 🔨
+### Faz 12a — Paketleme ✅ (`2a25d83`)
 - Desktop için publish profili (`Properties/PublishProfiles/win-x64.pubxml`): Release, win-x64, self-contained, `PublishSingleFile=true`, `IncludeNativeLibrariesForSelfExtract=true`, trim yok, ReadyToRun isteğe bağlı (boyut/süre ölçülüp notlanır).
 - Sürüm bilgisi: `Directory.Build.props`'ta tek `Version` (ör. `1.0.0`); exe dosya özelliklerinde Ürün/Şirket/Telif/Sürüm görünür. Uygulama simgesi (`.ico`, 16/32/48/256) hem exe'ye (`ApplicationIcon`) hem pencere/tepsiye bağlanır (tepsi şu an hangi simgeyi kullanıyorsa onunla tutarlı).
 - `build/publish.ps1`: temiz `publish/` altına CLI (Native AOT) + Desktop (single-file) yayınlar, çıktı boyutlarını ve SHA-256'yı yazar. `-warnaserror` ile.
+- (12a notu) Desktop çıktısı artık `BoltFetch.exe` (`AssemblyName`). R2R kapalı, `EnableCompressionInSingleFile` açık: 62 MB (düz 134 MB, R2R 151 MB; R2R sıcak açılışta kazanç yok). CLI AOT 8,8 MB. Temiz klasörde .NET'siz açıldı; exe özelliklerinde Ürün/Şirket/Telif/1.0.0 görünüyor. 526 test, 0 uyarı. **12b'ye:** `CommandLineRequest` kullanım mesajı ve `StartupRegistration` yorumunda eski `BoltFetch.Desktop.exe` adı → `BoltFetch.exe`. **12c'ye:** tepsi/pencere simgesinin ekranda ve yüksek DPI'de görünmesi.
 - **Kabul:** `dotnet build -warnaserror` 0 uyarı, `dotnet test` yeşil; script iki publish'i 0 uyarıyla bitirir; tek `BoltFetch.exe` (yanında yalnız isteğe bağlı .pdb) başka klasöre kopyalanınca .NET kurulumu gerektirmeden açılır; dosya özelliklerinde sürüm görünür.
 
 ### Faz 12b — Uçtan uca otomatik kontroller + küçük düzeltmeler ⏳
@@ -296,3 +297,4 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - **Kaldığı yer (2026-12-04):** Faz 11a onaylandı ✅ (1 revize turu; 482 test; ayrıntı Faz 11a notu). **Sıradaki: Faz 11b** (tepsi, bildirim, pano izleme, sürükle-bırak, Windows ile başlat) → `uygulayici`; faz başında tepsi için WinForms `NotifyIcon` mı küçük bir kütüphane mi kararı verilir.
 - **Kaldığı yer (2026-12-04):** Faz 11b onaylandı ✅ (`ce91e87`; 1 revize turu; 526 test; ayrıntı Faz 11b notu). Faz 11 tamam. **Sıradaki: Faz 12** (paketleme ve uçtan uca kontrol) → `uygulayici`. Faz 9/10/11a/11b notlarındaki "doğrulanamayan" maddeler (gerçek %150/%175 ölçek, sürükle-bırak, balonun görünmesi, Explorer yeniden başlatma, Run ile oturum açılışı) Faz 12 uçtan uca listesine eklenmeli. Push yapılmadı.
 - **Kaldığı yer (2026-12-04):** Faz 12 alt adımlara bölündü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README). **Sıradaki: 12a** → `uygulayici`.
+- **Kaldığı yer (2026-12-04):** Faz 12a onaylandı ✅ (`2a25d83`). 5 saatlik kullanım %90'a geldiği için durduruldu. **Kalan:** 12b (yayınlanmış exe ile otomatik uçtan uca + gerçek sunucular + küçük düzeltmeler, eski exe adı) → `uygulayici`; ardından 12c (ekran kontrolleri: %150/%175, gerçek fareyle sürükle-bırak, balon/Bildirim Merkezi, menü kapanması, Explorer yeniden başlatma, Run ile oturum açılışı, tepsi simgesi; kullanıcı kontrol listesi; README arayüz bölümü). Push yapılmadı.
