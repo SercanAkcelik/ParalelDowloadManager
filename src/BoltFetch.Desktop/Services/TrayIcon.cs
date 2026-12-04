@@ -19,6 +19,7 @@ public sealed unsafe class TrayIcon : IDisposable
     private readonly HwndSource _source;
     private readonly uint _taskbarCreated;
     private readonly IntPtr _icon;
+    private readonly bool _ownsIcon;
     private string _tip;
     private Action? _balloonAction;
     private bool _added;
@@ -30,7 +31,7 @@ public sealed unsafe class TrayIcon : IDisposable
     {
         _tip = Truncate(tip, MaxTip);
         _taskbarCreated = Win32.RegisterWindowMessage("TaskbarCreated");
-        _icon = Win32.LoadIcon(IntPtr.Zero, Win32.IDI_APPLICATION); // paylaşılan simge; Faz 12'de uygulama simgesi
+        _icon = LoadAppIcon(out _ownsIcon);
         var parameters = new HwndSourceParameters("BoltFetchTray")
         {
             Width = 0,
@@ -133,6 +134,23 @@ public sealed unsafe class TrayIcon : IDisposable
 
         _source.RemoveHook(WndProc);
         _source.Dispose();
+        if (_ownsIcon)
+        {
+            Win32.DestroyIcon(_icon);
+        }
+    }
+
+    /// <summary>
+    /// Exe'ye gömülü uygulama simgesini (ApplicationIcon, kaynak kimliği 1) tepsi boyutunda (DPI'ye göre) yükler;
+    /// bulunamazsa paylaşılan sistem simgesine düşer (o durumda yok edilmez).
+    /// </summary>
+    private static IntPtr LoadAppIcon(out bool owned)
+    {
+        var dpi = Win32.GetDpiForSystem();
+        var size = Win32.GetSystemMetricsForDpi(Win32.SM_CXSMICON, dpi == 0 ? 96 : dpi);
+        var icon = Win32.LoadImage(Win32.GetModuleHandle(IntPtr.Zero), (IntPtr)1, Win32.IMAGE_ICON, size, size, 0);
+        owned = icon != IntPtr.Zero;
+        return owned ? icon : Win32.LoadIcon(IntPtr.Zero, Win32.IDI_APPLICATION);
     }
 
     private void AddIcon()

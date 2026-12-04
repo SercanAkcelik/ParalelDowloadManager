@@ -21,6 +21,22 @@ internal static unsafe partial class Win32
     [LibraryImport("user32.dll", EntryPoint = "LoadIconW")]
     internal static partial IntPtr LoadIcon(IntPtr hInstance, IntPtr iconName);
 
+    [LibraryImport("user32.dll", EntryPoint = "LoadImageW")]
+    internal static partial IntPtr LoadImage(IntPtr hInstance, IntPtr name, uint type, int cx, int cy, uint flags);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool DestroyIcon(IntPtr hIcon);
+
+    [LibraryImport("user32.dll")]
+    internal static partial uint GetDpiForSystem();
+
+    [LibraryImport("user32.dll")]
+    internal static partial int GetSystemMetricsForDpi(int index, uint dpi);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetModuleHandleW")]
+    internal static partial IntPtr GetModuleHandle(IntPtr moduleName);
+
     [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial uint RegisterWindowMessage(string message);
 
@@ -69,6 +85,8 @@ internal static unsafe partial class Win32
     internal const int NIN_BALLOONUSERCLICK = 0x0405;
 
     internal const int IDI_APPLICATION = 32512;
+    internal const uint IMAGE_ICON = 1;
+    internal const int SM_CXSMICON = 49;
 
     /// <summary>Shell_NotifyIconW için NOTIFYICONDATAW (Vista+ düzeni; x64'te 976 bayt).</summary>
     [StructLayout(LayoutKind.Sequential)]
