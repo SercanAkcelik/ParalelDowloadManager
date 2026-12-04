@@ -88,6 +88,21 @@ public sealed class MockServerOptions
     /// <summary>Doluysa /file'a gelen bu sayıdan sonraki istekler başlık göndermeden asılı kalır (re-probe zaman aşımı testi).</summary>
     public int? HangFileRequestsAfter { get; init; }
 
+    /// <summary>true ise User-Agent başlığı olmayan isteklerde bağlantı yanıtsız kapatılır (Hetzner nginx davranışı).</summary>
+    public bool RequireUserAgent { get; init; }
+
+    /// <summary>Doluysa bu sayıdan fazla EŞZAMANLI içerik GET'i 429 alır (IP başına bağlantı sınırı simülasyonu).</summary>
+    public int? MaxConcurrentRequests { get; init; }
+
+    /// <summary>Doluysa ilk N içerik GET'inden sonra gelen istekler 429 alır (<see cref="TooManyRequestsCount"/> kadar).</summary>
+    public int? TooManyRequestsAfter { get; init; }
+
+    /// <summary><see cref="TooManyRequestsAfter"/> için toplam 429 sayısı; varsayılan sınırsız (kalıcı).</summary>
+    public int TooManyRequestsCount { get; init; } = int.MaxValue;
+
+    /// <summary>429 yanıtına eklenecek Retry-After ham değeri (saniye ya da HTTP-date); null = yok.</summary>
+    public string? RetryAfter { get; init; }
+
     /// <summary>true ise If-Range hiçbir zaman eşleşmez: Range'li istek tam 200 yanıt alır (doğrulayıcı probe'dan sonra değişti simülasyonu).</summary>
     public bool IfRangeAlwaysMismatch { get; set; }
 }

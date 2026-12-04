@@ -185,15 +185,24 @@ public sealed class HttpProbe(HttpMessageInvoker client)
         ArgumentNullException.ThrowIfNull(startUri);
         var current = startUri;
         var followed = 0;
+        var userAgent = UserAgentPolicy.Resolve(request);
 
         while (true)
         {
             using var message = new HttpRequestMessage(method, current);
             ConnectionFactory.ApplyVersion(message, request.HttpVersion);
+
+            // User-Agent hassas sayılmaz: her yönlendirme adımında gönderilir, kullanıcı başlıklarından ayrı ele alınır (G1).
+            message.Headers.TryAddWithoutValidation(UserAgentPolicy.HeaderName, userAgent);
             if (keepHeaders)
             {
                 foreach (var (name, value) in request.Headers)
                 {
+                    if (UserAgentPolicy.IsUserAgent(name))
+                    {
+                        continue; // zaten userAgent içinde
+                    }
+
                     message.Headers.TryAddWithoutValidation(name, value);
                 }
 

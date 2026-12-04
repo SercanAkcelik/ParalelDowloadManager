@@ -28,6 +28,72 @@ internal sealed class DownloadSession(
     private int _stalls;
     private int _slowMarks;
     private int _connectionsUsed;
+    private int _rateLimits;
+    private int _reductions;
+    private int _consecutiveRateLimits;
+    private long _lastRateLimitTimestamp;
+    private long _lastReduceTimestamp;
+    private bool _hasReduced;
+    private readonly Lock _rlGate = new();
+
+    /// <summary>Uyarlamalı eşzamanlı bağlantı sınırı (429 sonrası düşer).</summary>
+    public ConcurrencyGate Gate { get; } = new(rangeMode ? request.Connections : 1);
+
+    public int RateLimitCount => Volatile.Read(ref _rateLimits);
+
+    public int ConcurrencyReductions => Volatile.Read(ref _reductions);
+
+    /// <summary>429 alındı: sayaçları artırır, (bekleme süresi dolduysa) bağlantı sınırını yarıya indirir. Dönüş: ilerlemesiz ardışık 429 sayısı.</summary>
+    public int OnRateLimited()
+    {
+        var time = Options.TimeProvider;
+        Interlocked.Increment(ref _rateLimits);
+        var consecutive = Interlocked.Increment(ref _consecutiveRateLimits);
+        var now = time.GetTimestamp();
+        lock (_rlGate)
+        {
+            _lastRateLimitTimestamp = now;
+            if (!_hasReduced || time.GetElapsedTime(_lastReduceTimestamp, now) >= Options.RateLimitReduceCooldown)
+            {
+                _hasReduced = true;
+                _lastReduceTimestamp = now;
+                if (Gate.TryReduce())
+                {
+                    Interlocked.Increment(ref _reductions);
+                }
+            }
+        }
+
+        return consecutive;
+    }
+
+    /// <summary>Diske bayt yazıldı: ilerlemesiz 429 serisi sıfırlanır.</summary>
+    public void NoteProgress()
+    {
+        if (Volatile.Read(ref _consecutiveRateLimits) != 0)
+        {
+            Interlocked.Exchange(ref _consecutiveRateLimits, 0);
+        }
+    }
+
+    /// <summary>Uzun süre 429 gelmediyse sınırı 1 artırır (monitor çağırır).</summary>
+    public void TryRecoverLimit()
+    {
+        var time = Options.TimeProvider;
+        var now = time.GetTimestamp();
+        lock (_rlGate)
+        {
+            if (!_hasReduced || time.GetElapsedTime(_lastRateLimitTimestamp, now) < Options.RateLimitRecoveryInterval)
+            {
+                return;
+            }
+
+            if (Gate.TryIncrease())
+            {
+                _lastRateLimitTimestamp = now; // sonraki artış için yeniden bekle
+            }
+        }
+    }
 
     public DownloadRequest Request { get; } = request;
 

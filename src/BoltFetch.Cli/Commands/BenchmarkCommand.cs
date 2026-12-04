@@ -55,6 +55,8 @@ internal static class BenchmarkCommand
         command.Options.Add(tools);
         net.Http.Description = "HTTP sürümü (yalnız boltfetch için): 1, 2 (varsayılan) veya 3.";
         command.Options.Add(net.Http);
+        net.UserAgent.Description = "User-Agent değeri (yalnız boltfetch için; varsayılan BoltFetch/{sürüm}).";
+        command.Options.Add(net.UserAgent);
 
         command.SetAction((pr, _) =>
         {
@@ -63,7 +65,7 @@ internal static class BenchmarkCommand
             {
                 var n = pr.GetValue(connections);
                 var summaries = await BenchmarkRunner.RunAsync(
-                    uri, n, pr.GetValue(runs), ParseTools(pr.GetValue(tools)), net.GetHttp(pr), ctx.Error, cancel.Token).ConfigureAwait(false);
+                    uri, n, pr.GetValue(runs), ParseTools(pr.GetValue(tools)), net.GetHttp(pr), ctx.Error, cancel.Token, pr.GetValue(net.UserAgent)).ConfigureAwait(false);
 
                 var table = new Table().Border(TableBorder.Rounded)
                     .AddColumn("Araç").AddColumn("Medyan süre").AddColumn("Medyan hız").AddColumn("Min / Maks süre").AddColumn("Doğrulama");

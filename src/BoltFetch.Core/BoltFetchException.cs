@@ -66,6 +66,9 @@ public enum BoltFetchErrorCode
 
     /// <summary>Journal (.idm.meta) bozuk, sürümü desteklenmiyor ya da .part ile tutarsız.</summary>
     CorruptJournal,
+
+    /// <summary>Sunucu hız sınırı (429) uyguluyor; tek bağlantıya inilse de ilerleme kaydedilemedi. Journal korunur.</summary>
+    RateLimited,
 }
 
 public sealed class BoltFetchException : Exception

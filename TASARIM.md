@@ -85,6 +85,7 @@ C:\dev\BoltFetch\
 - `AllowAutoRedirect = false`.
 - Farklı host, farklı port veya HTTPS→HTTP: kullanıcının `-H/--header`, `-b/--cookie` başlıklarının tümü (`Authorization`, `Cookie`, `X-Api-Key` vb.) düşürülür. Opt-in: `--keep-headers-on-redirect`.
 - `303` → her zaman `GET`.
+- User-Agent hassas başlık sayılmaz, yönlendirmede korunur.
 
 ### G2. Süresi dolan imzalı CDN URL'leri
 - Segment `403`/`410` alırsa: orijinal URL yeniden probe edilir, taze URL alınır, `TotalBytes` ve doğrulayıcı tutarlılığı kontrol edilip kalınan ofsetlerden devam edilir.

@@ -38,6 +38,23 @@ public sealed class DownloadEngineOptions
     /// <summary>Aynı segment için ilerlemesiz ardışık 403/410 + re-probe sınırı.</summary>
     public int MaxReProbes { get; init; } = 3;
 
+    /// <summary>429/503 Retry-After için üst sınır.</summary>
+    public TimeSpan MaxRetryAfter { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>Retry-After yoksa 429 sonrası geri çekilme tabanı/üst sınırı.</summary>
+    public TimeSpan RateLimitBaseDelay { get; init; } = TimeSpan.FromSeconds(1);
+
+    public TimeSpan RateLimitMaxDelay { get; init; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>İki bağlantı sınırı düşürmesi arasındaki en kısa süre (eşzamanlı 429 patlaması tek düşürme sayılır).</summary>
+    public TimeSpan RateLimitReduceCooldown { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Bu süre 429 gelmezse bağlantı sınırı 1 artırılır.</summary>
+    public TimeSpan RateLimitRecoveryInterval { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Hiçbir worker ilerlemeden ve tek bağlantıdayken üst üste bu kadar 429'dan sonra RateLimited ile durulur.</summary>
+    public int MaxRateLimitRetries { get; init; } = 5;
+
     /// <summary>Watchdog/progress/snapshot döngüsü aralığı.</summary>
     public TimeSpan ProgressInterval { get; init; } = TimeSpan.FromMilliseconds(250);
 

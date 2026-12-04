@@ -67,7 +67,7 @@ internal static class BenchmarkRunner
     }
 
     public static async Task<List<BenchToolSummary>> RunAsync(
-        Uri url, int n, int runs, IReadOnlyList<string> tools, HttpVersionPreference http, TextWriter log, CancellationToken ct)
+        Uri url, int n, int runs, IReadOnlyList<string> tools, HttpVersionPreference http, TextWriter log, CancellationToken ct, string? userAgent = null)
     {
         var root = Path.Combine(Path.GetTempPath(), "BoltFetchBench", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -100,7 +100,7 @@ internal static class BenchmarkRunner
                     var dir = Path.Combine(roundDir, tool);
                     Directory.CreateDirectory(dir);
                     log.WriteLine($"{(round == 0 ? "ısınma" : $"tur {round}/{runs}")}: {tool} ...");
-                    var run = await RunToolAsync(tool, located[tool]!, url, n, dir, http, ct).ConfigureAwait(false);
+                    var run = await RunToolAsync(tool, located[tool]!, url, n, dir, http, ct, userAgent).ConfigureAwait(false);
                     log.WriteLine(run.Ok
                         ? $"  {run.Seconds.ToString("0.00", CultureInfo.InvariantCulture)} sn"
                         : $"  hata: {run.Error}");
@@ -168,7 +168,7 @@ internal static class BenchmarkRunner
     }
 
     private static async Task<BenchRun> RunToolAsync(
-        string tool, string exe, Uri url, int n, string dir, HttpVersionPreference http, CancellationToken ct)
+        string tool, string exe, Uri url, int n, string dir, HttpVersionPreference http, CancellationToken ct, string? userAgent = null)
     {
         const string fileName = "bench.bin";
         var file = Path.Combine(dir, fileName);
@@ -188,6 +188,7 @@ internal static class BenchmarkRunner
                             OverwriteExisting = true,
                             ResumeMode = ResumeMode.Never,
                             HttpVersion = http,
+                            UserAgent = userAgent,
                         },
                         progress: null,
                         ct).ConfigureAwait(false);

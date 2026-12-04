@@ -20,6 +20,12 @@ internal sealed class NetworkOptions
         Description = "Cookie başlığı değeri (ör. 'a=1; b=2').",
     };
 
+    public Option<string?> UserAgent { get; } = new("--user-agent")
+    {
+        Description = "User-Agent değeri (varsayılan: BoltFetch/{sürüm}). -H 'User-Agent: ...' ile de verilebilir.",
+        HelpName = "değer",
+    };
+
     public Option<string> Http { get; } = new("--http")
     {
         Description = "HTTP sürümü: 1, 2 (varsayılan) veya 3.",
@@ -58,6 +64,7 @@ internal sealed class NetworkOptions
     {
         command.Options.Add(Header);
         command.Options.Add(Cookie);
+        command.Options.Add(UserAgent);
         command.Options.Add(Http);
         command.Options.Add(KeepHeadersOnRedirect);
     }
@@ -220,6 +227,7 @@ internal static class RequestFactory
             Uri = uri,
             Headers = net.GetHeaders(pr),
             Cookie = pr.GetValue(net.Cookie),
+            UserAgent = pr.GetValue(net.UserAgent),
             KeepHeadersOnRedirect = pr.GetValue(net.KeepHeadersOnRedirect),
             HttpVersion = net.GetHttp(pr),
             Connections = pr.GetValue(t.Connections),

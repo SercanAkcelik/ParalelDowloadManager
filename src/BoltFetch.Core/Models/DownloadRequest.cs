@@ -29,6 +29,12 @@ public sealed class DownloadRequest
     /// <summary>Kullanıcının verdiği ek başlıklar (-H). Yönlendirmede <see cref="Engine.RedirectPolicy"/> kurallarına tabidir.</summary>
     public IReadOnlyList<KeyValuePair<string, string>> Headers { get; init; } = [];
 
+    /// <summary>
+    /// User-Agent değeri (CLI: --user-agent). null → -H ile verilen User-Agent, o da yoksa <c>BoltFetch/{sürüm}</c>.
+    /// User-Agent hassas sayılmaz; yönlendirmede (cross-host dahil) korunur (G1).
+    /// </summary>
+    public string? UserAgent { get; init; }
+
     /// <summary>Cookie başlığı değeri (-b). Başlıklarla aynı yönlendirme kurallarına tabidir.</summary>
     public string? Cookie { get; init; }
 

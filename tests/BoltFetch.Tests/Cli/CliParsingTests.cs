@@ -104,7 +104,7 @@ public sealed class CliParsingTests
         [
             "https://example.com/a.bin", "-o", "C:\\x\\", "-c", "4", "-H", "X-Api-Key: k", "-H", "Authorization: Bearer t",
             "-b", "s=1", "--sha256", new string('A', 64), "--http", "1", "--max-speed", "500K",
-            "--keep-headers-on-redirect", "--force-resume", "--no-resume", "--overwrite",
+            "--keep-headers-on-redirect", "--force-resume", "--no-resume", "--overwrite", "--user-agent", "Foo/1",
         ]);
         Assert.Empty(parse.Errors);
 
@@ -118,6 +118,7 @@ public sealed class CliParsingTests
         Assert.Equal(2, req.Headers.Count);
         Assert.Equal("X-Api-Key", req.Headers[0].Key);
         Assert.Equal("s=1", req.Cookie);
+        Assert.Equal("Foo/1", req.UserAgent);
         Assert.Equal("sha256:" + new string('a', 64), req.ExpectedHash);
         Assert.Equal(HttpVersionPreference.Http11, req.HttpVersion);
         Assert.Equal(512_000L, req.MaxBytesPerSecond);
@@ -139,6 +140,7 @@ public sealed class CliParsingTests
         Assert.Equal(8, req.Connections);
         Assert.Equal(HttpVersionPreference.Http2, req.HttpVersion);
         Assert.Null(req.MaxBytesPerSecond);
+        Assert.Null(req.UserAgent);
         Assert.Null(req.ExpectedHash);
     }
 

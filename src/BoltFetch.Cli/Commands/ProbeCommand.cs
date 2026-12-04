@@ -29,6 +29,7 @@ internal static class ProbeCommand
                     Uri = uri,
                     Headers = net.GetHeaders(pr),
                     Cookie = pr.GetValue(net.Cookie),
+                    UserAgent = pr.GetValue(net.UserAgent),
                     KeepHeadersOnRedirect = pr.GetValue(net.KeepHeadersOnRedirect),
                     HttpVersion = net.GetHttp(pr),
                     Connections = 1,

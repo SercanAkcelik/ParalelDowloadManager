@@ -192,6 +192,12 @@ public sealed class MockDownloadServer : IAsyncDisposable
     {
         log.Add(ctx.Request);
 
+        if (Options.RequireUserAgent && !ctx.Request.Headers.ContainsKey("User-Agent"))
+        {
+            ctx.Abort();
+            return;
+        }
+
         var path = ctx.Request.Path.Value ?? "/";
         var response = ctx.Response;
 
@@ -302,7 +308,48 @@ public sealed class MockDownloadServer : IAsyncDisposable
         return output.ToArray();
     }
 
+    private int _concurrentGets;
+    private int _getRequests;
+    private int _tooManySent;
+
     private async Task ServeEntityAsync(HttpContext ctx)
+    {
+        var isGet = HttpMethods.IsGet(ctx.Request.Method);
+        var concurrent = isGet ? Interlocked.Increment(ref _concurrentGets) : 0;
+        try
+        {
+            if (isGet && ShouldRateLimit(concurrent))
+            {
+                ctx.Response.StatusCode = 429;
+                if (Options.RetryAfter is { } retryAfter)
+                {
+                    ctx.Response.Headers["Retry-After"] = retryAfter;
+                }
+
+                ctx.Response.ContentLength = 0;
+                return;
+            }
+
+            await ServeEntityCoreAsync(ctx);
+        }
+        finally
+        {
+            if (isGet)
+            {
+                Interlocked.Decrement(ref _concurrentGets);
+            }
+        }
+    }
+
+    private bool ShouldRateLimit(int concurrent)
+    {
+        var number = Interlocked.Increment(ref _getRequests);
+        var limited = (Options.MaxConcurrentRequests is { } max && concurrent > max)
+            || (Options.TooManyRequestsAfter is { } after && number > after);
+        return limited && Interlocked.Increment(ref _tooManySent) <= Options.TooManyRequestsCount;
+    }
+
+    private async Task ServeEntityCoreAsync(HttpContext ctx)
     {
         var requestNumber = Interlocked.Increment(ref _contentRequests);
         var entity = ResolveEntity(requestNumber);

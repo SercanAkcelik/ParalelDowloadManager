@@ -5,7 +5,18 @@ using BoltFetch.Storage;
 namespace BoltFetch.Engine;
 
 /// <summary>Geçici (yeniden denenebilir) hata: 5xx, bozuk Content-Range, erken kapanan akış vb.</summary>
-internal sealed class TransientFailureException(string message, Exception? inner = null) : Exception(message, inner);
+internal sealed class TransientFailureException(string message, Exception? inner = null, TimeSpan? retryAfter = null)
+    : Exception(message, inner)
+{
+    /// <summary>Sunucunun Retry-After ile istediği bekleme (503); yoksa null.</summary>
+    public TimeSpan? RetryAfter { get; } = retryAfter;
+}
+
+/// <summary>429: sunucu hız sınırı uyguluyor. Normal hata sayacını tüketmez; bağlantı sınırı düşürülür.</summary>
+internal sealed class RateLimitedException(string message, TimeSpan? retryAfter) : Exception(message)
+{
+    public TimeSpan? RetryAfter { get; } = retryAfter;
+}
 
 /// <summary>403/410: imzalı URL süresi dolmuş olabilir; re-probe gerekir (G2).</summary>
 internal sealed class ReProbeRequiredException(int generation, HttpStatusCode status)
@@ -24,29 +35,66 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
 {
     private readonly TimeProvider _time = session.Options.TimeProvider;
     private long _attemptPersistedBytes;
+    private bool _holdsSlot;
 
     public async Task RunAsync(CancellationToken ct)
     {
         var usedAny = false;
-        while (!ct.IsCancellationRequested && session.Manager.TryAcquire(out var segment, out _))
+        while (!ct.IsCancellationRequested)
         {
-            if (!usedAny)
-            {
-                usedAny = true;
-                session.AddConnectionUsed();
-            }
-
-            activity.Segment = segment;
+            await EnterSlotAsync(ct).ConfigureAwait(false);
             try
             {
-                await RunSegmentAsync(segment!, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested || !session.Manager.TryAcquire(out var segment, out _))
+                {
+                    return;
+                }
+
+                if (!usedAny)
+                {
+                    usedAny = true;
+                    session.AddConnectionUsed();
+                }
+
+                activity.Segment = segment;
+                try
+                {
+                    await RunSegmentAsync(segment!, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    activity.Segment = null;
+                    session.Speed.ResetWorker(activity.Id);
+                }
             }
             finally
             {
-                activity.Segment = null;
-                session.Speed.ResetWorker(activity.Id);
+                LeaveSlot();
             }
         }
+    }
+
+    private async Task EnterSlotAsync(CancellationToken ct)
+    {
+        await session.Gate.EnterAsync(ct).ConfigureAwait(false);
+        _holdsSlot = true;
+    }
+
+    private void LeaveSlot()
+    {
+        if (_holdsSlot)
+        {
+            _holdsSlot = false;
+            session.Gate.Leave();
+        }
+    }
+
+    /// <summary>Bekleme boyunca bağlantı yuvasını bırakır (sınır düşmüşse başkası kullanır), sonra yeniden yuva bekler.</summary>
+    private async Task WaitReleasingSlotAsync(TimeSpan delay, CancellationToken ct)
+    {
+        LeaveSlot();
+        await Task.Delay(delay, _time, ct).ConfigureAwait(false);
+        await EnterSlotAsync(ct).ConfigureAwait(false);
     }
 
     private async Task RunSegmentAsync(Segment segment, CancellationToken ct)
@@ -89,6 +137,25 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
 
                 refreshGeneration = rp.Generation;
             }
+            catch (RateLimitedException rl)
+            {
+                MadeProgress(segment, ref furthest);
+                var consecutive = session.OnRateLimited();
+                if (consecutive > options.MaxRateLimitRetries && session.Gate.Limit <= 1)
+                {
+                    throw new BoltFetchException(
+                        BoltFetchErrorCode.RateLimited,
+                        $"Sunucu hız sınırı uyguluyor (429); tek bağlantıda bile {consecutive} kez ilerleme kaydedilemedi.",
+                        HttpStatusCode.TooManyRequests,
+                        rl);
+                }
+
+                var backoff = TimeSpan.FromTicks(Math.Min(
+                    options.RateLimitMaxDelay.Ticks,
+                    options.RateLimitBaseDelay.Ticks * (1L << Math.Min(consecutive - 1, 20))));
+                await WaitReleasingSlotAsync(rl.RetryAfter ?? backoff, ct).ConfigureAwait(false);
+                continue; // hata sayacı (failures) tüketilmez
+            }
             catch (Exception ex) when (IsTransient(ex))
             {
                 transient = ex;
@@ -121,9 +188,11 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             }
 
             session.AddRetry();
-            var delay = TimeSpan.FromTicks(Math.Min(
-                options.RetryMaxDelay.Ticks,
-                options.RetryBaseDelay.Ticks * (1L << Math.Min(failures - 1, 20))));
+            var delay = transient is TransientFailureException { RetryAfter: { } retryAfter }
+                ? retryAfter
+                : TimeSpan.FromTicks(Math.Min(
+                    options.RetryMaxDelay.Ticks,
+                    options.RetryBaseDelay.Ticks * (1L << Math.Min(failures - 1, 20))));
             await Task.Delay(delay, _time, ct).ConfigureAwait(false);
         }
     }
@@ -235,6 +304,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
 
                 manager.ReportPersisted(segment, bufferStart + count);
                 _attemptPersistedBytes += count;
+                session.NoteProgress();
                 bufferStart += count;
                 count = 0;
             }
@@ -305,6 +375,20 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         }
     }
 
+    /// <summary>Retry-After (saniye veya HTTP-date) → bekleme; <see cref="DownloadEngineOptions.MaxRetryAfter"/> ile sınırlı. Yoksa/geçersizse null.</summary>
+    private TimeSpan? ParseRetryAfter(HttpResponseMessage response)
+    {
+        var header = response.Headers.RetryAfter;
+        TimeSpan? wait = header?.Delta ?? (header?.Date is { } date ? date - _time.GetUtcNow() : null);
+        if (wait is null)
+        {
+            return null;
+        }
+
+        var max = session.Options.MaxRetryAfter;
+        return wait.Value < TimeSpan.Zero ? TimeSpan.Zero : wait.Value > max ? max : wait.Value;
+    }
+
     private void ValidateResponse(HttpResponseMessage response, long start, long end, int generation)
     {
         var status = response.StatusCode;
@@ -319,9 +403,16 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                 BoltFetchErrorCode.RemoteFileChanged, "Sunucu aralığı karşılayamadı (416): uzak dosya değişmiş olabilir.", status);
         }
 
-        if ((int)status >= 500 || status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests)
+        if (status == HttpStatusCode.TooManyRequests)
         {
-            throw new TransientFailureException($"Sunucu {(int)status} {response.ReasonPhrase} döndü.");
+            throw new RateLimitedException($"Sunucu 429 {response.ReasonPhrase} döndü.", ParseRetryAfter(response));
+        }
+
+        if ((int)status >= 500 || status is HttpStatusCode.RequestTimeout)
+        {
+            throw new TransientFailureException(
+                $"Sunucu {(int)status} {response.ReasonPhrase} döndü.",
+                retryAfter: status == HttpStatusCode.ServiceUnavailable ? ParseRetryAfter(response) : null);
         }
 
         if (!response.IsSuccessStatusCode)

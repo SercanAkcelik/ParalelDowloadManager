@@ -400,6 +400,8 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             StallCount = session.Stalls,
             SlowMarkCount = session.SlowMarks,
             ReProbeCount = refresher.ProbeCount,
+            RateLimitCount = session.RateLimitCount,
+            ConcurrencyReductions = session.ConcurrencyReductions,
         };
     }
 
@@ -458,6 +460,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                     }
                 }
 
+                session.TryRecoverLimit();
                 Report(progress, session, activities, session.TotalBytes, final: false);
 
                 if (time.GetElapsedTime(lastSnapshot, now) >= _options.SnapshotInterval)

@@ -39,10 +39,10 @@ değilse `C:\Program Files (x86)\Microsoft Visual Studio\Installer` dizinini PAT
 
 ```
 boltfetch download <url> [-o yol] [-c 8] [-H "Ad: Değer"]... [-b cookie] [--sha256 HEX | --hash [sha256:|sha512:]HEX]
-                         [--http 1|2|3] [--max-speed 500K|10M|1.5MB] [--keep-headers-on-redirect]
+                         [--http 1|2|3] [--user-agent DEĞER] [--max-speed 500K|10M|1.5MB] [--keep-headers-on-redirect]
                          [--force-resume] [--no-resume] [--overwrite] [--quiet] [--verbose]
 boltfetch resume   <url> [-o yol] [ağ/aktarım seçenekleri]
-boltfetch probe    <url> [-H ...] [-b ...] [--http ...] [--keep-headers-on-redirect]
+boltfetch probe    <url> [-H ...] [-b ...] [--user-agent ...] [--http ...] [--keep-headers-on-redirect]
 boltfetch benchmark <url> [-n 8] [--runs 3] [--tools boltfetch,aria2c,curl]
 ```
 
@@ -85,6 +85,15 @@ BoltFetch (süreç içi), `aria2c -x N -s N -k1M` ve tek bağlantılı `curl` ka
 (ölçüme dahil değil), her turda araç sırası karıştırılır, çıktılar `%TEMP%\BoltFetchBench\{guid}` altına yazılır; her tur
 sonunda boyut + SHA-256 tüm araçlar arasında karşılaştırılır (uyuşmazlık tabloda belirtilir) ve dosyalar silinir.
 PATH'te bulunmayan araç tabloda "bulunamadı" olarak görünür. Hız MiB/s (1 MiB = 1.048.576 bayt) cinsindendir.
+
+## User-Agent ve hız sınırı
+
+- Her istek (probe, Range GET, re-probe) varsayılan olarak `User-Agent: BoltFetch/{sürüm}` gönderir; bazı sunucular (ör. Hetzner nginx)
+  User-Agent'sız istekleri yanıtsız kapatır. `--user-agent DEĞER` (download/resume/probe/benchmark) ya da `-H "User-Agent: ..."` ile
+  değiştirilebilir (tek başlık gider; ikisi birden verilirse `--user-agent` kazanır). User-Agent yönlendirmede (farklı host dahil) korunur.
+- Sunucu `429`/`503` + `Retry-After` (saniye ya da HTTP-date, en çok 60 sn) döndürürse beklenir. `429` alınınca eşzamanlı bağlantı sınırı
+  yarıya iner (en az 1), uzun süre 429 gelmezse yavaşça artar; özet satırında "Hız sınırı (429)" görünür. Tek bağlantıda da ilerleme
+  olmazsa `RateLimited` (çıkış kodu 3) ile durur; journal korunur: daha sonra `boltfetch resume` ya da `-c 1` deneyin.
 
 ## Güvenlik davranışları
 

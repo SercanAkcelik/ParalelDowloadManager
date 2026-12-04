@@ -26,6 +26,12 @@ public sealed record DownloadResult(
     /// <summary>403/410 sonrası gerçekten yapılan re-probe sayısı (eşzamanlı istekler tek probe'a indirgenir).</summary>
     public int ReProbeCount { get; init; }
 
+    /// <summary>Sunucudan alınan 429 (Too Many Requests) yanıtı sayısı.</summary>
+    public int RateLimitCount { get; init; }
+
+    /// <summary>429 sonrası eşzamanlı bağlantı sınırının düşürülme sayısı.</summary>
+    public int ConcurrencyReductions { get; init; }
+
     /// <summary>Hesaplanan özet (hex, küçük harf); hesaplanmadıysa null.</summary>
     public string? Hash { get; init; }
 

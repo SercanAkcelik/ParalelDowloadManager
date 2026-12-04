@@ -129,6 +129,11 @@ internal sealed class ConsoleProgressRenderer(IAnsiConsole console, TextWriter p
             ("Resume edildi", r.Resumed ? "evet" : "hayır"),
             ("Hash", r.Hash is null ? "-" : $"{r.HashAlgorithm}: {r.Hash}" + (hashVerified ? " (doğrulandı)" : string.Empty)),
         };
+        if (r.RateLimitCount > 0)
+        {
+            rows.Add(("Hız sınırı (429)", $"{r.RateLimitCount} kez; bağlantı sınırı {r.ConcurrencyReductions} kez düşürüldü"));
+        }
+
         if (r.Warnings.Count > 0)
         {
             rows.Add(("Uyarılar", string.Join(" | ", r.Warnings)));

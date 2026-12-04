@@ -27,6 +27,7 @@ internal static class ExitCodes
         BoltFetchErrorCode.RangeNotHonored => Network,
         BoltFetchErrorCode.ContentEncodingNotIdentity => Network,
         BoltFetchErrorCode.RetriesExhausted => Network,
+        BoltFetchErrorCode.RateLimited => Network,
         BoltFetchErrorCode.ProbeTimeout => Network,
         BoltFetchErrorCode.RemoteFileChanged => RemoteChanged,
         BoltFetchErrorCode.UnsafePath => Disk,
@@ -66,6 +67,7 @@ internal static class ExitCodes
                 BoltFetchErrorCode.DownloadInProgress => "Aynı hedef için başka bir boltfetch süreci çalışıyor.",
                 BoltFetchErrorCode.Http3NotSupported => "HTTP/3 için QUIC (MsQuic) gerekir; --http 2 veya --http 1 deneyin.",
                 BoltFetchErrorCode.HashMismatch => "İndirilen dosya silindi; dosya bozuk ya da beklenen özet yanlış olabilir.",
+                BoltFetchErrorCode.RateLimited => "Sunucu hız sınırı uyguluyor; daha sonra 'boltfetch resume' ile devam edin veya -c 1 deneyin.",
                 BoltFetchErrorCode.InvalidHash => "Beklenen biçim: 64 haneli SHA-256, 128 haneli SHA-512 veya sha256:/sha512: önekli hex.",
                 _ => null,
             };
