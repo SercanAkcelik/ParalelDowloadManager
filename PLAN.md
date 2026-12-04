@@ -19,7 +19,7 @@ Her fazın genel kabul şartı: `dotnet build -warnaserror` temiz, `dotnet test`
 | 9 | WPF iskeleti: ana pencere, liste, URL ekleme | ✅ Onaylandı (`12ea74f`) |
 | 10 | Ayrıntı paneli, ayarlar, hata eşleme | ✅ Onaylandı (`1452623`) |
 | 11 | Windows entegrasyonu: tek örnek, tepsi, pano, `--add` | ✅ Onaylandı (11a `feb17f1`, 11b `ce91e87`) |
-| 12 | Paketleme ve uçtan uca arayüz kontrolü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README) | ✅ Onaylandı (12a `2a25d83`, 12b `d302682`, 12c ayrı commit) |
+| 12 | Paketleme ve uçtan uca arayüz kontrolü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README) | ✅ Onaylandı (12a `2a25d83`, 12b `d302682`, 12c `7495af3`) |
 | 13 | (Opsiyonel, ayrı karar) Tarayıcı yakalama: uzantı + native messaging | ⏳ Karar bekliyor |
 
 Durum değerleri: ⏳ Bekliyor · 🔨 Uygulamada · 🔍 İncelemede · ✅ Onaylandı (commit hash ile)
@@ -191,3 +191,4 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - **Kaldığı yer (2026-12-04):** Faz 11b onaylandı ✅ (`ce91e87`; 1 revize turu; 526 test; ayrıntı Faz 11b notu). Faz 11 tamam. **Sıradaki: Faz 12** (paketleme ve uçtan uca kontrol) → `uygulayici`. Faz 9/10/11a/11b notlarındaki "doğrulanamayan" maddeler (gerçek %150/%175 ölçek, sürükle-bırak, balonun görünmesi, Explorer yeniden başlatma, Run ile oturum açılışı) Faz 12 uçtan uca listesine eklenmeli. Push yapılmadı.
 - **Kaldığı yer (2026-12-04):** Faz 12 alt adımlara bölündü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README). **Sıradaki: 12a** → `uygulayici`.
 - **Kaldığı yer (2026-12-04):** Faz 12a onaylandı ✅ (`2a25d83`). 5 saatlik kullanım %90'a geldiği için durduruldu. **Kalan:** 12b (yayınlanmış exe ile otomatik uçtan uca + gerçek sunucular + küçük düzeltmeler, eski exe adı) → `uygulayici`; ardından 12c (ekran kontrolleri: %150/%175, gerçek fareyle sürükle-bırak, balon/Bildirim Merkezi, menü kapanması, Explorer yeniden başlatma, Run ile oturum açılışı, tepsi simgesi; kullanıcı kontrol listesi; README arayüz bölümü). Push yapılmadı.
+- **Kaldığı yer (2026-12-05):** Faz 1–12 tamam ✅ (12a `2a25d83`, 12b `d302682`, 12c `7495af3`). Faz 13 opsiyonel, karar kullanıcıda. Açık: aria2c benchmark + elle kontrol listesi (`docs/kontrol-listesi.md`); Sonraya: Hetzner'de CLI varsayılanı `-c 8` ile 429 (Faz 12b notu). Push yapılmadı.
