@@ -1,6 +1,7 @@
 <Window x:Class="BoltFetch.Desktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:BoltFetch.Desktop.Controls"
         Title="BoltFetch" MinWidth="760" MinHeight="360"
         WindowStartupLocation="CenterScreen">
     <DockPanel IsEnabled="{Binding IsInteractive}">
@@ -14,7 +15,7 @@
             <Button Style="{StaticResource ToolButton}" Content="Klasörde göster" Command="{Binding ShowInFolderCommand}" />
             <Button Style="{StaticResource ToolButton}" Content="Listeden kaldır" Command="{Binding RemoveFromListCommand}" />
             <Button Style="{StaticResource ToolButton}" Content="Dosyayla birlikte sil" Command="{Binding DeleteWithFilesCommand}" />
-            <Button Style="{StaticResource ToolButton}" Content="Ayarlar" Command="{Binding OpenSettingsCommand}" ToolTip="Ayarlar sonraki sürümde eklenecek." />
+            <Button Style="{StaticResource ToolButton}" Content="Ayarlar" Command="{Binding OpenSettingsCommand}" />
         </WrapPanel>
 
         <StatusBar DockPanel.Dock="Bottom">
@@ -22,6 +23,7 @@
                 <ItemsPanelTemplate>
                     <Grid>
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -35,12 +37,145 @@
             <StatusBarItem Grid.Column="1">
                 <TextBlock Text="{Binding CountsText}" />
             </StatusBarItem>
-            <StatusBarItem Grid.Column="2" HorizontalAlignment="Right">
+            <StatusBarItem Grid.Column="2" Margin="16,0,0,0">
+                <CheckBox IsChecked="{Binding GlobalLimitEnabled}" Content="{Binding GlobalLimitText}"
+                          ToolTip="Tüm indirmelerin toplam hızını sınırlar. Değer Ayarlar'da girilir." />
+            </StatusBarItem>
+            <StatusBarItem Grid.Column="3" HorizontalAlignment="Right">
                 <TextBlock Foreground="#B91C1C" Text="{Binding PersistWarning}" TextTrimming="CharacterEllipsis" />
             </StatusBarItem>
         </StatusBar>
 
-        <Grid>
+        <Expander x:Name="DetailsExpander" DockPanel.Dock="Bottom" Header="Ayrıntılar" IsExpanded="True" BorderBrush="#E5E5E5" BorderThickness="0,1,0,0" Padding="0,2,0,0">
+            <ScrollViewer x:Name="DetailsScroll" Height="260" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          PreviewMouseWheel="OnDetailsMouseWheel">
+                <Grid Margin="10,2,10,8">
+                    <TextBlock Foreground="#6B7280" Text="{Binding DetailsHint}" Margin="0,4,0,4">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Details}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <Border>
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Details}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel DataContext="{Binding Details}">
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <Border Margin="0,6,0,2" Padding="8" Background="#FEF2F2" BorderBrush="#FCA5A5" BorderThickness="1" CornerRadius="3"
+                                    Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding ErrorMessage}" FontWeight="SemiBold" Foreground="#B91C1C" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding ErrorDetail}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding RawErrorText}" Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    <Button Content="{Binding ActionLabel}" Command="{Binding ErrorActionCommand}" HorizontalAlignment="Left" Padding="14,4" Margin="0,6,0,0"
+                                            Visibility="{Binding HasAction, Converter={StaticResource BoolToVis}}" />
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="Segment haritası" Margin="0,6,0,2" Foreground="#374151" />
+                            <controls:SegmentMapControl Height="22" Segments="{Binding SegmentMap}" />
+                            <TextBlock Text="{Binding SegmentCaption}" Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0" />
+
+                            <Grid Margin="0,8,0,0" IsEnabled="{Binding CanEditLimits}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Bağlantılar:" Margin="0,0,10,0" VerticalAlignment="Center" ToolTip="{Binding ConnectionsHint}" />
+                                <StackPanel Grid.Row="0" Grid.Column="1">
+                                    <TextBlock Text="{Binding ConnectionsSummary}" ToolTip="{Binding ConnectionsHint}" TextWrapping="Wrap" />
+                                    <TextBlock Text="Fazla bağlantılar sürmekte olan parçalar bitince kapanır." Foreground="#B45309" FontSize="11"
+                                               Visibility="{Binding ShowExcessConnectionsHint, Converter={StaticResource BoolToVis}}" />
+                                </StackPanel>
+                                <Slider Grid.Row="1" Grid.Column="1" Minimum="1" Maximum="32" TickFrequency="1" IsSnapToTickEnabled="True"
+                                        Value="{Binding RequestedConnections}" ToolTip="{Binding ConnectionsHint}" Margin="0,2,0,2" />
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Hız sınırı:" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal">
+                                    <CheckBox Content="Sınırla" IsChecked="{Binding SpeedLimitEnabled}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <TextBox Width="70" Padding="2,2" Text="{Binding SpeedLimitValue, UpdateSourceTrigger=PropertyChanged}"
+                                             IsEnabled="{Binding SpeedLimitEnabled}" />
+                                    <ComboBox Width="76" Margin="6,0,0,0" SelectedIndex="{Binding SpeedLimitUnit}" IsEnabled="{Binding SpeedLimitEnabled}">
+                                        <ComboBoxItem Content="KB/sn" />
+                                        <ComboBoxItem Content="MB/sn" />
+                                    </ComboBox>
+                                    <TextBlock Text="{Binding SpeedError}" Foreground="#B91C1C" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Grid.Resources>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Margin" Value="0,0,10,3" />
+                                        <Setter Property="VerticalAlignment" Value="Center" />
+                                    </Style>
+                                    <Style TargetType="TextBox">
+                                        <Setter Property="IsReadOnly" Value="True" />
+                                        <Setter Property="Margin" Value="0,0,0,3" />
+                                        <Setter Property="Padding" Value="2,1" />
+                                        <Setter Property="Background" Value="#F9FAFB" />
+                                    </Style>
+                                </Grid.Resources>
+                                <TextBlock Grid.Row="0" Text="Kaynak URL:" />
+                                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding SourceUrl, Mode=OneWay}" />
+                                <TextBlock Grid.Row="1" Text="Nihai URL:" />
+                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding FinalUrlText, Mode=OneWay}" />
+                                <TextBlock Grid.Row="2" Text="Doğrulayıcı:" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" TextWrapping="Wrap">
+                                    <Run Text="{Binding ValidatorText, Mode=OneWay}" /><Run Text=" · devam ettirilebilir: " /><Run Text="{Binding CanResumeText, Mode=OneWay}" />
+                                </TextBlock>
+                                <TextBlock Grid.Row="3" Text="Sayaçlar:" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding CountersText}" TextWrapping="Wrap" />
+                                <TextBlock Grid.Row="4" Text="Beklenen özet:" />
+                                <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding ExpectedHashText, Mode=OneWay}" />
+                                <TextBlock Grid.Row="5" Text="Özet sonucu:" />
+                                <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding HashStatusText}" FontWeight="SemiBold" />
+                                <TextBlock Grid.Row="6" Text="Hesaplanan özet:" />
+                                <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding ResultHashText, Mode=OneWay}" />
+                            </Grid>
+
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </ScrollViewer>
+        </Expander>
+        <GridSplitter x:Name="DetailsSplitter" DockPanel.Dock="Bottom" Height="5" HorizontalAlignment="Stretch" Background="#D1D5DB" ResizeDirection="Rows"
+                      Cursor="SizeNS" ToolTip="Ayrıntı panelinin yüksekliğini ayarlamak için sürükleyin"
+                      Visibility="{Binding IsExpanded, ElementName=DetailsExpander, Converter={StaticResource BoolToVis}}"
+                      DragDelta="OnSplitterDrag" />
+
+        <Grid MinHeight="120">
             <DataGrid x:Name="Grid" ItemsSource="{Binding Items}" AutoGenerateColumns="False" IsReadOnly="True"
                       HorizontalScrollBarVisibility="Disabled" SelectionMode="Extended" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                       CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False" RowHeight="30"

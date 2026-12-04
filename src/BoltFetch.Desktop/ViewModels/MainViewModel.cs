@@ -6,6 +6,7 @@ using System.Windows.Threading;
 using BoltFetch.Desktop.Services;
 using BoltFetch.Engine;
 using BoltFetch.Queue;
+using BoltFetch.Settings;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -22,6 +23,17 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _timer;
     private readonly Dictionary<Guid, DownloadItemViewModel> _byId = [];
+    private readonly SettingsStore _settingsStore;
+    private AppSettings _settings;
+    private readonly string? _settingsLoadWarning;
+
+    /// <summary>Çift tıkla açılırken onay istenen (çalıştırılabilir/betik) uzantılar.</summary>
+    private static readonly HashSet<string> ExecutableExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".msi", ".msp", ".mst", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".scr", ".com",
+        ".lnk", ".reg", ".hta", ".jar", ".cpl", ".msc", ".pif", ".appx", ".msix", ".appinstaller", ".application", ".gadget", ".inf", ".url", ".dll",
+        ".iso", ".img", ".vhd", ".vhdx", ".chm", ".scf", ".ps1xml", ".psd1", ".ws", ".settingcontent-ms", ".library-ms", ".xll", ".appref-ms",
+    };
 
     /// <summary>İş parçacığından gelen son ilerleme (kimlik başına yalnız en yeni değer tutulur).</summary>
     private readonly ConcurrentDictionary<Guid, BoltFetch.Telemetry.DownloadProgress> _latestProgress = new();
@@ -29,11 +41,16 @@ public sealed partial class MainViewModel : ObservableObject
     private IReadOnlyList<DownloadItemViewModel> _selected = [];
     private bool _initialized;
 
-    public MainViewModel(DownloadManager manager, IDialogService dialogs, Dispatcher dispatcher)
+    public MainViewModel(
+        DownloadManager manager, IDialogService dialogs, Dispatcher dispatcher, SettingsStore settingsStore, SettingsLoadResult settings)
     {
         _manager = manager;
         _dialogs = dialogs;
         _dispatcher = dispatcher;
+        _settingsStore = settingsStore;
+        _settings = settings.Settings;
+        _settingsLoadWarning = settings.Warning;
+        _settings.ApplyTo(_manager); // eşzamanlı indirme, host bütçesi, küresel hız sınırı (yeni eklenenler için olanlar AddUrl'de kullanılır)
         _timer = new DispatcherTimer(UiTick, DispatcherPriority.Background, OnTick, dispatcher) { IsEnabled = false };
     }
 
@@ -50,6 +67,45 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private string _persistWarning = string.Empty;
+
+    /// <summary>Seçili tek öğenin ayrıntı paneli; tek seçim yoksa null.</summary>
+    [ObservableProperty]
+    private ItemDetailsViewModel? _details;
+
+    public string DetailsHint => _selected.Count switch
+    {
+        0 => "Ayrıntıları görmek için bir indirme seçin.",
+        _ => "Ayrıntılar için tek bir indirme seçin.",
+    };
+
+    /// <summary>Durum çubuğundaki hızlı aç/kapa: küresel hız sınırı (değer Ayarlar'da).</summary>
+    public bool GlobalLimitEnabled
+    {
+        get => _settings.GlobalSpeedLimitEnabled;
+        set
+        {
+            if (value == _settings.GlobalSpeedLimitEnabled)
+            {
+                return;
+            }
+
+            if (value && _settings.GlobalSpeedLimitBytesPerSecond is not > 0)
+            {
+                _dialogs.ShowMessage("Küresel hız sınırı", "Önce Ayarlar penceresinde bir küresel hız sınırı değeri girin.");
+                _dispatcher.BeginInvoke(() => OnPropertyChanged(nameof(GlobalLimitEnabled))); // onay kutusunu geri al
+                OpenSettings();
+                return;
+            }
+
+            var next = _settings.Clone();
+            next.GlobalSpeedLimitEnabled = value;
+            ApplySettings(next);
+        }
+    }
+
+    public string GlobalLimitText => _settings.GlobalSpeedLimitBytesPerSecond is > 0 and var bps
+        ? $"Küresel hız sınırı ({Formatting.Bytes(bps)}/sn)"
+        : "Küresel hız sınırı";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsInteractive))]
@@ -79,13 +135,37 @@ public sealed partial class MainViewModel : ObservableObject
         _manager.Start();
         UpdateStatusBar();
         RaiseCommandStates();
+        if (_settingsLoadWarning is not null)
+        {
+            _dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => _dialogs.ShowMessage("Ayarlar", _settingsLoadWarning));
+        }
     }
 
     /// <summary>Seçim değişince görünüm tarafından çağrılır (komut durumları yenilenir).</summary>
     public void SetSelection(IEnumerable<DownloadItemViewModel> selected)
     {
         _selected = [.. selected];
+        UpdateDetails();
         RaiseCommandStates();
+    }
+
+    private void UpdateDetails()
+    {
+        OnPropertyChanged(nameof(DetailsHint));
+        if (_selected is [var row])
+        {
+            if (Details is { } current && current.Item.Id == row.Id)
+            {
+                return;
+            }
+
+            Details?.Dispose();
+            Details = new ItemDetailsViewModel(_manager, row, RunSuggestedActionAsync, () => IsInteractive);
+            return;
+        }
+
+        Details?.Dispose();
+        Details = null;
     }
 
     // ---- Olaylar (iş parçacığından bağımsız) ----
@@ -187,12 +267,16 @@ public sealed partial class MainViewModel : ObservableObject
         ShowInFolderCommand.NotifyCanExecuteChanged();
         StartAllCommand.NotifyCanExecuteChanged();
         PauseAllCommand.NotifyCanExecuteChanged();
+        OpenSettingsCommand.NotifyCanExecuteChanged();
+        (Details?.ErrorActionCommand as IRelayCommand)?.NotifyCanExecuteChanged();
     }
 
     [RelayCommand(CanExecute = nameof(IsInteractive))]
-    private void AddUrl()
+    private void AddUrl() => AddUrlCore(null);
+
+    private void AddUrlCore(string? initialUrl)
     {
-        if (_dialogs.ShowAddUrl() is not { Count: > 0 } requests)
+        if (_dialogs.ShowAddUrl(initialUrl) is not { Count: > 0 } requests)
         {
             return;
         }
@@ -247,7 +331,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    public AddUrlViewModel CreateAddUrlViewModel() => new(_probeEngine, _dialogs);
+    public AddUrlViewModel CreateAddUrlViewModel(string? initialUrl = null) => new(_probeEngine, _dialogs, _settings.Clone(), initialUrl);
 
     private bool CanStart() => IsInteractive && Selected.Any(static r => r.State is DownloadState.Paused or DownloadState.Failed);
 
@@ -337,9 +421,34 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        var failed = new List<string>();
+        var skipped = new List<string>();
+        var reasons = new HashSet<string>();
         foreach (var row in rows)
         {
-            await _manager.RemoveAsync(row.Id, deleteFiles: true);
+            var result = await _manager.RemoveWithResultAsync(row.Id, deleteFiles: true);
+            failed.AddRange(result.FailedPaths);
+            skipped.AddRange(result.SkippedPaths);
+            if (result.SkippedReason is { } reason)
+            {
+                reasons.Add(reason);
+            }
+        }
+
+        if (skipped.Count > 0)
+        {
+            _dialogs.ShowMessage(
+                "Bazı dosyalar silinmedi",
+                "Öğe listeden kaldırıldı ama şu dosyalara dokunulmadı:" + Environment.NewLine + Environment.NewLine
+                + string.Join(Environment.NewLine, skipped) + Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, reasons));
+        }
+
+        if (failed.Count > 0)
+        {
+            _dialogs.ShowMessage(
+                "Bazı dosyalar silinemedi",
+                "Öğe listeden kaldırıldı ama şu dosyalar silinemedi (başka bir program kullanıyor olabilir); elle silebilirsiniz:"
+                + Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, failed));
         }
     }
 
@@ -366,6 +475,15 @@ public sealed partial class MainViewModel : ObservableObject
         if (!File.Exists(path))
         {
             _dialogs.ShowMessage("Dosya bulunamadı", path);
+            return;
+        }
+
+        if (ExecutableExtensions.Contains(Path.GetExtension(path))
+            && !_dialogs.Confirm(
+                "Çalıştırılabilir dosya",
+                $"\"{Path.GetFileName(path)}\" bir program ya da betik olabilir; internetten indirilen dosyaları çalıştırmak güvenli olmayabilir. " +
+                "Kaynağa güveniyorsanız devam edin. Yine de açılsın mı?"))
+        {
             return;
         }
 
@@ -404,13 +522,90 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>Ayarlar Faz 10'a kadar pasif yer tutucudur.</summary>
-    [RelayCommand(CanExecute = nameof(CanOpenSettings))]
+    [RelayCommand(CanExecute = nameof(IsInteractive))]
     private void OpenSettings()
     {
+        if (_dialogs.ShowSettings(_settings.Clone()) is { } edited)
+        {
+            ApplySettings(edited);
+        }
     }
 
-    private static bool CanOpenSettings() => false;
+    /// <summary>Ayarları kaydeder ve çalışırken uygulanabilenleri yöneticiye verir.</summary>
+    private void ApplySettings(AppSettings next)
+    {
+        try
+        {
+            _settings = _settingsStore.Save(next);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _settings = next.Clone().Normalize();
+            _dialogs.ShowMessage("Ayarlar kaydedilemedi", "Ayarlar bu oturum için uygulandı ama dosyaya yazılamadı: " + ex.Message);
+        }
+
+        _settings.ApplyTo(_manager);
+        OnPropertyChanged(nameof(GlobalLimitEnabled));
+        OnPropertyChanged(nameof(GlobalLimitText));
+    }
+
+    // ---- Hata eylemleri ----
+
+    /// <summary>Arayüzde gerçek bir komuta bağlı olan eylemler (diğerleri için düğme gösterilmez).</summary>
+    internal static bool IsActionSupported(SuggestedAction action) => action is not (SuggestedAction.None or SuggestedAction.ReenterCredentials);
+
+    private Task RunSuggestedActionAsync(DownloadItemViewModel row)
+    {
+        if (IsClosing || row.Item.ErrorCode is not { } code)
+        {
+            return Task.CompletedTask;
+        }
+
+        var item = row.Item;
+        switch (ErrorCatalog.Get(code, item.HttpStatus).Action)
+        {
+            case SuggestedAction.Retry or SuggestedAction.ResumeLater or SuggestedAction.FreeDiskSpace:
+                Restart(item.Id);
+                break;
+            case SuggestedAction.RetryWithFewerConnections:
+                _manager.SetConnections(item.Id, Math.Max(1, item.Connections / 2));
+                Restart(item.Id);
+                break;
+            case SuggestedAction.RestartFromScratch:
+                // Yalnız motorun gerçekten baştan başladığı kodlarda (yarım veri geçersiz/silindi).
+                if (code is BoltFetchErrorCode.RemoteFileChanged or BoltFetchErrorCode.CorruptJournal or BoltFetchErrorCode.HashMismatch)
+                {
+                    Restart(item.Id);
+                }
+                else
+                {
+                    _dialogs.ShowMessage("Baştan indir", "Bu hata için otomatik baştan başlatma yok; öğeyi silip yeniden ekleyin.");
+                }
+
+                break;
+            case SuggestedAction.CheckSettings:
+                OpenSettings();
+                break;
+            case SuggestedAction.ChooseOtherFolder or SuggestedAction.CheckUrl:
+                AddUrlCore(item.Url.AbsoluteUri); // yeni klasör/adresle yeni öğe; eski öğe kullanıcıda kalır
+                break;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void Restart(Guid id)
+    {
+        switch (_manager.Get(id)?.State)
+        {
+            case DownloadState.Failed:
+                _manager.Retry(id);
+                break;
+            case DownloadState.Paused:
+                _manager.Resume(id);
+                break;
+        }
+    }
 
     // ---- Kapanış ----
 
@@ -425,6 +620,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         IsClosing = true;
         _timer.Stop();
+        Details?.Dispose(); // bekleyen kaydırıcı/hız değişiklikleri yöneticiye iletilir (kapanıştan önce)
         _manager.ItemChanged -= OnItemChanged;
         _manager.ItemProgress -= OnItemProgress;
         _manager.ItemRemoved -= OnItemRemoved;

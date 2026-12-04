@@ -2,6 +2,7 @@ using System.Windows;
 using BoltFetch.Desktop.Services;
 using BoltFetch.Desktop.ViewModels;
 using BoltFetch.Queue;
+using BoltFetch.Settings;
 
 namespace BoltFetch.Desktop;
 
@@ -20,7 +21,9 @@ public partial class App : Application
 
         MainViewModel? viewModel = null;
         var dialogs = new WpfDialogService(() => viewModel!);
-        viewModel = new MainViewModel(new DownloadManager(), dialogs, Dispatcher);
+        var settingsStore = new SettingsStore();
+        var settings = settingsStore.Load(); // bozuk dosya yedeklenir, varsayılanlar; hata Initialize'da gösterilir
+        viewModel = new MainViewModel(new DownloadManager(), dialogs, Dispatcher, settingsStore, settings);
         var window = new MainWindow(viewModel);
         MainWindow = window;
         window.Show();

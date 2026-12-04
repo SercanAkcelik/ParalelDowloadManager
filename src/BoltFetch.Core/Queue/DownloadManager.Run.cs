@@ -118,6 +118,8 @@ public sealed partial class DownloadManager
                 FinalPath = info.FinalPath,
                 TotalBytes = info.Preview.TotalBytes,
                 CanResume = info.CanResume,
+                FinalUrl = info.Preview.FinalUri,
+                ValidatorKind = info.Preview.ValidatorKind,
                 State = e.Item.State == DownloadState.Starting ? DownloadState.Downloading : e.Item.State,
             };
             SetItem(e, item, new Pending());
@@ -217,6 +219,7 @@ public sealed partial class DownloadManager
                 Hash = result.Hash,
                 ErrorCode = null,
                 ErrorMessage = null,
+                HttpStatus = null,
                 FinishedAt = now,
             }, p);
             return;
@@ -224,6 +227,7 @@ public sealed partial class DownloadManager
 
         var cancelled = error is null || error is OperationCanceledException;
         var code = (error as BoltFetchException)?.Code ?? BoltFetchErrorCode.Unknown;
+        int? httpStatus = (error as BoltFetchException)?.StatusCode is { } sc ? (int)sc : null;
         switch (run.Intent)
         {
             case StopIntent.Cancel:
@@ -242,6 +246,7 @@ public sealed partial class DownloadManager
             {
                 State = DownloadState.Failed,
                 ErrorCode = code,
+                HttpStatus = httpStatus,
                 ErrorMessage = Redact(e, error!.Message),
                 FinishedAt = now,
             }, p);
@@ -254,6 +259,7 @@ public sealed partial class DownloadManager
         {
             State = DownloadState.Paused,
             ErrorCode = cancelled ? item.ErrorCode : code,
+            HttpStatus = cancelled ? item.HttpStatus : httpStatus,
             ErrorMessage = cancelled ? item.ErrorMessage : Redact(e, error!.Message),
         };
         SetItem(e, run.ResumeAfterPause ? QueuedItem(paused) : paused, p);
@@ -277,12 +283,29 @@ public sealed partial class DownloadManager
         return message;
     }
 
+    private const string SharedPathReason = "Aynı dosya yoluna başvuran başka bir indirme öğesi var; başka bir indirmeye ait olduğu için silinmedi.";
+
+    private const string OtherDownloadReason = "Bu dosyanın devam bilgisi başka bir adrese ait; başka bir indirmeye ait olduğu için silinmedi.";
+
+    /// <summary>Öğenin silinebilecek dosyalarından diskte var olanlar (.part, .idm.meta ve tamamlandıysa nihai dosya).</summary>
+    private static List<string> ExistingCandidates(string finalPath, bool completed)
+    {
+        var candidates = new List<string> { ResumeJournal.PartPathFor(finalPath), ResumeJournal.MetaPathFor(finalPath) };
+        if (completed)
+        {
+            candidates.Add(finalPath);
+        }
+
+        return [.. candidates.Where(static path => File.Exists(PathHelper.ToLongPath(path)))];
+    }
+
     /// <summary>
     /// Yalnız bu öğeye ait dosyalar silinir: journal yoksa ya da journal bu öğenin URL'sine aitse (başka URL'nin journal'ı varsa dokunulmaz).
-    /// Tamamlanmış öğede nihai dosya da silinir.
+    /// Tamamlanmış öğede nihai dosya da silinir. Silinemeyen (hâlâ var olan) dosyalar <c>Failed</c>, bilerek dokunulmayanlar <c>Skipped</c> döner.
     /// </summary>
-    private void DeleteItemFiles(string finalPath, Uri url, bool completed)
+    private (List<string> Failed, List<string> Skipped) DeleteItemFiles(string finalPath, Uri url, bool completed)
     {
+        var failed = new List<string>();
         try
         {
             using var journalLock = ResumeJournal.Acquire(finalPath);
@@ -291,26 +314,32 @@ public sealed partial class DownloadManager
                 || (status == JournalLoadStatus.Ok && string.Equals(meta!.Url, url.AbsoluteUri, StringComparison.Ordinal));
             if (!owned)
             {
-                return;
+                return (failed, ExistingCandidates(finalPath, completed)); // başkasının journal'ı: bilerek dokunulmadı, kullanıcıya bildirilir
             }
 
-            ResumeJournal.DiscardFiles(finalPath, includePart: true);
+            ResumeJournal.DiscardFiles(finalPath, includePart: true); // hataları yutar; kalanlar aşağıda varlık denetimiyle bulunur
             if (completed)
             {
-                var path = PathHelper.ToLongPath(finalPath);
-                if (File.Exists(path))
+                try
                 {
-                    File.Delete(path);
+                    File.Delete(PathHelper.ToLongPath(finalPath));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // aşağıda varlık denetimiyle raporlanır
                 }
             }
         }
         catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.DownloadInProgress)
         {
-            // Başka bir indirme bu hedefi kullanıyor: dokunulmaz.
+            // Başka bir indirme bu hedefi kullanıyor: dokunulmaz, ama kullanıcıya silinmediği bildirilir.
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // En iyi çaba: silinemeyen dosya kullanıcıya kalır.
+            // En iyi çaba: aşağıda varlık denetimiyle raporlanır.
         }
+
+        failed.AddRange(ExistingCandidates(finalPath, completed));
+        return (failed, []);
     }
 }

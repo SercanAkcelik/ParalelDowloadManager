@@ -3,6 +3,8 @@ using BoltFetch.Desktop.Services;
 using BoltFetch.Engine;
 using BoltFetch.Models;
 using BoltFetch.Queue;
+using BoltFetch.Security;
+using BoltFetch.Settings;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -16,16 +18,22 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
 
     private readonly DownloadEngine _engine;
     private readonly IDialogService _dialogs;
+    private readonly AppSettings _settings;
     private CancellationTokenSource? _probeCts;
     private bool _nameEditedByUser;
     private bool _settingNameFromProbe;
     private Uri? _nameProbeUri;
 
-    public AddUrlViewModel(DownloadEngine engine, IDialogService dialogs)
+    public AddUrlViewModel(DownloadEngine engine, IDialogService dialogs, AppSettings settings, string? initialUrl = null)
     {
         _engine = engine;
         _dialogs = dialogs;
-        _targetFolder = DefaultFolder();
+        _settings = settings;
+        _targetFolder = string.IsNullOrWhiteSpace(settings.DefaultFolder) ? DefaultFolder() : settings.DefaultFolder;
+        if (!string.IsNullOrWhiteSpace(initialUrl))
+        {
+            UrlText = initialUrl; // OnUrlTextChanged ön izlemeyi başlatır
+        }
     }
 
     [ObservableProperty]
@@ -49,6 +57,11 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     private bool _isProbing;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HashWarning))]
+    [NotifyCanExecuteChangedFor(nameof(AddCommand))]
+    private string _expectedHash = string.Empty;
+
+    [ObservableProperty]
     private string? _resumeWarning;
 
     [ObservableProperty]
@@ -64,6 +77,16 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
 
     public bool CanEditName => !IsBatch;
 
+    /// <summary>Beklenen SHA-256 yalnız tek URL'de anlamlıdır.</summary>
+    public bool CanEditHash => !IsBatch;
+
+    /// <summary>Girilen özet geçersizse uyarı (Core doğrulaması); boşsa ya da geçerliyse null.</summary>
+    public string? HashWarning => ExpectedHash.Trim().Length > 0 && !IsExpectedHashValid()
+        ? "Geçersiz SHA-256: 64 onaltılık karakter (isteğe bağlı \"sha256:\" öneki) girin."
+        : null;
+
+    private bool IsExpectedHashValid() => HashVerifier.TryParse(ExpectedHash, HashKind.Sha256, out _);
+
     public static string DefaultFolder() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
 
@@ -71,6 +94,9 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(IsBatch));
         OnPropertyChanged(nameof(CanEditName));
+        OnPropertyChanged(nameof(CanEditHash));
+        OnPropertyChanged(nameof(HashWarning));
+        AddCommand.NotifyCanExecuteChanged();
         var (valid, _) = ParseUrls(value);
         UpdateWarnings();
         if (!_nameEditedByUser && FileName.Length > 0)
@@ -141,7 +167,7 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
 
     private async Task RefreshPreviewAsync(List<Uri> valid)
     {
-        _probeCts?.Cancel(); // eski görev kendi CTS'sini finally'de dispose eder
+        CancelProbe(); // eski görev kendi CTS'sini finally'de dispose eder
         _probeCts = null;
         ResumeWarning = null;
 
@@ -168,7 +194,14 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
             await Task.Delay(ProbeDebounce, cts.Token);
             cts.CancelAfter(ProbeTimeout);
             var preview = await _engine.ProbeAsync(
-                new DownloadRequest { Uri = valid[0], HttpVersion = HttpVersionPreference.Http2, Connections = 1 }, cts.Token);
+                new DownloadRequest
+                {
+                    Uri = valid[0],
+                    HttpVersion = _settings.EffectiveHttpVersion,
+                    Connections = 1,
+                    Proxy = _settings.CreateProxySettings(),
+                    UserAgent = _settings.UserAgent,
+                }, cts.Token);
             if (cts.IsCancellationRequested)
             {
                 return;
@@ -209,6 +242,7 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
             if (_probeCts == cts)
             {
                 IsProbing = false;
+                _probeCts = null; // atılmış CTS'ye işaret etmesin (sonraki Cancel/Dispose güvenli)
             }
 
             cts.Dispose();
@@ -225,7 +259,8 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     }
 
     private bool CanAdd() =>
-        !string.IsNullOrWhiteSpace(TargetFolder) && Path.IsPathFullyQualified(TargetFolder.Trim()) && ParseUrls(UrlText).Valid.Count > 0;
+        !string.IsNullOrWhiteSpace(TargetFolder) && Path.IsPathFullyQualified(TargetFolder.Trim()) && ParseUrls(UrlText).Valid.Count > 0
+        && (ExpectedHash.Trim().Length == 0 || IsBatch || IsExpectedHashValid());
 
     [RelayCommand(CanExecute = nameof(CanAdd))]
     private void Add()
@@ -233,6 +268,12 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         var urls = ParseUrls(UrlText).Valid;
         var single = urls.Count == 1 && FileName.Trim().Length > 0
             && (_nameEditedByUser || _nameProbeUri?.AbsoluteUri == urls[0].AbsoluteUri);
+        string? expected = null;
+        if (urls.Count == 1 && ExpectedHash.Trim().Length > 0 && HashVerifier.TryParse(ExpectedHash, HashKind.Sha256, out var parsed))
+        {
+            expected = "sha256:" + parsed.Hex;
+        }
+
         Result =
         [
             .. urls.Select(u => new AddDownloadRequest
@@ -241,14 +282,32 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
                 TargetFolder = TargetFolder.Trim(),
                 FileName = single ? FileName.Trim() : null,
                 StartImmediately = StartImmediately,
+                Connections = _settings.DefaultConnections,
+                Proxy = _settings.CreateProxySettings(),
+                UserAgent = _settings.UserAgent,
+                HttpVersion = _settings.EffectiveHttpVersion,
+                ComputeHash = _settings.ComputeHash,
+                ExpectedHash = expected,
             }),
         ];
         CloseRequested?.Invoke(true);
     }
 
+    private void CancelProbe()
+    {
+        try
+        {
+            _probeCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // sahibi görev bu arada bitirip atmış olabilir
+        }
+    }
+
     public void Dispose()
     {
-        _probeCts?.Cancel(); // sahibi görev dispose eder
+        CancelProbe(); // sahibi görev dispose eder
         _probeCts = null;
     }
 }

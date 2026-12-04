@@ -100,6 +100,9 @@ public sealed record DownloadItem
 
     public string? ErrorMessage { get; init; }
 
+    /// <summary>Hata <see cref="BoltFetchErrorCode.HttpStatus"/> ise sunucunun HTTP durum kodu (yoksa null).</summary>
+    public int? HttpStatus { get; init; }
+
     public DateTimeOffset AddedAt { get; init; }
 
     public DateTimeOffset? FinishedAt { get; init; }
@@ -117,6 +120,15 @@ public sealed record DownloadItem
     /// <summary>Probe'a göre resume edilebilir mi; bilinmiyorsa null.</summary>
     public bool? CanResume { get; init; }
 
+    /// <summary>
+    /// Yönlendirmeler sonrası nihai URL (<c>TargetSelected</c> anında dolar). Yalnız bellekte tutulur, <c>queue.json</c>'a YAZILMAZ
+    /// (imzalı/tokenli yönlendirme adresleri olabilir); yeniden başlatmada null olur.
+    /// </summary>
+    public Uri? FinalUrl { get; init; }
+
+    /// <summary>Resume için kullanılan doğrulayıcı türü (<c>TargetSelected</c> anında dolar); bilinmiyorsa null.</summary>
+    public ResumeValidatorKind? ValidatorKind { get; init; }
+
     /// <summary>Diske yazılmış bayt (son bilinen).</summary>
     public long PersistedBytes { get; init; }
 
@@ -130,6 +142,16 @@ public sealed record DownloadItem
     public string? Hash { get; init; }
 
     public bool IsActive => State is DownloadState.Starting or DownloadState.Downloading or DownloadState.Pausing;
+}
+
+/// <summary><see cref="DownloadManager.RemoveWithResultAsync"/> sonucu.</summary>
+/// <param name="Removed">Öğe listeden kaldırıldı (öğe yoksa false).</param>
+/// <param name="FailedPaths">Silinmesi istenen ama silinemeyen dosyalar (kilitli, izin yok vb.).</param>
+/// <param name="SkippedPaths">Silinmesi istendi ama başka bir indirmeye ait olabileceği için bilerek silinmeyen, diskte var olan dosyalar.</param>
+/// <param name="SkippedReason">Atlama nedeni (kısa Türkçe metin); <paramref name="SkippedPaths"/> boşsa null.</param>
+public sealed record RemoveResult(bool Removed, IReadOnlyList<string> FailedPaths, IReadOnlyList<string>? SkippedPaths = null, string? SkippedReason = null)
+{
+    public IReadOnlyList<string> SkippedPaths { get; init; } = SkippedPaths ?? [];
 }
 
 /// <summary><see cref="DownloadManager.ItemProgress"/> verisi.</summary>

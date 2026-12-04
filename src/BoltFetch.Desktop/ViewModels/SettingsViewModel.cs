@@ -1,0 +1,178 @@
+using System.Globalization;
+using BoltFetch.Desktop.Services;
+using BoltFetch.Engine;
+using BoltFetch.Models;
+using BoltFetch.Settings;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace BoltFetch.Desktop.ViewModels;
+
+/// <summary>Ayarlar penceresi: çalışma kopyası üzerinde düzenler; doğrulama/kırpma Core'dadır (<see cref="AppSettings"/>).</summary>
+public sealed partial class SettingsViewModel : ObservableObject
+{
+    private readonly AppSettings _original;
+    private readonly IDialogService _dialogs;
+
+    public SettingsViewModel(AppSettings current, IDialogService dialogs)
+    {
+        _original = current.Clone();
+        _dialogs = dialogs;
+        _defaultFolder = current.DefaultFolder ?? string.Empty;
+        _defaultConnections = current.DefaultConnections;
+        _maxConcurrent = current.MaxConcurrentDownloads;
+        _hostBudget = current.HostConnectionBudget;
+        _globalLimitEnabled = current.GlobalSpeedLimitEnabled;
+        if (current.GlobalSpeedLimitBytesPerSecond is { } bps)
+        {
+            if (bps >= 1024 * 1024 && bps % (1024 * 1024) == 0)
+            {
+                _globalLimitUnit = 1;
+                _globalLimitValue = (bps / (1024 * 1024)).ToString(CultureInfo.CurrentCulture);
+            }
+            else
+            {
+                _globalLimitValue = Math.Max(1, bps / 1024).ToString(CultureInfo.CurrentCulture);
+            }
+        }
+        else
+        {
+            _globalLimitValue = "1";
+            _globalLimitUnit = 1;
+        }
+
+        _proxyModeIndex = (int)current.ProxyMode;
+        _proxyAddress = current.ProxyAddress ?? string.Empty;
+        _proxyUser = current.ProxyUser ?? string.Empty;
+        _proxyPassword = current.ProxyPassword ?? string.Empty;
+        _httpVersionIndex = current.HttpVersion switch
+        {
+            HttpVersionPreference.Http11 => 0,
+            HttpVersionPreference.Http3 => 2,
+            _ => 1,
+        };
+        _userAgent = current.UserAgent ?? string.Empty;
+        _computeHash = current.ComputeHash;
+        CredentialsWarning = current.ProxyCredentialsUnavailable
+            ? "Proxy kimlik bilgisi kaydedilemedi ya da okunamadı; gerekiyorsa yeniden girin."
+            : null;
+        if (current.HttpVersion == HttpVersionPreference.Http3 && !IsHttp3Available)
+        {
+            _httpVersionIndex = 1; // desteklenmeyen seçenek gösterilmez
+        }
+    }
+
+    public bool IsHttp3Available { get; } = ConnectionFactory.IsHttp3Supported();
+
+    public string Http3Tooltip => IsHttp3Available ? string.Empty : "HTTP/3 bu bilgisayarda kullanılamıyor (QUIC/MsQuic yok).";
+
+    public string DefaultUserAgent => UserAgentPolicy.Default;
+
+    public string? CredentialsWarning { get; }
+
+    /// <summary>Kaydedilen ayarlar (<see cref="SaveCommand"/> sonrası).</summary>
+    public AppSettings? Result { get; private set; }
+
+    public event Action<bool>? CloseRequested;
+
+    [ObservableProperty]
+    private string _defaultFolder;
+
+    [ObservableProperty]
+    private int _defaultConnections;
+
+    [ObservableProperty]
+    private int _maxConcurrent;
+
+    [ObservableProperty]
+    private int _hostBudget;
+
+    [ObservableProperty]
+    private bool _globalLimitEnabled;
+
+    [ObservableProperty]
+    private string _globalLimitValue;
+
+    [ObservableProperty]
+    private int _globalLimitUnit = 1; // 0 = KB/sn, 1 = MB/sn
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsManualProxy))]
+    private int _proxyModeIndex;
+
+    [ObservableProperty]
+    private string _proxyAddress;
+
+    [ObservableProperty]
+    private string _proxyUser;
+
+    [ObservableProperty]
+    private string _proxyPassword;
+
+    [ObservableProperty]
+    private int _httpVersionIndex;
+
+    [ObservableProperty]
+    private string _userAgent;
+
+    [ObservableProperty]
+    private bool _computeHash;
+
+    [ObservableProperty]
+    private string? _errorText;
+
+    public bool IsManualProxy => ProxyModeIndex == (int)ProxyMode.Manual;
+
+    [RelayCommand]
+    private void BrowseFolder()
+    {
+        if (_dialogs.PickFolder(DefaultFolder) is { } folder)
+        {
+            DefaultFolder = folder;
+        }
+    }
+
+    [RelayCommand]
+    private void Save()
+    {
+        var draft = _original.Clone();
+        draft.DefaultFolder = DefaultFolder;
+        draft.DefaultConnections = DefaultConnections;
+        draft.MaxConcurrentDownloads = MaxConcurrent;
+        draft.HostConnectionBudget = HostBudget;
+        draft.GlobalSpeedLimitEnabled = GlobalLimitEnabled;
+        draft.GlobalSpeedLimitBytesPerSecond = _original.GlobalSpeedLimitBytesPerSecond;
+        if (double.TryParse(GlobalLimitValue, NumberStyles.Float, CultureInfo.CurrentCulture, out var number) && number > 0 && number <= 1_000_000)
+        {
+            draft.GlobalSpeedLimitBytesPerSecond = (long)Math.Max(1, number * (GlobalLimitUnit == 1 ? 1024 * 1024 : 1024));
+        }
+        else if (GlobalLimitEnabled)
+        {
+            ErrorText = "Küresel hız sınırı için pozitif bir sayı girin.";
+            return;
+        }
+
+        draft.ProxyMode = (ProxyMode)ProxyModeIndex;
+        draft.ProxyAddress = ProxyAddress;
+        draft.ProxyUser = ProxyUser;
+        draft.ProxyPassword = ProxyPassword;
+        draft.HttpVersion = HttpVersionIndex switch
+        {
+            0 => HttpVersionPreference.Http11,
+            2 => HttpVersionPreference.Http3,
+            _ => HttpVersionPreference.Http2,
+        };
+        draft.UserAgent = UserAgent;
+        draft.ComputeHash = ComputeHash;
+
+        if (draft.Validate() is { Count: > 0 } errors)
+        {
+            ErrorText = string.Join(Environment.NewLine, errors);
+            return;
+        }
+
+        ErrorText = null;
+        Result = draft.Normalize();
+        CloseRequested?.Invoke(true);
+    }
+}

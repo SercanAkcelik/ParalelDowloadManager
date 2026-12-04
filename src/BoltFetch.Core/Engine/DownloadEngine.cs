@@ -149,8 +149,15 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                 }
             }
 
+            // Mark-of-the-Web taşımadan ÖNCE .part üzerine yazılır (NTFS yeniden adlandırmada akışı taşır): nihai ad bu işaretsiz görünmez.
+            if (MarkOfTheWeb.TryWrite(partPath, request.Uri) is { } motwWarning)
+            {
+                warnings.Add(motwWarning);
+            }
+
             var movedTo = MoveToFinal(partPath, finalPath, request.OverwriteExisting);
             journal.Delete(); // yalnız nihai dosya yerine taşındıktan SONRA
+
             return result with
             {
                 FilePath = movedTo,
@@ -629,7 +636,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             return;
         }
 
-        var (received, persisted, summary) = session.Manager.GetProgress();
+        var (received, persisted, summary, map) = session.Manager.GetProgressWithMap();
         var bps = final ? 0 : session.Speed.TotalBytesPerSecond;
         var connections = 0;
         if (!final)
@@ -644,7 +651,13 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         }
 
         var eta = total is { } t ? SpeedTracker.EstimateEta(t - persisted, bps) : null;
-        progress.Report(new DownloadProgress(total, persisted, received, bps, final ? TimeSpan.Zero : eta, connections, summary));
+        progress.Report(new DownloadProgress(total, persisted, received, bps, final ? TimeSpan.Zero : eta, connections, summary)
+        {
+            SegmentMap = map,
+            Retries = session.Retries,
+            Stalls = session.Stalls,
+            RateLimits = session.RateLimitCount,
+        });
     }
 
     /// <summary>

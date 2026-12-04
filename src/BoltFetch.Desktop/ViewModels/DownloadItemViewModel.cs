@@ -16,6 +16,9 @@ public sealed class DownloadItemViewModel : ObservableObject
 
     public DownloadItem Item => _item;
 
+    /// <summary>Canlı ilerleme (yalnız aktifken); ayrıntı paneli segment haritası ve sayaçlar için okur.</summary>
+    public DownloadProgress? Progress => _progress;
+
     public Guid Id => _item.Id;
 
     public DownloadState State => _item.State;
@@ -89,6 +92,7 @@ public sealed class DownloadItemViewModel : ObservableObject
         }
 
         _progress = progress;
+        OnPropertyChanged(nameof(Progress));
         OnPropertyChanged(nameof(TotalBytes));
         OnPropertyChanged(nameof(SizeText));
         OnPropertyChanged(nameof(Percent));

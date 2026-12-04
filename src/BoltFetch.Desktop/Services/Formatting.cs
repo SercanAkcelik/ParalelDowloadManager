@@ -1,4 +1,5 @@
 using System.Globalization;
+using BoltFetch.Models;
 using BoltFetch.Queue;
 
 namespace BoltFetch.Desktop.Services;
@@ -60,6 +61,16 @@ public static class Formatting
 
         return $"{(int)t.TotalDays} g {t.Hours} sa";
     }
+
+    public static string Validator(ResumeValidatorKind? kind) => kind switch
+    {
+        ResumeValidatorKind.StrongETag => "Güçlü ETag",
+        ResumeValidatorKind.LastModified => "Last-Modified (yeterince eski)",
+        ResumeValidatorKind.None => "Yok (devam güvenli değil)",
+        _ => "Bilinmiyor",
+    };
+
+    public static string YesNo(bool? value) => value switch { true => "evet", false => "hayır", _ => "bilinmiyor" };
 
     public static string State(DownloadItem item) => item.State switch
     {

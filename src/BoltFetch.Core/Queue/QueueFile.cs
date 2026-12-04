@@ -37,6 +37,8 @@ internal sealed class PersistedItem
 
     public string? ErrorMessage { get; set; }
 
+    public int? HttpStatus { get; set; }
+
     public DateTimeOffset AddedAt { get; set; }
 
     public DateTimeOffset? FinishedAt { get; set; }
@@ -48,6 +50,9 @@ internal sealed class PersistedItem
     public string? ExpectedHash { get; set; }
 
     public bool? CanResume { get; set; }
+
+    [JsonConverter(typeof(JsonStringEnumConverter<ResumeValidatorKind>))]
+    public ResumeValidatorKind? ValidatorKind { get; set; }
 
     public long PersistedBytes { get; set; }
 

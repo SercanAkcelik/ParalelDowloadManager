@@ -412,7 +412,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
             ok = e is { Item: { State: DownloadState.Failed, CredentialsRequired: false } };
             if (ok)
             {
-                SetItem(e!, e!.Item with { State = DownloadState.Queued, ErrorCode = null, ErrorMessage = null, FinishedAt = null }, p);
+                SetItem(e!, e!.Item with { State = DownloadState.Queued, ErrorCode = null, ErrorMessage = null, HttpStatus = null, FinishedAt = null }, p);
                 ScheduleLocked(p);
             }
         }
@@ -463,7 +463,13 @@ public sealed partial class DownloadManager : IAsyncDisposable
     /// Öğeyi listeden kaldırır; aktifse önce durdurulur ve görev dönene kadar beklenir. <paramref name="deleteFiles"/> true ise
     /// yalnız öğenin kendi <see cref="DownloadItem.FinalPath"/> dosyaları silinir: <c>.part</c>, <c>.idm.meta</c> ve öğe tamamlanmışsa nihai dosya.
     /// </summary>
-    public async Task<bool> RemoveAsync(Guid id, bool deleteFiles)
+    public async Task<bool> RemoveAsync(Guid id, bool deleteFiles) => (await RemoveWithResultAsync(id, deleteFiles).ConfigureAwait(false)).Removed;
+
+    /// <summary>
+    /// <see cref="RemoveAsync"/> ile aynıdır; ayrıca silinemeyen dosyaları bildirir (<see cref="RemoveResult.FailedPaths"/>:
+    /// kilitli/izinsiz dosyalar ya da başka bir indirmenin kullandığı hedef). Öğe her durumda listeden kaldırılır.
+    /// </summary>
+    public async Task<RemoveResult> RemoveWithResultAsync(Guid id, bool deleteFiles)
     {
         var p = new Pending();
         Run? run = null;
@@ -472,7 +478,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
             var e = Find(id);
             if (e is null)
             {
-                return false;
+                return new RemoveResult(false, []);
             }
 
             if (e.Run is { } r)
@@ -503,7 +509,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
             var e = Find(id);
             if (e is null)
             {
-                return false; // eşzamanlı başka kaldırma
+                return new RemoveResult(false, []); // eşzamanlı başka kaldırma
             }
 
             shared = SharesFinalPathWithOther(e, activeOnly: false);
@@ -515,13 +521,20 @@ public sealed partial class DownloadManager : IAsyncDisposable
         }
 
         Complete(p2);
-        if (deleteFiles && !shared && removed.FinalPath is { } finalPath)
+        if (!deleteFiles || removed.FinalPath is not { } finalPath)
         {
-            // Başka bir öğe aynı FinalPath'e başvuruyorsa (elle düzenlenmiş/bozuk kuyruk dosyası) hiçbir şey silinmez.
-            DeleteItemFiles(finalPath, removed.Url, completed: removed.State == DownloadState.Completed);
+            return new RemoveResult(true, []);
         }
 
-        return true;
+        var completed = removed.State == DownloadState.Completed;
+        if (shared)
+        {
+            // Başka bir öğe aynı FinalPath'e başvuruyorsa (elle düzenlenmiş/bozuk kuyruk dosyası) hiçbir şey silinmez; kullanıcıya bildirilir.
+            return new RemoveResult(true, [], ExistingCandidates(finalPath, completed), SharedPathReason);
+        }
+
+        var (failed, skipped) = DeleteItemFiles(finalPath, removed.Url, completed);
+        return new RemoveResult(true, failed, skipped, skipped.Count > 0 ? OtherDownloadReason : null);
     }
 
     /// <summary>Öğeyi sıra listesinde verilen konuma taşır (0 tabanlı, sınırlara kırpılır).</summary>
@@ -819,6 +832,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
             State = DownloadState.Queued,
             ErrorCode = null,
             ErrorMessage = null,
+            HttpStatus = null,
             RestartedFromScratch = item.RestartedFromScratch || restart,
             PersistedBytes = restart ? 0 : item.PersistedBytes,
         };

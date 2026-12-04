@@ -1,4 +1,5 @@
 using BoltFetch.Models;
+using BoltFetch.Telemetry;
 
 namespace BoltFetch.Engine;
 
@@ -411,6 +412,73 @@ public sealed class SegmentManager
             {
                 var s = _segments[i];
                 result[i] = new SegmentInfo(s.Id, s.Start, s.End, s.ReceivedOffset, s.PersistedOffset, s.State, s.IsSlow);
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>Haritadaki en çok giriş sayısı; fazla segment varsa bitişik olanlar birleştirilir.</summary>
+    public const int MaxMapEntries = 128;
+
+    /// <summary>
+    /// Arayüz için segment haritası (tek kilit altında): Start sırasıyla, [0, Total) aralığını boşluksuz kaplar.
+    /// <see cref="MaxMapEntries"/>'ten çok segment varsa bitişik segmentler birleştirilir (Done toplanır; durum: herhangi biri
+    /// Active → Active, değilse herhangi biri Failed → Failed, hepsi Completed → Completed, aksi halde Pending).
+    /// Toplam boyut bilinmiyorsa (sıralı mod) boş döner.
+    /// </summary>
+    public IReadOnlyList<SegmentSnapshot> GetMap()
+    {
+        lock (_gate)
+        {
+            return BuildMapLocked();
+        }
+    }
+
+    /// <summary><see cref="GetProgress"/> + <see cref="GetMap"/> tek kilit altında: haritadaki Done toplamı <c>Persisted</c> ile aynı ana aittir.</summary>
+    public (long Received, long Persisted, SegmentSummary Summary, IReadOnlyList<SegmentSnapshot> Map) GetProgressWithMap()
+    {
+        lock (_gate)
+        {
+            var (received, persisted, summary) = GetProgress();
+            return (received, persisted, summary, BuildMapLocked());
+        }
+    }
+
+    private IReadOnlyList<SegmentSnapshot> BuildMapLocked()
+    {
+        {
+            var n = _segments.Count;
+            if (n == 0 || _segments[n - 1].End == long.MaxValue)
+            {
+                return [];
+            }
+
+            var count = Math.Min(n, MaxMapEntries);
+            var result = new SegmentSnapshot[count];
+            for (var i = 0; i < count; i++)
+            {
+                var from = (int)((long)i * n / count);
+                var to = (int)((long)(i + 1) * n / count);
+                var start = _segments[from].Start;
+                long done = 0;
+                var anyActive = false;
+                var anyFailed = false;
+                var allCompleted = true;
+                for (var k = from; k < to; k++)
+                {
+                    var s = _segments[k];
+                    done += s.State == SegmentState.Completed ? s.End - s.Start : s.PersistedOffset - s.Start;
+                    anyActive |= s.State == SegmentState.Active;
+                    anyFailed |= s.State == SegmentState.Failed;
+                    allCompleted &= s.State == SegmentState.Completed;
+                }
+
+                var state = anyActive ? SegmentSnapshotState.Active
+                    : anyFailed ? SegmentSnapshotState.Failed
+                    : allCompleted ? SegmentSnapshotState.Completed
+                    : SegmentSnapshotState.Pending;
+                result[i] = new SegmentSnapshot(start, _segments[to - 1].End - start, done, state);
             }
 
             return result;

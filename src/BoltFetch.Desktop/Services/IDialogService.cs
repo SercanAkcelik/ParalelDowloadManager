@@ -1,12 +1,16 @@
 using BoltFetch.Queue;
+using BoltFetch.Settings;
 
 namespace BoltFetch.Desktop.Services;
 
 /// <summary>ViewModel'lerin pencere/iletişim kutusu isteklerini görünüm katmanına bıraktığı soyutlama.</summary>
 public interface IDialogService
 {
-    /// <summary>"URL ekle" penceresini açar; iptalde null.</summary>
-    IReadOnlyList<AddDownloadRequest>? ShowAddUrl();
+    /// <summary>"URL ekle" penceresini açar (<paramref name="initialUrl"/> ön doldurulur); iptalde null.</summary>
+    IReadOnlyList<AddDownloadRequest>? ShowAddUrl(string? initialUrl = null);
+
+    /// <summary>Ayarlar penceresini açar; kaydedilirse yeni ayarlar, iptalde null.</summary>
+    AppSettings? ShowSettings(AppSettings current);
 
     bool Confirm(string title, string message);
 

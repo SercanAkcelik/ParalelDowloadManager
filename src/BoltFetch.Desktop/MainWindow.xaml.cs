@@ -31,6 +31,20 @@ public partial class MainWindow : Window
     private void OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) =>
         _viewModel.SetSelection(Grid.SelectedItems.OfType<DownloadItemViewModel>());
 
+    /// <summary>Ayrıntı panelinin yüksekliği: yukarı sürükleme büyütür; liste için en az 120 DIP kalır.</summary>
+    private void OnSplitterDrag(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+    {
+        var maxHeight = Math.Max(60, ActualHeight - 260);
+        DetailsScroll.Height = Math.Clamp(DetailsScroll.Height - e.VerticalChange, 60, maxHeight);
+    }
+
+    /// <summary>Fare tekeri tık başına ~3 satır (48 DIP) kaydırır (içteki kontroller olayı yutmasın).</summary>
+    private void OnDetailsMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        DetailsScroll.ScrollToVerticalOffset(DetailsScroll.VerticalOffset - (e.Delta / 120.0 * 48));
+        e.Handled = true;
+    }
+
     private void OnRowDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (e.OriginalSource is DependencyObject source && FindRow(source) && _viewModel.OpenFileCommand.CanExecute(null))

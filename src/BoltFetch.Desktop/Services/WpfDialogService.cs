@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using BoltFetch.Desktop.ViewModels;
 using BoltFetch.Queue;
+using BoltFetch.Settings;
 using Microsoft.Win32;
 
 namespace BoltFetch.Desktop.Services;
@@ -11,10 +12,17 @@ public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IDialo
 {
     private static Window? Owner => Application.Current?.MainWindow;
 
-    public IReadOnlyList<AddDownloadRequest>? ShowAddUrl()
+    public IReadOnlyList<AddDownloadRequest>? ShowAddUrl(string? initialUrl = null)
     {
-        using var vm = mainViewModel().CreateAddUrlViewModel();
+        using var vm = mainViewModel().CreateAddUrlViewModel(initialUrl);
         var window = new AddUrlWindow(vm) { Owner = Owner };
+        return window.ShowDialog() == true ? vm.Result : null;
+    }
+
+    public AppSettings? ShowSettings(AppSettings current)
+    {
+        var vm = new SettingsViewModel(current, this);
+        var window = new SettingsWindow(vm) { Owner = Owner };
         return window.ShowDialog() == true ? vm.Result : null;
     }
 

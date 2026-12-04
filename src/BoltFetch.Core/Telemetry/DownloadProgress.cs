@@ -17,4 +17,20 @@ public sealed record DownloadProgress(
     double BytesPerSecond,
     TimeSpan? Eta,
     int ActiveConnections,
-    SegmentSummary Segments);
+    SegmentSummary Segments)
+{
+    /// <summary>
+    /// Segment haritası: [0, Total) aralığını boşluksuz kaplayan en çok <see cref="Engine.SegmentManager.MaxMapEntries"/> giriş.
+    /// Toplam boyut bilinmiyorsa boştur.
+    /// </summary>
+    public IReadOnlyList<SegmentSnapshot> SegmentMap { get; init; } = [];
+
+    /// <summary>Şu ana kadarki yeniden deneme sayısı.</summary>
+    public int Retries { get; init; }
+
+    /// <summary>Durma (stall) nedeniyle iptal edilen deneme sayısı.</summary>
+    public int Stalls { get; init; }
+
+    /// <summary>Alınan HTTP 429 sayısı.</summary>
+    public int RateLimits { get; init; }
+}
