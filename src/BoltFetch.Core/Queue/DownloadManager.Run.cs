@@ -63,9 +63,12 @@ public sealed partial class DownloadManager
             KeepHeadersOnRedirect = e.KeepHeadersOnRedirect,
             HttpVersion = e.HttpVersion,
             Connections = run.Granted,
-            OutputPath = item.FinalPath ?? (folder.EndsWith(Path.DirectorySeparatorChar) || folder.EndsWith(Path.AltDirectorySeparatorChar)
-                ? folder
-                : folder + Path.DirectorySeparatorChar),
+            OutputPath = item.FinalPath
+                ?? (item.FileName is not null
+                    ? Path.Combine(folder, item.FileName)
+                    : folder.EndsWith(Path.DirectorySeparatorChar) || folder.EndsWith(Path.AltDirectorySeparatorChar)
+                        ? folder
+                        : folder + Path.DirectorySeparatorChar),
             MaxBytesPerSecond = item.MaxBytesPerSecond,
             ExpectedHash = item.ExpectedHash,
             ComputeHash = e.ComputeHash,

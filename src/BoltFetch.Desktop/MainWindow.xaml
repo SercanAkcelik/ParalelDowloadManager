@@ -1,0 +1,166 @@
+<Window x:Class="BoltFetch.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="BoltFetch" MinWidth="760" MinHeight="360"
+        WindowStartupLocation="CenterScreen">
+    <DockPanel IsEnabled="{Binding IsInteractive}">
+        <WrapPanel DockPanel.Dock="Top" Margin="8,8,8,4">
+            <Button Style="{StaticResource ToolButton}" Content="+ Ekle" Command="{Binding AddUrlCommand}" />
+            <Button Style="{StaticResource ToolButton}" Content="Başlat" Command="{Binding StartCommand}" />
+            <Button Style="{StaticResource ToolButton}" Content="Duraklat" Command="{Binding PauseCommand}" />
+            <Button Style="{StaticResource ToolButton}" Content="Hepsini başlat" Command="{Binding StartAllCommand}" />
+            <Button Style="{StaticResource ToolButton}" Content="Hepsini duraklat" Command="{Binding PauseAllCommand}" />
+            <Button Style="{StaticResource ToolButton}" Content="Dosyayı aç" Command="{Binding OpenFileCommand}" />
+            <Button Style="{StaticResource ToolButton}" Content="Klasörde göster" Command="{Binding ShowInFolderCommand}" />
+            <Button Style="{StaticResource ToolButton}" Content="Listeden kaldır" Command="{Binding RemoveFromListCommand}" />
+            <Button Style="{StaticResource ToolButton}" Content="Dosyayla birlikte sil" Command="{Binding DeleteWithFilesCommand}" />
+            <Button Style="{StaticResource ToolButton}" Content="Ayarlar" Command="{Binding OpenSettingsCommand}" ToolTip="Ayarlar sonraki sürümde eklenecek." />
+        </WrapPanel>
+
+        <StatusBar DockPanel.Dock="Bottom">
+            <StatusBar.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                    </Grid>
+                </ItemsPanelTemplate>
+            </StatusBar.ItemsPanel>
+            <StatusBarItem Grid.Column="0" Margin="0,0,16,0">
+                <TextBlock Text="{Binding TotalSpeedText, StringFormat=Toplam hız: {0}}" />
+            </StatusBarItem>
+            <StatusBarItem Grid.Column="1">
+                <TextBlock Text="{Binding CountsText}" />
+            </StatusBarItem>
+            <StatusBarItem Grid.Column="2" HorizontalAlignment="Right">
+                <TextBlock Foreground="#B91C1C" Text="{Binding PersistWarning}" TextTrimming="CharacterEllipsis" />
+            </StatusBarItem>
+        </StatusBar>
+
+        <Grid>
+            <DataGrid x:Name="Grid" ItemsSource="{Binding Items}" AutoGenerateColumns="False" IsReadOnly="True"
+                      HorizontalScrollBarVisibility="Disabled" SelectionMode="Extended" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False" RowHeight="30"
+                      HorizontalGridLinesBrush="#E5E5E5" BorderThickness="0,1,0,0" Background="White"
+                      EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                      ScrollViewer.CanContentScroll="True"
+                      SelectionChanged="OnSelectionChanged" MouseDoubleClick="OnRowDoubleClick" PreviewKeyDown="OnGridKeyDown">
+                <DataGrid.ContextMenu>
+                    <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                        <MenuItem Header="Başlat" Command="{Binding StartCommand}" />
+                        <MenuItem Header="Duraklat" Command="{Binding PauseCommand}" />
+                        <Separator />
+                        <MenuItem Header="Dosyayı aç" Command="{Binding OpenFileCommand}" />
+                        <MenuItem Header="Klasörde göster" Command="{Binding ShowInFolderCommand}" />
+                        <Separator />
+                        <MenuItem Header="Listeden kaldır" Command="{Binding RemoveFromListCommand}" />
+                        <MenuItem Header="Dosyayla birlikte sil" Command="{Binding DeleteWithFilesCommand}" />
+                    </ContextMenu>
+                </DataGrid.ContextMenu>
+                <DataGrid.Columns>
+                    <DataGridTemplateColumn Header="Ad" Width="2*" MinWidth="140">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Name}" ToolTip="{Binding Tooltip}" VerticalAlignment="Center" Margin="6,0"
+                                           TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Boyut" Width="80">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding SizeText}" VerticalAlignment="Center" Margin="6,0" TextAlignment="Right" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="İlerleme" Width="1.2*" MinWidth="100">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Grid Margin="6,5">
+                                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent, Mode=OneWay}"
+                                                 IsIndeterminate="{Binding IsIndeterminate}">
+                                        <ProgressBar.Style>
+                                            <Style TargetType="ProgressBar">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsFailed}" Value="True">
+                                                        <Setter Property="Foreground" Value="#DC2626" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsPaused}" Value="True">
+                                                        <Setter Property="Foreground" Value="#9CA3AF" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                                                        <Setter Property="Foreground" Value="#16A34A" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ProgressBar.Style>
+                                    </ProgressBar>
+                                    <TextBlock Text="{Binding PercentText}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Grid>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Hız" Width="90">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding SpeedText}" VerticalAlignment="Center" Margin="6,0" TextAlignment="Right" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Kalan" Width="80">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding EtaText}" VerticalAlignment="Center" Margin="6,0" TextAlignment="Right" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Durum" Width="120">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding StatusText}" ToolTip="{Binding StatusTooltip}" VerticalAlignment="Center" Margin="6,0" TextTrimming="CharacterEllipsis">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsFailed}" Value="True">
+                                                    <Setter Property="Foreground" Value="#B91C1C" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Bağlantı" Width="70">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding ConnectionsText}" VerticalAlignment="Center" Margin="6,0" TextAlignment="Center" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+            <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#6B7280" FontSize="14"
+                       Text="Henüz indirme yok. Başlamak için “+ Ekle” düğmesini kullanın." IsHitTestVisible="False">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Items.Count}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+            <Border Visibility="{Binding IsClosing, Converter={StaticResource BoolToVis}}" Background="#B0FFFFFF">
+                <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16"
+                           Text="İndirmeler duraklatılıyor, kuyruk kaydediliyor…" />
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>

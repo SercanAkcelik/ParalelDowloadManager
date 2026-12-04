@@ -1,0 +1,120 @@
+using System.IO;
+using BoltFetch.Desktop.Services;
+using BoltFetch.Queue;
+using BoltFetch.Telemetry;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace BoltFetch.Desktop.ViewModels;
+
+/// <summary>Bir kuyruk öğesinin satır görünümü. Tüm üyeler UI iş parçacığında güncellenir.</summary>
+public sealed class DownloadItemViewModel : ObservableObject
+{
+    private DownloadItem _item;
+    private DownloadProgress? _progress;
+
+    public DownloadItemViewModel(DownloadItem item) => _item = item;
+
+    public DownloadItem Item => _item;
+
+    public Guid Id => _item.Id;
+
+    public DownloadState State => _item.State;
+
+    /// <summary>Canlı ilerleme yalnız bu durumlarda geçerlidir (geç gelen ilerleme yok sayılır).</summary>
+    public bool AcceptsProgress => _item.State is DownloadState.Starting or DownloadState.Downloading;
+
+    public string Name => _item.FinalPath is { } path
+        ? Path.GetFileName(path)
+        : _item.FileName ?? LastSegment(_item.Url);
+
+    public string Tooltip => _item.ErrorMessage is { Length: > 0 } error
+        ? $"{_item.Url}\n{error}"
+        : _item.Url.ToString();
+
+    public string StatusText => Formatting.State(_item);
+
+    public string StatusTooltip => _item.ErrorMessage ?? (_item.CanResume == false ? "Sunucu devam etmeyi desteklemiyor; duraklatılırsa indirme baştan başlar." : StatusText);
+
+    public bool IsFailed => _item.State == DownloadState.Failed;
+
+    public bool IsPaused => _item.State is DownloadState.Paused or DownloadState.Pausing;
+
+    public bool IsCompleted => _item.State == DownloadState.Completed;
+
+    public bool CannotResume => _item.CanResume == false && _item.State is not DownloadState.Completed;
+
+    public long? TotalBytes => _progress?.TotalBytes ?? _item.TotalBytes;
+
+    public string SizeText => Formatting.Bytes(TotalBytes);
+
+    public double ReceivedBytes => AcceptsProgress && _progress is not null
+        ? (TotalBytes is > 0 and var t ? Math.Min(_progress.ReceivedBytes, t) : _progress.ReceivedBytes)
+        : _item.State == DownloadState.Completed ? TotalBytes ?? 0 : _item.PersistedBytes;
+
+    public bool IsIndeterminate => _item.State is DownloadState.Starting or DownloadState.Downloading && TotalBytes is not > 0;
+
+    public double Percent => IsCompleted
+        ? 100
+        : TotalBytes is > 0 and var total ? Math.Clamp(ReceivedBytes * 100.0 / total, 0, 100) : 0;
+
+    public string PercentText => IsIndeterminate ? string.Empty : $"{Percent:0}%";
+
+    public double BytesPerSecond => AcceptsProgress ? _progress?.BytesPerSecond ?? 0 : 0;
+
+    public string SpeedText => AcceptsProgress ? Formatting.Speed(BytesPerSecond) : "—";
+
+    public string EtaText => AcceptsProgress ? Formatting.Eta(_progress?.Eta) : "—";
+
+    public string ConnectionsText => _item.State is DownloadState.Downloading or DownloadState.Starting
+        ? $"{_progress?.ActiveConnections ?? 0}/{_item.GrantedConnections ?? _item.Connections}"
+        : "—";
+
+    /// <summary>Durum değişikliği: yeni anlık görüntü uygulanır; aktif değilse eski canlı ilerleme atılır.</summary>
+    public void Update(DownloadItem item)
+    {
+        _item = item;
+        if (!AcceptsProgress)
+        {
+            _progress = null;
+        }
+
+        OnPropertyChanged(string.Empty);
+    }
+
+    public void ApplyProgress(DownloadProgress progress)
+    {
+        if (!AcceptsProgress)
+        {
+            return;
+        }
+
+        _progress = progress;
+        OnPropertyChanged(nameof(TotalBytes));
+        OnPropertyChanged(nameof(SizeText));
+        OnPropertyChanged(nameof(Percent));
+        OnPropertyChanged(nameof(PercentText));
+        OnPropertyChanged(nameof(IsIndeterminate));
+        OnPropertyChanged(nameof(BytesPerSecond));
+        OnPropertyChanged(nameof(SpeedText));
+        OnPropertyChanged(nameof(EtaText));
+        OnPropertyChanged(nameof(ConnectionsText));
+    }
+
+    private static string LastSegment(Uri uri)
+    {
+        var segment = uri.Segments.Length > 0 ? uri.Segments[^1].Trim('/') : string.Empty;
+        if (segment.Length == 0)
+        {
+            return uri.Host;
+        }
+
+        try
+        {
+            return Uri.UnescapeDataString(segment);
+        }
+        catch (UriFormatException)
+        {
+            return segment;
+        }
+    }
+}

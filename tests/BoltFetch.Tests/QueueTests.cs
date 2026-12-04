@@ -1024,4 +1024,100 @@ public sealed class QueueTests : IDisposable
         Assert.False(m.Retry(Guid.NewGuid()));
         Assert.False(m.Move(Guid.NewGuid(), 0));
     }
+
+    // ---- Faz 9: kullanıcı dosya adı ----
+
+    [Fact]
+    public async Task Requested_file_name_is_used_and_restored_from_queue_file()
+    {
+        await using var server = await MockDownloadServer.StartAsync(Throttled(2L * 1024 * 1024, 8 * 1024 * 1024));
+        var folder = Folder("named");
+        var m = NewManager();
+        var req = AddReq(server, folder, start: false);
+        var item = m.Add(new AddDownloadRequest
+        {
+            Uri = req.Uri,
+            TargetFolder = req.TargetFolder,
+            Connections = 1,
+            HttpVersion = HttpVersionPreference.Http11,
+            StartImmediately = false,
+            FileName = "benim ad?.bin",
+        });
+        Assert.Equal("benim ad_.bin", item.FileName);
+        await m.FlushAsync();
+        await m.DisposeAsync();
+
+        var m2 = NewManager();
+        Assert.Equal("benim ad_.bin", m2.Get(item.Id)!.FileName);
+        m2.Start();
+        Assert.True(m2.Resume(item.Id));
+        await AssertCompletedWithHashAsync(m2, item.Id, server);
+        Assert.Equal(Path.Combine(m2.Get(item.Id)!.TargetFolder, "benim ad_.bin"), m2.Get(item.Id)!.FinalPath);
+        Assert.Equal(["benim ad_.bin"], Directory.GetFiles(folder).Select(Path.GetFileName));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("..")]
+    [InlineData("../evil.bin")]
+    [InlineData("a\\b.bin")]
+    [InlineData("sub/x.bin")]
+    public void Bad_file_names_are_rejected(string name)
+    {
+        var m = NewManager();
+        Assert.Throws<ArgumentException>(() => m.Add(new AddDownloadRequest
+        {
+            Uri = new Uri("http://127.0.0.1:1/f"),
+            TargetFolder = Folder("bad"),
+            FileName = name,
+            StartImmediately = false,
+        }));
+    }
+
+    [Fact]
+    public void File_name_equal_to_existing_subfolder_is_rejected()
+    {
+        var folder = Folder("subdir");
+        Directory.CreateDirectory(Path.Combine(folder, "sub"));
+        var m = NewManager();
+        Assert.Throws<ArgumentException>(() => m.Add(new AddDownloadRequest
+        {
+            Uri = new Uri("http://127.0.0.1:1/f"),
+            TargetFolder = folder,
+            FileName = "sub",
+            StartImmediately = false,
+        }));
+    }
+
+    [Fact]
+    public void Reserved_file_name_is_sanitized_on_add()
+    {
+        var m = NewManager();
+        var item = m.Add(new AddDownloadRequest
+        {
+            Uri = new Uri("http://127.0.0.1:1/f"),
+            TargetFolder = Folder("reserved"),
+            FileName = "CON.txt",
+            StartImmediately = false,
+        });
+        Assert.Equal("_CON.txt", item.FileName);
+    }
+
+    [Theory]
+    [InlineData("..\\..\\x", "x")]
+    [InlineData("CON", "_CON")]
+    [InlineData("a.", "a")]
+    public void Corrupt_queue_file_names_are_sanitized_on_load(string stored, string expected)
+    {
+        var folder = Folder("restore");
+        var id = Guid.Parse(WriteQueueWithItems(folder, null, "Paused", 1));
+        var json = File.ReadAllText(QueueFile).Replace(
+            "\"State\"", "\"FileName\":" + System.Text.Json.JsonSerializer.Serialize(stored) + ",\"State\"", StringComparison.Ordinal);
+        File.WriteAllText(QueueFile, json);
+        var m = NewManager();
+        var name = m.Get(id)!.FileName;
+        Assert.Equal(expected, name);
+        Assert.Equal(Path.GetFullPath(folder), Path.GetDirectoryName(Path.GetFullPath(Path.Combine(folder, name!))));
+    }
 }

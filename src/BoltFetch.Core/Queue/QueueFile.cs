@@ -22,6 +22,9 @@ internal sealed class PersistedItem
 
     public string TargetFolder { get; set; } = string.Empty;
 
+    /// <summary>İsteğe bağlı dosya adı (eski kuyruk dosyalarında yok → null).</summary>
+    public string? FileName { get; set; }
+
     public string? FinalPath { get; set; }
 
     public long? TotalBytes { get; set; }

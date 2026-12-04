@@ -225,6 +225,24 @@ public sealed partial class DownloadManager : IAsyncDisposable
             throw new ArgumentException("URL içinde kullanıcı adı/parola desteklenmiyor; Authorization başlığı kullanın.", nameof(request));
         }
 
+        string? fileName = null;
+        if (request.FileName is not null)
+        {
+            // Dizin bileşeni / ".." / boş ad sessizce kırpılmaz, açıkça reddedilir; kalan geçersiz karakterler temizlenir.
+            var trimmed = request.FileName.Trim();
+            if (trimmed.Length == 0 || trimmed.AsSpan().IndexOfAny('/', '\\') >= 0 || trimmed.Trim('.').Length == 0)
+            {
+                throw new ArgumentException("Dosya adı boş olamaz ve yol ayırıcı ya da '..' içeremez.", nameof(request));
+            }
+
+            fileName = FilenameSanitizer.Sanitize(trimmed);
+            if (Directory.Exists(Path.Combine(Path.GetFullPath(request.TargetFolder), fileName)))
+            {
+                // Motor adı klasör sayıp dosyayı o alt klasöre sunucu adıyla koyardı.
+                throw new ArgumentException("Bu adda bir klasör var; başka bir dosya adı girin.", nameof(request));
+            }
+        }
+
         // Motora verilen URL her çalıştırmada aynı AbsoluteUri'dir (journal URL eşleşmesi ve (1) kaymasını önlemek için).
         var cleanUri = request.Uri;
         var folderFull = Path.GetFullPath(request.TargetFolder);
@@ -245,6 +263,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 Id = id,
                 Url = cleanUri,
                 TargetFolder = folderFull,
+                FileName = fileName,
                 State = request.StartImmediately ? DownloadState.Queued : DownloadState.Paused,
                 AddedAt = _time.GetUtcNow(),
                 Connections = request.Connections,

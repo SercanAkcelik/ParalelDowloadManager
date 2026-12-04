@@ -46,6 +46,9 @@ public sealed class AddDownloadRequest
 
     public int Connections { get; init; } = 8;
 
+    /// <summary>İsteğe bağlı dosya adı (dizin bileşeni içermez; <see cref="Storage.FilenameSanitizer"/> ile temizlenir). null → ad probe/başlıklardan seçilir.</summary>
+    public string? FileName { get; init; }
+
     public long? MaxBytesPerSecond { get; init; }
 
     /// <summary>Beklenen özet (bkz. <see cref="DownloadRequest.ExpectedHash"/>).</summary>
@@ -82,6 +85,9 @@ public sealed record DownloadItem
     public required Uri Url { get; init; }
 
     public required string TargetFolder { get; init; }
+
+    /// <summary>Kullanıcının istediği dosya adı (yoksa null; ad motor tarafından seçilir).</summary>
+    public string? FileName { get; init; }
 
     /// <summary>Motorun seçtiği nihai yol (<c>TargetSelected</c> anında yazılır); henüz seçilmediyse null.</summary>
     public string? FinalPath { get; init; }

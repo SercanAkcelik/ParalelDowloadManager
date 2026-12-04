@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using BoltFetch.Models;
+using BoltFetch.Storage;
 
 namespace BoltFetch.Queue;
 
@@ -151,6 +152,7 @@ public sealed partial class DownloadManager
                 Id = i.Id,
                 Url = i.Url.AbsoluteUri,
                 TargetFolder = i.TargetFolder,
+                FileName = i.FileName,
                 FinalPath = i.FinalPath,
                 TotalBytes = i.TotalBytes,
                 State = i.State,
@@ -239,6 +241,7 @@ public sealed partial class DownloadManager
                 Id = p.Id,
                 Url = url,
                 TargetFolder = p.TargetFolder,
+                FileName = string.IsNullOrWhiteSpace(p.FileName) ? null : FilenameSanitizer.Sanitize(p.FileName),
                 FinalPath = finalPath,
                 TotalBytes = p.TotalBytes,
                 State = p.State,

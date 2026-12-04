@@ -1,0 +1,17 @@
+using System.Windows;
+using BoltFetch.Desktop.ViewModels;
+
+namespace BoltFetch.Desktop;
+
+public partial class AddUrlWindow : Window
+{
+    public AddUrlWindow(AddUrlViewModel viewModel)
+    {
+        InitializeComponent();
+        MaxHeight = SystemParameters.WorkArea.Height;
+        Width = Math.Min(640, SystemParameters.WorkArea.Width * 0.9);
+        DataContext = viewModel;
+        viewModel.CloseRequested += accepted => DialogResult = accepted;
+        Loaded += (_, _) => UrlBox.Focus();
+    }
+}

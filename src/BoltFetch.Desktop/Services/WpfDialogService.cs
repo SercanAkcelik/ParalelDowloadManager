@@ -1,0 +1,42 @@
+using System.IO;
+using System.Windows;
+using BoltFetch.Desktop.ViewModels;
+using BoltFetch.Queue;
+using Microsoft.Win32;
+
+namespace BoltFetch.Desktop.Services;
+
+/// <summary>WPF iletişim kutuları ve pencereleri.</summary>
+public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IDialogService
+{
+    private static Window? Owner => Application.Current?.MainWindow;
+
+    public IReadOnlyList<AddDownloadRequest>? ShowAddUrl()
+    {
+        using var vm = mainViewModel().CreateAddUrlViewModel();
+        var window = new AddUrlWindow(vm) { Owner = Owner };
+        return window.ShowDialog() == true ? vm.Result : null;
+    }
+
+    public bool Confirm(string title, string message) =>
+        Show(title, message, MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+
+    public void ShowMessage(string title, string message) =>
+        Show(title, message, MessageBoxButton.OK, MessageBoxImage.Information);
+
+    public string? PickFolder(string? initial)
+    {
+        var dialog = new OpenFolderDialog { Title = "Hedef klasörü seçin" };
+        if (!string.IsNullOrWhiteSpace(initial) && Directory.Exists(initial))
+        {
+            dialog.InitialDirectory = initial;
+        }
+
+        return dialog.ShowDialog(Owner) == true ? dialog.FolderName : null;
+    }
+
+    private static MessageBoxResult Show(string title, string message, MessageBoxButton buttons, MessageBoxImage image) =>
+        Owner is { } owner
+            ? MessageBox.Show(owner, message, title, buttons, image)
+            : MessageBox.Show(message, title, buttons, image);
+}
