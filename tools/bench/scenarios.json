@@ -1,0 +1,19 @@
+{
+  "note": "Hizlar bayt/sn (ondalik: 1 MB = 1.000.000). size bayt. maxMode: '429' (ucustaki istek > N) | 'reject' (acik TCP > N). slowEvery/dropEvery: baglanti acilis sirasi k'nin kati olan baglantilar.",
+  "scenarios": [
+    { "name": "big1g",      "size": 1073741824 },
+    { "name": "perconn2m",  "size": 104857600, "perConnBps": 2000000 },
+    { "name": "lat150",     "size": 104857600, "latencyMs": 150, "perConnBps": 4000000 },
+    { "name": "slow1of3",   "size": 33554432,  "slowEvery": 3, "slowBps": 128000 },
+    { "name": "max2",       "size": 52428800,  "maxConcurrent": 2, "maxMode": "reject" },
+    { "name": "drop2m",     "size": 52428800,  "dropEvery": 2, "dropAfterBytes": 2097152 },
+    { "name": "tiny",       "size": 262144 },
+    { "name": "gofile5",    "size": 104857600, "maxConcurrent": 5, "maxMode": "429", "perConnBps": 2500000 },
+    { "name": "fast32",     "size": 536870912, "perConnBps": 10000000, "maxConcurrent": 32, "maxMode": "429" },
+    { "name": "norange",    "size": 104857600, "range": false, "perConnBps": 4000000 },
+    { "name": "line100",    "size": 104857600, "totalBps": 12500000 },
+    { "name": "signed",     "size": 104857600, "perConnBps": 2000000, "signedTtlSeconds": 5 },
+    { "name": "max5reject", "size": 104857600, "maxConcurrent": 5, "maxMode": "reject" },
+    { "name": "pause",      "size": 104857600, "perConnBps": 2000000 }
+  ]
+}
