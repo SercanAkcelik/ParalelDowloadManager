@@ -38,11 +38,11 @@ değilse `C:\Program Files (x86)\Microsoft Visual Studio\Installer` dizinini PAT
 
 ## Masaüstü uygulaması (Windows)
 
-Masaüstü uygulaması aynı indirme çekirdeğini WPF arayüzüyle sunar. Tek bir `BoltFetch.exe` olarak yayımlanır ve aynı anda yalnız bir örnek çalışır.
+Masaüstü uygulaması aynı indirme çekirdeğini WPF arayüzüyle sunar. `BoltFetch.exe` ve tarayıcı entegrasyonu için yanındaki `BoltFetch.NativeHost.exe` olarak yayımlanır; aynı anda yalnız bir uygulama örneği çalışır.
 
 ### Kurulum
 
-`BoltFetch.exe` tek dosyadır (self-contained; .NET kurulumu gerekmez, yaklaşık 62 MB). Üretmek için depo kökünde PowerShell ile `.\build\publish.ps1` çalıştırın.
+`BoltFetch.exe` self-contained'dir (.NET kurulumu gerekmez, yaklaşık 62 MB); tarayıcı entegrasyonu için yanındaki küçük `BoltFetch.NativeHost.exe` (Native AOT) ile birlikte aynı klasörde kalmalıdır. Üretmek için depo kökünde PowerShell ile `.\build\publish.ps1` çalıştırın.
 
 Çıktılar `publish\` altına yazılır: masaüstü `publish\desktop\BoltFetch.exe`, CLI (Native AOT) `publish\cli\boltfetch.exe`.
 
@@ -106,7 +106,42 @@ Uygulamayı kapatın, ardından:
    Remove-Item -Recurse -Force "$env:LOCALAPPDATA\BoltFetch"
    ```
 
-3. `BoltFetch.exe` dosyasını silin.
+3. Tarayıcı entegrasyonunu kaydettiyseniz kaldırın (aşağıdaki "Tarayıcı entegrasyonu" > Kaldırma) ve Chrome/Edge'den uzantıyı silin.
+
+4. `BoltFetch.exe` ve `BoltFetch.NativeHost.exe` dosyalarını silin.
+
+## Tarayıcı entegrasyonu (Chrome/Edge)
+
+`extension/` klasöründeki Manifest V3 uzantısı, tarayıcıdaki bağlantıları ve indirmeleri BoltFetch'e gönderir. Mağazada yayımlanmaz; paketlenmemiş uzantı olarak yüklenir.
+
+### Kurulum
+
+1. Tarayıcı ile BoltFetch'in konuşabilmesi için kaydı yapın: `BoltFetch.exe --register-browser` çalıştırın ya da BoltFetch'te Ayarlar > Tarayıcı entegrasyonu > Kaydet'e basın. Yönetici hakkı gerekmez (yalnız HKCU).
+2. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasını açın, Geliştirici modu'nu açın, "Paketlenmemiş öğe yükle" ile depodaki `extension` klasörünü seçin.
+3. Uzantı kimliği `ifbafkhbhlfifffhpiihnnfaocgadlfc` olarak görünmelidir (sabittir; BoltFetch yalnız bu kimliğe izin verir). Farklıysa uzantı BoltFetch'e bağlanamaz.
+
+### Kullanım
+
+- **Bağlam menüsü:** bağlantı, resim, video ya da ses üzerinde sağ tık > "BoltFetch ile indir". BoltFetch kapalıysa otomatik açılır. Yalnız http/https adresleri desteklenir (blob:, data:, file: yok sayılır ve simgede "!" rozeti çıkar).
+- **Otomatik yakalama:** varsayılan kapalıdır. Uzantı simgesine tıklayıp açın; listedeki uzantılara uyan ve en küçük boyutu aşan tarayıcı indirmeleri duraklatılır, BoltFetch'e verilir ve tarayıcıdaki kopyası iptal edilir. BoltFetch'e ulaşılamazsa ya da istek reddedilirse tarayıcı indirmesi kaldığı yerden sürer.
+- **Hatalar:** uzantı simgesinde "!" rozeti çıkar; simgenin üzerine gelince ya da açılır pencerede hata metni görünür.
+
+### Ayarlar (uzantı açılır penceresi)
+
+- Otomatik yakalama (aç/kapa), yakalanacak uzantı listesi ve en küçük boyut (varsayılan 1 MB; boyutu bilinmeyen indirmelerde yalnız uzantıya bakılır).
+- "Sormadan başlat": kapalıyken BoltFetch'in "URL ekle" penceresi açılır, açıkken indirme doğrudan kuyruğa girip başlar.
+- "Cookie'leri aktar": varsayılan kapalı.
+
+### Güvenlik notları
+
+- Cookie varsayılan olarak aktarılmaz. Açılırsa tarayıcı tüm sitelere erişim izni ister; yalnız indirilen adresin cookie'leri ve Referer gönderilir. Seçeneği kapatınca izin geri alınır.
+- BoltFetch kuyruğa kaydedilen cookie/başlıkları DPAPI ile şifreler; arayüzde ve günlüklerde gösterilmez. Çapraz köken yönlendirmede cookie düşer.
+- Native host yalnız bu uzantı kimliğine açıktır; mesaj boyutu sınırlıdır ve doğrulanır. Cookie/URL değerleri tarayıcı konsoluna yazılmaz.
+
+### Kaldırma
+
+- `BoltFetch.exe --unregister-browser` (ya da Ayarlar > Tarayıcı entegrasyonu > Kaldır) kaydı siler. Elle: `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.boltfetch.host` ve `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.boltfetch.host` anahtarlarını ve `%LOCALAPPDATA%\BoltFetch\native-host\com.boltfetch.host.json` dosyasını silin.
+- Uzantıyı `chrome://extensions` / `edge://extensions` sayfasından kaldırın.
 
 ## Kullanım
 
@@ -210,7 +245,7 @@ Hata mesajları tek satır Türkçe özet (+ gerekirse "İpucu") şeklindedir; y
 - `benchmark` yalnızca PATH'te bulunan `aria2c` ve `curl` ile çalışır; hiçbir şey kurmaz.
 - Masaüstü uygulaması yalnız Windows için.
 - Hetzner gibi IP başına istek sınırı koyan sunucularda yüksek bağlantı sayısı 429'a takılabilir; CLI'de `-c 1`, masaüstünde ayarlardan düşük bağlantı sayısı önerilir. <!-- 12b: 429 -->
-- Masaüstünde tarayıcı yakalama yok (Faz 13, opsiyonel).
+- Tarayıcı entegrasyonu yalnız Chrome/Edge (Windows); mağaza sürümü yok, uzantı paketlenmemiş yüklenir. Firefox desteklenmez.
 
 ## Lisans
 

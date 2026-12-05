@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>BoltFetch</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>BoltFetch</h1>
+  <div id="error" class="error" hidden></div>
+
+  <label class="row">
+    <input type="checkbox" id="autoCapture">
+    <span>Tarayıcı indirmelerini otomatik yakala</span>
+  </label>
+  <p class="hint">Varsayılan kapalıdır. Açıkken aşağıdaki listeye uyan indirmeler BoltFetch'e devredilir; BoltFetch'e ulaşılamazsa tarayıcı indirmesi normal sürer.</p>
+
+  <label class="field">
+    <span>Yakalanacak uzantılar (virgülle ayırın)</span>
+    <textarea id="extensions" rows="3" spellcheck="false"></textarea>
+  </label>
+
+  <label class="field">
+    <span>En küçük boyut (MB)</span>
+    <input type="number" id="minSizeMb" min="0" step="1">
+  </label>
+  <p class="hint">Boyutu bilinmeyen indirmelerde yalnız uzantıya bakılır.</p>
+
+  <label class="row">
+    <input type="checkbox" id="autoStart">
+    <span>Sormadan başlat</span>
+  </label>
+  <p class="hint">Kapalıyken BoltFetch'in "URL ekle" penceresi açılır.</p>
+
+  <label class="row">
+    <input type="checkbox" id="sendCookies">
+    <span>Cookie'leri aktar</span>
+  </label>
+  <p class="hint warn">Varsayılan kapalıdır. Açılırsa yalnız indirilen adresin cookie'leri ve Referer BoltFetch'e gönderilir; tarayıcı tüm sitelere erişim izni ister. Cookie'ler oturum bilgisi içerebilir.</p>
+
+  <p class="status" id="status">BoltFetch bağlantısı ilk indirme isteğinde denenir.</p>
+
+  <script src="settings.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

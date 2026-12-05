@@ -20,7 +20,7 @@ Her fazın genel kabul şartı: `dotnet build -warnaserror` temiz, `dotnet test`
 | 10 | Ayrıntı paneli, ayarlar, hata eşleme | ✅ Onaylandı (`1452623`) |
 | 11 | Windows entegrasyonu: tek örnek, tepsi, pano, `--add` | ✅ Onaylandı (11a `feb17f1`, 11b `ce91e87`) |
 | 12 | Paketleme ve uçtan uca arayüz kontrolü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README) | ✅ Onaylandı (12a `2a25d83`, 12b `d302682`, 12c `7495af3`) |
-| 13 | Tarayıcı yakalama: uzantı + native messaging (13a host + protokol + kayıt, 13b uzantı + README) | 🔨 13a ✅, 13b uygulamada |
+| 13 | Tarayıcı yakalama: uzantı + native messaging (13a host + protokol + kayıt, 13b uzantı + README) | ✅ Onaylandı (13a `d0bc5ac`, 13b bu commit) |
 
 Durum değerleri: ⏳ Bekliyor · 🔨 Uygulamada · 🔍 İncelemede · ✅ Onaylandı (commit hash ile)
 
@@ -143,13 +143,14 @@ Kararlar (2026-12-05, Opus varsayılanları; kullanıcı değiştirebilir):
 - **Kabul:** build `-warnaserror` 0 uyarı, tüm testler yeşil (≥526 + yeni), `publish.ps1` 0 uyarı. Otomatik uçtan uca: host'u Chrome gibi çağır (`BoltFetch.NativeHost.exe chrome-extension://<ID>/ --parent-window=0`, stdin'e çerçeveli mesaj, yanıtı oku) → (a) uygulama açık, `start=true`, yerel sunucu: öğe tamamlanır; (b) uygulama kapalı: host başlatır, öğe cookie+referer ile gelir; (c) aşırı uzunluk, ftp URL, CRLF cookie, yanlış origin: hata yanıtı, host çıkar, uygulama etkilenmez; `queue.json`'da test cookie değeri düz metin olarak yok. Test sonrası temizlik: NativeMessagingHosts anahtarları + manifest, Run değeri, `%LOCALAPPDATA%\BoltFetch`.
 - (13a sonuçları, 2026-12-05; 1 revize turu) 613/613 test, build/publish 0 uyarı. Uzantı ID `ifbafkhbhlfifffhpiihnnfaocgadlfc` (`BrowserExtension.PublicKeyBase64`). Host `BoltFetch.NativeHost.exe` AOT 2,85 MB. Uçtan uca (yayınlanmış exe, gerçek HKCU): kayıt/kaldırma idempotent ✅ · (a) açık uygulama start=true ✅ · (b) kapalı uygulama → host `--minimized` başlattı, cookie+referer sunucuya ulaştı, host çıkınca uygulama yaşadı, queue.json'da düz metin cookie yok ✅ · (c) yanlış origin/ftp/CRLF/aşırı uzunluk/0/bozuk JSON/pipe'ta taşan cookie → `ok:false`, değersiz mesaj ✅. Revize: pipe taşmasında yanıtsız çökme, Ekle penceresinde köken karşılaştırması şema+host+port, cookie yalnız 0x20–0x7E, fileName `:<>|?*"` red, start=false'ta tarayıcı dosya adı korunur. Eklenen: `--register-browser --silent`. Doğrulanmadı (kontrol listesine): Ayarlar Kaydet/Kaldır düğmeleri, Ekle penceresinde köken değişince cookie düşmesi (birim testli). Bilinen: Ekle penceresinin probe'u cookie göndermez (oturum gerektiren URL'de ad/boyut gelmeyebilir).
 
-### Faz 13b — Uzantı (MV3) + README ⏳
+### Faz 13b — Uzantı (MV3) + README ✅
 - `extension/` klasörü: `manifest.json` (MV3, `key`, izinler: `contextMenus`, `downloads`, `nativeMessaging`, `storage`, `cookies` + `host_permissions` yalnız cookie seçeneği için — gerekirse `optional_host_permissions` ile çalışma anında istenir), servis çalışanı, açılır pencere.
 - Bağlam menüsü (link/image/video/audio) → `sendNativeMessage`; hata olursa bildirim/rozet.
 - Otomatik yakalama (açıksa): `downloads.onCreated` → yalnız http/https, uzantı listesi + boyut eşiği uyarsa tarayıcı indirmesini duraklat → host'a gönder → `ok:true` ise iptal + sil; değilse devam ettir (tarayıcı indirmesi bozulmaz).
 - Cookie seçeneği açıksa yalnız o URL'nin cookie'leri + Referer; kapalıysa hiçbiri. Konsola cookie/başlık yazılmaz.
 - README: kurulum (paketlenmemiş yükle, `--register-browser`), kaldırma, güvenlik notları; `docs/kontrol-listesi.md`'ye Faz 13 tarayıcı maddeleri (gerçek Chrome/Edge'de bağlam menüsü, otomatik yakalama, cookie'li indirme, tarayıcının başlattığı BoltFetch'in host çıkınca yaşaması).
 - **Kabul:** uzantı JS'i için basit statik denetim (manifest geçerli JSON, `key`'den ID == Core sabiti testi); 13a testleri yeşil; diff incelemesi.
+- (13b sonuçları, 2026-12-05) `extension/` (MV3, düz JS, `importScripts`; `host_permissions` yok, cookie için `optional_host_permissions` popup'ta kullanıcı tıklamasıyla istenir). Bağlam menüsü + otomatik yakalama (pause → host → ok: cancel+erase, değilse resume; pause edilemezse dokunulmaz). 618/618 test (5 statik uzantı testi + `node --check`), 0 uyarı. README tarayıcı bölümü, `docs/kontrol-listesi.md` Faz 13 maddeleri (9). Bilinen: native mesaj 20 sn zaman aşımında resume edilir — BoltFetch o arada kabul ettiyse indirme iki kez olabilir; `minimum_chrome_version` 110 tahmini. Gerçek tarayıcı denemesi kullanıcı listesinde.
 
 ---
 
@@ -219,3 +220,4 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - **Kaldığı yer (2026-12-04):** Faz 12 alt adımlara bölündü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README). **Sıradaki: 12a** → `uygulayici`.
 - **Kaldığı yer (2026-12-04):** Faz 12a onaylandı ✅ (`2a25d83`). 5 saatlik kullanım %90'a geldiği için durduruldu. **Kalan:** 12b (yayınlanmış exe ile otomatik uçtan uca + gerçek sunucular + küçük düzeltmeler, eski exe adı) → `uygulayici`; ardından 12c (ekran kontrolleri: %150/%175, gerçek fareyle sürükle-bırak, balon/Bildirim Merkezi, menü kapanması, Explorer yeniden başlatma, Run ile oturum açılışı, tepsi simgesi; kullanıcı kontrol listesi; README arayüz bölümü). Push yapılmadı.
 - **Kaldığı yer (2026-12-05):** Faz 1–12 tamam ✅ (12a `2a25d83`, 12b `d302682`, 12c `7495af3`). Faz 13 opsiyonel, karar kullanıcıda. Açık: aria2c benchmark + elle kontrol listesi (`docs/kontrol-listesi.md`); Sonraya: Hetzner'de CLI varsayılanı `-c 8` ile 429 (Faz 12b notu). Push yapılmadı.
+- **Kaldığı yer (2026-12-05):** Faz 13 tamam ✅ (13a `d0bc5ac`, 13b). Proje tamam; açık: elle kontrol listesi (`docs/kontrol-listesi.md`, Faz 13 tarayıcı maddeleri dahil), aria2c benchmark, Hetzner 429 (Sonraya). Push yapılmadı.

@@ -1,0 +1,254 @@
+// BoltFetch MV3 servis çalışanı. Cookie/referer/URL değerleri loglanmaz; hatada yalnız genel mesaj.
+"use strict";
+
+importScripts("settings.js");
+
+var MENU_ID = "boltfetch-download";
+var SEND_TIMEOUT_MS = 20000;
+var MAX_COOKIE_LENGTH = 32 * 1024;
+var MAX_REFERER_LENGTH = 8 * 1024;
+var MAX_URL_LENGTH = 8 * 1024;
+var MAX_FILENAME_LENGTH = 255;
+
+function isHttpUrl(text) {
+  if (typeof text !== "string" || text.length === 0 || text.length > MAX_URL_LENGTH) {
+    return false;
+  }
+  try {
+    var u = new URL(text);
+    return (u.protocol === "http:" || u.protocol === "https:") && u.username === "" && u.password === "";
+  } catch (e) {
+    return false;
+  }
+}
+
+function showError(message) {
+  chrome.action.setBadgeBackgroundColor({ color: "#C62828" });
+  chrome.action.setBadgeText({ text: "!" });
+  chrome.action.setTitle({ title: "BoltFetch: " + message });
+  chrome.storage.local.set({ lastError: message });
+}
+
+function clearError() {
+  chrome.action.setBadgeText({ text: "" });
+  chrome.action.setTitle({ title: "BoltFetch" });
+  chrome.storage.local.remove("lastError");
+}
+
+function describeError(err) {
+  var raw = err && err.message ? String(err.message) : "";
+  if (/not found/i.test(raw)) {
+    return "BoltFetch ana bilgisayar uygulaması bulunamadı. BoltFetch'te Ayarlar > Tarayıcı entegrasyonu > Kaydet'i kullanın.";
+  }
+  if (/forbidden|not allowed/i.test(raw)) {
+    return "BoltFetch bu uzantıya izin vermiyor (uzantı kimliği eşleşmiyor).";
+  }
+  if (raw === "timeout") {
+    return "BoltFetch yanıt vermedi.";
+  }
+  return "BoltFetch'e ulaşılamadı.";
+}
+
+// Yanıt biçimi: { ok, error? }. Dönüş: { ok:true } ya da { ok:false, error:"genel mesaj" }.
+function sendToHost(message) {
+  var timer;
+  var timeout = new Promise(function (resolve) {
+    timer = setTimeout(function () { resolve({ ok: false, error: "BoltFetch yanıt vermedi." }); }, SEND_TIMEOUT_MS);
+  });
+  var call = new Promise(function (resolve) {
+    try {
+      chrome.runtime.sendNativeMessage(BOLTFETCH_HOST, message).then(function (resp) {
+        if (resp && resp.ok === true) {
+          resolve({ ok: true });
+        } else {
+          resolve({ ok: false, error: resp && typeof resp.error === "string" && resp.error ? "BoltFetch: " + resp.error : "BoltFetch isteği kabul etmedi." });
+        }
+      }, function (err) {
+        resolve({ ok: false, error: describeError(err) });
+      });
+    } catch (e) {
+      resolve({ ok: false, error: describeError(e) });
+    }
+  });
+  return Promise.race([call, timeout]).then(function (r) {
+    clearTimeout(timer);
+    return r;
+  });
+}
+
+function isPlainCookieHeader(text) {
+  return text.length > 0 && text.length <= MAX_COOKIE_LENGTH && /^[\x20-\x7E]*$/.test(text);
+}
+
+// Cookie seçeneği açık ve izin varsa: { cookie?, referer? }; aksi halde ikisi de yok.
+async function buildCredentials(settings, url, referer) {
+  var result = {};
+  if (!settings.sendCookies) {
+    return result;
+  }
+  var origin;
+  try {
+    origin = new URL(url).origin + "/*";
+  } catch (e) {
+    return result;
+  }
+  var granted = false;
+  try {
+    granted = await chrome.permissions.contains({ origins: [origin] });
+  } catch (e) {
+    granted = false;
+  }
+  if (!granted) {
+    return result;
+  }
+  try {
+    var cookies = await chrome.cookies.getAll({ url: url });
+    var header = cookies.map(function (c) { return c.name + "=" + c.value; }).join("; ");
+    if (isPlainCookieHeader(header)) {
+      result.cookie = header;
+    }
+  } catch (e) {
+    // cookie alınamadı: gönderilmez
+  }
+  if (isHttpUrl(referer) && referer.length <= MAX_REFERER_LENGTH) {
+    result.referer = referer;
+  }
+  return result;
+}
+
+function baseName(path) {
+  var parts = String(path || "").split(/[\\/]/);
+  return parts[parts.length - 1] || "";
+}
+
+function isValidFileName(name) {
+  var t = name.trim();
+  return t.length > 0 && t.length <= MAX_FILENAME_LENGTH
+    && t.replace(/\./g, "").length > 0
+    && !/[\x00-\x1F\x7F-\x9F:<>|?*"\/\\]/.test(t);
+}
+
+async function sendDownload(url, referer, fileName, settings) {
+  var msg = { v: 1, url: url, start: !!settings.autoStart };
+  var creds = await buildCredentials(settings, url, referer);
+  if (creds.cookie) { msg.cookie = creds.cookie; }
+  if (creds.referer) { msg.referer = creds.referer; }
+  if (fileName && isValidFileName(fileName)) { msg.fileName = fileName.trim(); }
+  return sendToHost(msg);
+}
+
+// ---- Bağlam menüsü ----
+
+function createMenu() {
+  chrome.contextMenus.removeAll(function () {
+    chrome.contextMenus.create({
+      id: MENU_ID,
+      title: "BoltFetch ile indir",
+      contexts: ["link", "image", "video", "audio"]
+    });
+  });
+}
+
+chrome.runtime.onInstalled.addListener(createMenu);
+chrome.runtime.onStartup.addListener(createMenu);
+
+chrome.contextMenus.onClicked.addListener(async function (info) {
+  if (info.menuItemId !== MENU_ID) {
+    return;
+  }
+  var url = info.linkUrl || info.srcUrl;
+  if (!isHttpUrl(url)) {
+    showError("Yalnız http/https bağlantıları indirilebilir.");
+    return;
+  }
+  try {
+    var settings = await loadSettings();
+    var result = await sendDownload(url, info.frameUrl || info.pageUrl, null, settings);
+    if (result.ok) {
+      clearError();
+    } else {
+      showError(result.error);
+    }
+  } catch (e) {
+    showError("BoltFetch'e gönderilemedi.");
+  }
+});
+
+// ---- Otomatik yakalama ----
+
+function extensionOf(path) {
+  var name = baseName(path);
+  var i = name.lastIndexOf(".");
+  return i > 0 && i < name.length - 1 ? name.substring(i + 1).toLowerCase() : "";
+}
+
+function urlPathExtension(url) {
+  try {
+    return extensionOf(decodeURIComponent(new URL(url).pathname));
+  } catch (e) {
+    return "";
+  }
+}
+
+function shouldCapture(item, settings) {
+  var exts = parseExtensions(settings.extensions);
+  if (exts.length === 0) {
+    return false;
+  }
+  var candidates = [urlPathExtension(item.finalUrl || ""), urlPathExtension(item.url || ""), extensionOf(item.filename || "")];
+  if (!candidates.some(function (e) { return e !== "" && exts.indexOf(e) >= 0; })) {
+    return false;
+  }
+  var size = item.totalBytes > 0 ? item.totalBytes : (item.fileSize > 0 ? item.fileSize : 0);
+  var minBytes = Math.max(0, Number(settings.minSizeMb) || 0) * 1024 * 1024;
+  if (size > 0 && size < minBytes) {
+    return false;
+  }
+  return true;
+}
+
+chrome.downloads.onCreated.addListener(async function (item) {
+  try {
+    if (item.byExtensionId || item.state !== "in_progress" || !isHttpUrl(item.url)) {
+      return;
+    }
+    var settings = await loadSettings();
+    if (!settings.autoCapture || !shouldCapture(item, settings)) {
+      return;
+    }
+    var paused = false;
+    try {
+      await chrome.downloads.pause(item.id);
+      paused = true;
+    } catch (e) {
+      paused = false;
+    }
+    if (!paused) {
+      return; // duraklatılamadı: tarayıcı indirmesine dokunma
+    }
+    var result = { ok: false, error: "BoltFetch'e gönderilemedi." };
+    try {
+      result = await sendDownload(item.url, item.referrer, baseName(item.filename), settings);
+    } catch (e) {
+      // result varsayılan hata
+    }
+    if (result.ok) {
+      clearError();
+      try {
+        await chrome.downloads.cancel(item.id);
+        await chrome.downloads.erase({ id: item.id });
+      } catch (e) {
+        // tarayıcı kaydı temizlenemedi; BoltFetch zaten aldı
+      }
+    } else {
+      showError(result.error);
+      try {
+        await chrome.downloads.resume(item.id);
+      } catch (e) {
+        // devam ettirilemedi
+      }
+    }
+  } catch (e) {
+    showError("Otomatik yakalama başarısız.");
+  }
+});

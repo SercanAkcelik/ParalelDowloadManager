@@ -38,6 +38,43 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
   - Nasıl: Uygulamayı kapatın; README'deki "Kaldırma" adımlarını uygulayın; ardından Run değerine ve `%LOCALAPPDATA%\BoltFetch` klasörüne bakın.
   - Beklenen: `BoltFetch` Run değeri ve `%LOCALAPPDATA%\BoltFetch` klasörü bulunmaz.
 
+## Faz 13 — tarayıcı
+
+- [ ] **Paketlenmemiş yükleme ve kimlik (Chrome ve Edge)**: Uzantı yüklenir, kimlik `ifbafkhbhlfifffhpiihnnfaocgadlfc` görünür.
+  - Nasıl: `BoltFetch.exe --register-browser` çalıştırın; `chrome://extensions` ve `edge://extensions` > Geliştirici modu > Paketlenmemiş öğe yükle > `extension` klasörü.
+  - Beklenen: Her iki tarayıcıda hatasız yüklenir ve kimlik eşleşir.
+
+- [ ] **Bağlam menüsü (bağlantı, resim, video, ses)**: "BoltFetch ile indir" dört türde de çıkar ve URL ile dolu BoltFetch Ekle penceresini açar.
+  - Nasıl: Bir bağlantıya, resme, video ve ses öğesine sağ tıklayın; seçin. blob: bir video üzerinde de deneyin.
+  - Beklenen: http/https öğelerde Ekle penceresi açılır; blob:/data: öğede simgede "!" rozeti çıkar.
+
+- [ ] **Uygulama kapalıyken bağlam menüsü**: BoltFetch açılır; tarayıcı ya da host kapanınca BoltFetch yaşamaya devam eder (job nesnesi).
+  - Nasıl: BoltFetch'i kapatın; menüden bir bağlantı gönderin; Ekle penceresi gelince tarayıcıyı kapatın.
+  - Beklenen: BoltFetch (tepside) açık kalır, pencere ve kuyruk bozulmaz.
+
+- [ ] **Otomatik yakalama**: Açıkken listedeki uzantılı, eşiği aşan indirmeler BoltFetch'e geçer; kapalıyken tarayıcı indirir.
+  - Nasıl: Açılır pencerede açın; bir `.zip` (>1 MB), küçük bir `.zip` (<1 MB) ve uzantı listesinde olmayan bir dosya indirin; sonra kapatıp tekrar deneyin. Eşiği değiştirip deneyin.
+  - Beklenen: Uyan indirme BoltFetch'te görünür ve tarayıcıdaki kayıt silinir; uymayanlar ve kapalıyken tüm indirmeler tarayıcıda sürer.
+
+- [ ] **BoltFetch ulaşılamazken tarayıcı indirmesi**: Kayıt yokken (`--unregister-browser`) ya da BoltFetch kurulu değilken otomatik yakalama açıkken indirme tarayıcıda devam eder.
+  - Beklenen: İndirme kısa bir duraklamadan sonra tamamlanır; simgede "!" rozeti çıkar.
+
+- [ ] **Cookie seçeneği**: Açılırken izin istemi gelir; oturum gerektiren bir indirme çalışır; kapatınca izin geri alınır.
+  - Nasıl: Açılır pencerede "Cookie'leri aktar"ı açın, izni verin; giriş gerektiren bir sitede dosyaya sağ tık > BoltFetch ile indir.
+  - Beklenen: İndirme oturumla başarılı olur; seçenek kapalıyken aynı indirme oturum açılmadığı için başarısız olur.
+
+- [ ] **Ayarlar > Tarayıcı entegrasyonu**: Kaydet/Kaldır düğmeleri çalışır, durum metni güncellenir.
+  - Nasıl: Ayarlar'da Kaydet'e, sonra Kaldır'a basın; registry anahtarlarına bakın.
+  - Beklenen: Durum metni "kayıtlı"/"kayıtlı değil" olarak değişir; iki HKCU anahtarı ve manifest dosyası eklenip silinir.
+
+- [ ] **Ekle penceresinde köken değişimi (isteğe bağlı)**: Cookie'li gelen istekte URL başka bir kökene değiştirilince cookie gitmez.
+  - Nasıl: "Sormadan başlat" kapalı, cookie açık; menüden gönderin, Ekle penceresinde URL'yi başka bir siteye çevirip ekleyin; sunucu logunda Cookie başlığına bakın.
+  - Beklenen: Yeni siteye Cookie/Referer gitmez.
+
+- [ ] **`--unregister-browser` sonrası**: Uzantı "host bulunamadı" hatası gösterir.
+  - Nasıl: `BoltFetch.exe --unregister-browser`; tarayıcıyı yeniden başlatıp menüden bir indirme gönderin.
+  - Beklenen: Simgede "!" rozeti ve BoltFetch ana bilgisayar uygulamasının bulunamadığını söyleyen mesaj.
+
 ## Bilinen gözlemler
 
 - `--add` ve `--start` olmadan çalıştırıldığında URL ekle diyalogu açılır.
