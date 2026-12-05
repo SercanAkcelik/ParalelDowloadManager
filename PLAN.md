@@ -20,7 +20,7 @@ Her fazın genel kabul şartı: `dotnet build -warnaserror` temiz, `dotnet test`
 | 10 | Ayrıntı paneli, ayarlar, hata eşleme | ✅ Onaylandı (`1452623`) |
 | 11 | Windows entegrasyonu: tek örnek, tepsi, pano, `--add` | ✅ Onaylandı (11a `feb17f1`, 11b `ce91e87`) |
 | 12 | Paketleme ve uçtan uca arayüz kontrolü (12a paketleme, 12b otomatik uçtan uca, 12c ekran + README) | ✅ Onaylandı (12a `2a25d83`, 12b `d302682`, 12c `7495af3`) |
-| 13 | (Opsiyonel, ayrı karar) Tarayıcı yakalama: uzantı + native messaging | ⏳ Karar bekliyor |
+| 13 | Tarayıcı yakalama: uzantı + native messaging (13a host + protokol + kayıt, 13b uzantı + README) | 🔨 13a uygulamada |
 
 Durum değerleri: ⏳ Bekliyor · 🔨 Uygulamada · 🔍 İncelemede · ✅ Onaylandı (commit hash ile)
 
@@ -122,7 +122,33 @@ Ayrıntı: PLAN-ARSIV.md.
   - README: "Masaüstü uygulaması (Windows)" bölümü (kurulum, ekran görüntüsü, kullanım, komut satırı, ayarlar, dosya konumları, kaldırma) + Sınırlamalar. Temizlik: Run değeri yok, `%LOCALAPPDATA%\BoltFetch` yok, test indirmeleri silindi.
 
 ## Faz 13 — (Opsiyonel) Tarayıcı yakalama
-- Chrome/Edge MV3 uzantısı + native messaging host (Faz 11'deki pipe'a iletir). Ayrı karar: kapsam, mağaza yayını, güvenlik (hangi sitelerin cookie'si aktarılır). Faz 12 sonrası ayrıca planlanır.
+Kararlar (2026-12-05, Opus varsayılanları; kullanıcı değiştirebilir):
+- **Hedef:** Chrome + Edge, Manifest V3. Mağaza yok; "paketlenmemiş uzantı yükle" ile kurulur (README). Uzantı ID'si sabit: `manifest.json` `key` (yalnız açık anahtar; özel anahtar saklanmaz/commit edilmez). Host yalnız bu ID'ye açık (`allowed_origins`).
+- **Host biçimi: ayrı küçük konsol exe** `BoltFetch.NativeHost.exe` (Native AOT, Core'a başvurur), `publish\desktop`'ta `BoltFetch.exe`'nin yanında. Neden: manifest `path` argüman taşıyamaz (Chrome host'u `path chrome-extension://ID/ --parent-window=N` ile başlatır → `--native-host` bayrağı hiç gelmez); WinExe/WPF açılış maliyeti ve stdout kirlenmesi riski; küçük saldırı yüzeyi. README'deki "tek exe" → iki dosya.
+- **Uygulama kapalıysa:** host `BoltFetch.exe --minimized`'ı başlatır (cookie/referer komut satırına **yazılmaz** — aynı kullanıcının süreçleri argv'yi okuyabilir), ~10 sn içinde pipe'a yeniden bağlanıp tam mesajı pipe'tan gönderir. Başlatma önce `CREATE_BREAKAWAY_FROM_JOB` ile denenir (tarayıcı host'u job nesnesinde çalıştırıyorsa çocuk süreç host'la ölmesin), reddedilirse normal başlatılır.
+- **Kayıt:** HKCU, yönetici gerekmez; varsayılan kayıtlı değil. Ayarlar'da düğme + `BoltFetch.exe --register-browser` / `--unregister-browser`.
+- **Kapsam (13b):** bağlam menüsü "BoltFetch ile indir" (bağlantı, resim, video, ses); otomatik yakalama varsayılan KAPALI (açılır pencerede aç/kapa, uzantı listesi, en küçük boyut varsayılan 1 MB). BoltFetch'e ulaşılamazsa tarayıcı indirmesi bozulmaz.
+- **Güvenlik:** cookie varsayılan AKTARILMAZ; açılır pencerede "cookie'leri aktar" (varsayılan kapalı) → yalnız indirilen URL'nin cookie'leri (`cookies.getAll({url})`) + Referer. Yalnız http/https. Mesaj boyutu sınırlı + doğrulanır. Cookie/başlık loglanmaz, hata mesajlarına değer yazılmaz. Kuyrukta sırlar DPAPI ile (mevcut `ProtectedSecrets`). `KeepHeadersOnRedirect=false` (çapraz köken yönlendirmede cookie düşer).
+
+### Faz 13a — Native host + pipe protokol eki + kayıt 🔨
+- **Core `NativeMessaging`:** çerçeve = 4 bayt little-endian uzunluk + UTF-8 JSON (ham `Console.OpenStandardInput/Output`; `Console.In/Out` yok). Gelen sınır 64 KiB; aşan/≤0 uzunlukta gövde okunmaz, hata yanıtı + çıkış. stdin EOF'ta temiz çıkış. İstek: `{ v:1, url, referer?, cookie?, fileName?, start }`. Yanıt her zaman `{ ok, error? }`; `ok:true` = öğe ilk örneğe kabul edildi (pipe `Accepted`).
+- **Doğrulama (ortak, pipe + host):** URL mevcut `UrlValidator` (yalnız http/https) ve ≤ 8 KiB; referer mutlak http/https URL, ≤ 8 KiB; cookie ≤ 32 KiB, CR/LF ve diğer denetim karakterleri yok; fileName mevcut sanitizer kuralları. Hata mesajları alan **değerlerini içermez**.
+- **Host süreci (`src/BoltFetch.NativeHost`):** ilk argüman tam olarak `chrome-extension://<ID>/` değilse red. Mesaj → `SingleInstancePipeClient` ile ilk örneğe; `NotListening` → `BoltFetch.exe --minimized` başlat (aynı klasör, `AppContext.BaseDirectory`), ~10 sn sınırlı yeniden deneme. Tek mesaj işle, yanıt yaz, çık. stdout'a yanıt dışında hiçbir şey yazılmaz; log yok.
+- **Pipe protokolü:** `WireMessage`'a isteğe bağlı `referer`, `cookie`, `fileName`; `MaxMessageBytes` 8 KiB → 64 KiB; sürüm 1 kalır (alanlar isteğe bağlı). Komut satırı `--add` yolu cookie/referer **ayarlayamaz** (yalnız pipe).
+- **Desktop:** `PendingAdd`/IPC ekleme yolu referer → `Headers`, cookie → `Cookie` (`AddDownloadRequest`, DPAPI ile kalıcı). `start=false` Ekle penceresinde kullanıcı URL'yi başka bir host'a değiştirirse cookie/referer düşer. Cookie arayüzde gösterilmez.
+- **Kayıt (Core, `StartupRegistration` gibi test edilebilir kayıt soyutlamasıyla):** manifest `%LOCALAPPDATA%\BoltFetch\native-host\com.boltfetch.host.json` (`name`, mutlak `path`, `"type":"stdio"`, `allowed_origins: ["chrome-extension://<ID>/"]` — sondaki `/` şart). `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.boltfetch.host` ve `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.boltfetch.host` varsayılan değeri → manifest yolu. Kaldırma iki anahtarı + manifesti siler, idempotent. `--register-browser`/`--unregister-browser` mutex/pipe/queue.json'a dokunmadan iş yapıp çıkar (çıkış kodu 0/hata ≠0). Ayarlar'da "Tarayıcı entegrasyonu: Kaydet / Kaldır" + durum.
+- **Sabit uzantı ID'si:** RSA anahtar çifti üret, açık anahtarın base64 DER'i Core sabiti (13b `manifest.json` `key`), özel anahtar atılır. ID = SHA-256(DER) ilk 32 hex, 0–f → a–p. Birim test: anahtardan hesaplanan ID == ID sabiti.
+- **Paketleme:** `build/publish.ps1` host'u (AOT) `publish\desktop`'a da koyar.
+- **Testler:** çerçeveleme (kısa/kesik/aşırı uzunluk/EOF), doğrulama (şema dışı, CRLF cookie, uzun alanlar, ftp/javascript URL), yanıt biçimi, pipe protokolünde yeni alanlar + sınır, `--add` ile cookie verilemediği, kayıt yolu (sahte kayıt deposuyla yazma/silme/idempotent, manifest içeriği), uzantı ID hesabı.
+- **Kabul:** build `-warnaserror` 0 uyarı, tüm testler yeşil (≥526 + yeni), `publish.ps1` 0 uyarı. Otomatik uçtan uca: host'u Chrome gibi çağır (`BoltFetch.NativeHost.exe chrome-extension://<ID>/ --parent-window=0`, stdin'e çerçeveli mesaj, yanıtı oku) → (a) uygulama açık, `start=true`, yerel sunucu: öğe tamamlanır; (b) uygulama kapalı: host başlatır, öğe cookie+referer ile gelir; (c) aşırı uzunluk, ftp URL, CRLF cookie, yanlış origin: hata yanıtı, host çıkar, uygulama etkilenmez; `queue.json`'da test cookie değeri düz metin olarak yok. Test sonrası temizlik: NativeMessagingHosts anahtarları + manifest, Run değeri, `%LOCALAPPDATA%\BoltFetch`.
+
+### Faz 13b — Uzantı (MV3) + README ⏳
+- `extension/` klasörü: `manifest.json` (MV3, `key`, izinler: `contextMenus`, `downloads`, `nativeMessaging`, `storage`, `cookies` + `host_permissions` yalnız cookie seçeneği için — gerekirse `optional_host_permissions` ile çalışma anında istenir), servis çalışanı, açılır pencere.
+- Bağlam menüsü (link/image/video/audio) → `sendNativeMessage`; hata olursa bildirim/rozet.
+- Otomatik yakalama (açıksa): `downloads.onCreated` → yalnız http/https, uzantı listesi + boyut eşiği uyarsa tarayıcı indirmesini duraklat → host'a gönder → `ok:true` ise iptal + sil; değilse devam ettir (tarayıcı indirmesi bozulmaz).
+- Cookie seçeneği açıksa yalnız o URL'nin cookie'leri + Referer; kapalıysa hiçbiri. Konsola cookie/başlık yazılmaz.
+- README: kurulum (paketlenmemiş yükle, `--register-browser`), kaldırma, güvenlik notları; `docs/kontrol-listesi.md`'ye Faz 13 tarayıcı maddeleri (gerçek Chrome/Edge'de bağlam menüsü, otomatik yakalama, cookie'li indirme, tarayıcının başlattığı BoltFetch'in host çıkınca yaşaması).
+- **Kabul:** uzantı JS'i için basit statik denetim (manifest geçerli JSON, `key`'den ID == Core sabiti testi); 13a testleri yeşil; diff incelemesi.
 
 ---
 
