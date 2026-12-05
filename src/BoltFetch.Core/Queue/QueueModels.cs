@@ -72,6 +72,30 @@ public sealed class AddDownloadRequest
 
     /// <summary>true (varsayılan): <see cref="DownloadState.Queued"/>; false: <see cref="DownloadState.Paused"/> olarak eklenir.</summary>
     public bool StartImmediately { get; init; } = true;
+
+    /// <summary>
+    /// Bu isteğin kopyası; yalnız başlıklar (ör. Referer) ve cookie değiştirilir. Tarayıcıdan gelen referer/cookie'yi
+    /// (kullanıcının Ekle penceresinde oluşturduğu) isteğe eklemek için; başka bir alan eklenirse burada da kopyalanmalı.
+    /// </summary>
+    public AddDownloadRequest WithSecrets(IReadOnlyList<KeyValuePair<string, string>> headers, string? cookie, string? fileName = null) =>
+        new()
+        {
+            Uri = Uri,
+            TargetFolder = TargetFolder,
+            Connections = Connections,
+            FileName = fileName ?? FileName,
+            MaxBytesPerSecond = MaxBytesPerSecond,
+            ExpectedHash = ExpectedHash,
+            Headers = headers,
+            Cookie = cookie,
+            Proxy = Proxy,
+            UserAgent = UserAgent,
+            HttpVersion = HttpVersion,
+            KeepHeadersOnRedirect = KeepHeadersOnRedirect,
+            ComputeHash = ComputeHash,
+            ForceResume = ForceResume,
+            StartImmediately = StartImmediately,
+        };
 }
 
 /// <summary>

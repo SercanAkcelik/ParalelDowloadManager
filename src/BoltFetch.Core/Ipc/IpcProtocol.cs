@@ -8,12 +8,12 @@ namespace BoltFetch.Ipc;
 public sealed class IpcProtocolException(string message) : Exception(message);
 
 /// <summary>
-/// Çerçeve: 4 bayt little-endian uzunluk + UTF-8 JSON gövde (sert sınır 8 KiB).
-/// Gövde: <c>{ "v": 1, "kind": "show" | "add", "url"?, "start" }</c>. Yanıt: 1 bayt (0 kabul, 1 red).
+/// Çerçeve: 4 bayt little-endian uzunluk + UTF-8 JSON gövde (sert sınır 64 KiB).
+/// Gövde: <c>{ "v": 1, "kind": "show" | "add", "url"?, "start", "referer"?, "cookie"?, "fileName"? }</c> (son üçü isteğe bağlı, yalnız tarayıcı yolundan). Yanıt: 1 bayt (0 kabul, 1 red).
 /// </summary>
 public static class IpcProtocol
 {
-    public const int MaxMessageBytes = 8 * 1024;
+    public const int MaxMessageBytes = 64 * 1024;
     public const int CurrentVersion = 1;
     public const byte Accepted = 0;
     public const byte Rejected = 1;
@@ -26,13 +26,22 @@ public static class IpcProtocol
         {
             CommandKind.Show => new WireMessage { V = CurrentVersion, Kind = "show" },
             CommandKind.Add when request.Url is not null =>
-                new WireMessage { V = CurrentVersion, Kind = "add", Url = request.Url.AbsoluteUri, Start = request.Start },
+                new WireMessage
+                {
+                    V = CurrentVersion,
+                    Kind = "add",
+                    Url = request.Url.AbsoluteUri,
+                    Start = request.Start,
+                    Referer = request.Capture?.Referer?.AbsoluteUri,
+                    Cookie = request.Capture?.Cookie,
+                    FileName = request.Capture?.FileName,
+                },
             _ => throw new ArgumentException("Yalnız Show veya URL'li Add gönderilebilir.", nameof(request)),
         };
         var body = JsonSerializer.SerializeToUtf8Bytes(wire, IpcJsonContext.Default.WireMessage);
         if (body.Length > MaxMessageBytes)
         {
-            throw new IpcProtocolException("Mesaj 8 KiB sınırını aşıyor.");
+            throw new IpcProtocolException("Mesaj 64 KiB sınırını aşıyor.");
         }
 
         var frame = new byte[4 + body.Length];
@@ -66,9 +75,9 @@ public static class IpcProtocol
         {
             wire = JsonSerializer.Deserialize(body, IpcJsonContext.Default.WireMessage);
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            throw new IpcProtocolException("Geçersiz JSON: " + ex.Message);
+            throw new IpcProtocolException("Geçersiz JSON."); // ex.Message girdiden parça içerebilir (cookie sızmasın)
         }
 
         if (wire is null)
@@ -91,7 +100,12 @@ public static class IpcProtocol
                     throw new IpcProtocolException(error);
                 }
 
-                return new CommandLineRequest(CommandKind.Add, uri, wire.Start);
+                if (!CaptureValidator.TryValidate(wire.Referer, wire.Cookie, wire.FileName, out var capture, out var captureError))
+                {
+                    throw new IpcProtocolException(captureError); // hata metni alan değerlerini içermez
+                }
+
+                return new CommandLineRequest(CommandKind.Add, uri, wire.Start, Capture: capture);
             default:
                 throw new IpcProtocolException("Bilinmeyen kind.");
         }
@@ -119,6 +133,12 @@ internal sealed class WireMessage
     public string? Url { get; set; }
 
     public bool Start { get; set; }
+
+    public string? Referer { get; set; }
+
+    public string? Cookie { get; set; }
+
+    public string? FileName { get; set; }
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

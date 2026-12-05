@@ -15,8 +15,9 @@ public enum CommandKind
 /// <summary>
 /// Komut satırından ya da pipe'tan gelen, doğrulanmış istek. Yalnız URL ve start taşır (klasör/ad yok).
 /// <see cref="Minimized"/> yalnız komut satırından (<c>--minimized</c>) gelir; pipe'a yazılmaz.
+/// <see cref="Capture"/> (referer/cookie/dosya adı) yalnız pipe'tan gelir; <see cref="Parse"/> onu asla doldurmaz.
 /// </summary>
-public sealed record CommandLineRequest(CommandKind Kind, Uri? Url = null, bool Start = false, string? Error = null, bool Minimized = false)
+public sealed record CommandLineRequest(CommandKind Kind, Uri? Url = null, bool Start = false, string? Error = null, bool Minimized = false, CaptureOptions? Capture = null)
 {
     public static CommandLineRequest Show { get; } = new(CommandKind.Show);
 

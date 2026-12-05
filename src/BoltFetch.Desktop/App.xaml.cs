@@ -23,7 +23,7 @@ public partial class App : Application
     private const int MaxPendingRequests = 32;
 
     /// <summary>İşlenmeyi bekleyen Ekle isteği (komut satırı/pipe tek URL; sürükle-bırak ve pano çok/tek URL; start=false → Ekle penceresi).</summary>
-    private sealed record PendingAdd(IReadOnlyList<Uri> Urls, bool Start);
+    private sealed record PendingAdd(IReadOnlyList<Uri> Urls, bool Start, CaptureOptions? Capture = null);
 
     private readonly Queue<PendingAdd> _pending = new();
     private int _outstanding; // kabul edilmiş ama henüz işlenmemiş istekler (sunucu + UI iş parçacığı)
@@ -47,6 +47,13 @@ public partial class App : Application
             args.Handled = true;
         };
         TaskScheduler.UnobservedTaskException += (_, args) => args.SetObserved();
+
+        // Tarayıcı kaydı: mutex/pipe/SettingsStore'a (queue.json'a) dokunmadan iş yapıp çıkar.
+        if (BrowserRegistration.TryParseCommand(e.Args, out var registerBrowser, out var silent))
+        {
+            Shutdown(RunBrowserRegistration(registerBrowser, silent));
+            return;
+        }
 
         // Tek örnek denetimi her şeyden önce: SettingsStore/DownloadManager kurulmadan, ikinci örnek queue.json'a dokunmaz.
         var request = CommandLineRequest.Parse(e.Args);
@@ -146,6 +153,20 @@ public partial class App : Application
         {
             window.Show();
         }
+    }
+
+    /// <summary><c>--register-browser</c>/<c>--unregister-browser</c>: 0 başarı, 6 hata. <paramref name="silent"/> sonuç kutusunu gizler.</summary>
+    private static int RunBrowserRegistration(bool register, bool silent)
+    {
+        var error = BrowserIntegration.CreateDefault().Run(register);
+        if (!silent)
+        {
+            MessageBox.Show(
+                error ?? (register ? "Tarayıcı entegrasyonu kaydedildi (Chrome ve Edge)." : "Tarayıcı entegrasyonu kaldırıldı."),
+                "BoltFetch", MessageBoxButton.OK, error is null ? MessageBoxImage.Information : MessageBoxImage.Error);
+        }
+
+        return error is null ? 0 : 6;
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -253,7 +274,7 @@ public partial class App : Application
         BringToFront();
         if (request is { Kind: CommandKind.Add, Url: { } url })
         {
-            _pending.Enqueue(new PendingAdd([url], request.Start)); // sayaç Pump'ta kuyruktan çıkarılınca düşer
+            _pending.Enqueue(new PendingAdd([url], request.Start, request.Capture)); // sayaç Pump'ta kuyruktan çıkarılınca düşer
             Pump();
         }
         else
@@ -300,12 +321,12 @@ public partial class App : Application
                 {
                     foreach (var url in request.Urls)
                     {
-                        _viewModel.AddAndStart(url);
+                        _viewModel.AddAndStart(url, request.Capture);
                     }
                 }
                 else if (request.Urls.Count == 1)
                 {
-                    _viewModel.OpenAddDialogFor(request.Urls[0]);
+                    _viewModel.OpenAddDialogFor(request.Urls[0], request.Capture);
                 }
                 else
                 {

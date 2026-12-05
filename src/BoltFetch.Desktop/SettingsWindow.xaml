@@ -5,6 +5,7 @@
         Icon="Assets/BoltFetch.ico" Title="Ayarlar" Width="620" SizeToContent="Height" MinWidth="420"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
         <Style TargetType="GroupBox">
             <Setter Property="Margin" Value="0,0,0,10" />
             <Setter Property="Padding" Value="8,6" />
@@ -162,6 +163,18 @@
                                   Content="Panoya kopyalanan bağlantıları yakala" />
                         <TextBlock Style="{StaticResource Hint}"
                                    Text="Yakalama açıkken yalnız tek bir http/https bağlantısı kopyalanınca eklemek için bildirim çıkar. Pano içeriği saklanmaz." />
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="Tarayıcı entegrasyonu (Chrome / Edge)" Visibility="{Binding HasBrowserIntegration, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                        <TextBlock Text="{Binding BrowserStatus, StringFormat=Durum: {0}}" Margin="0,2,0,6" />
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Kaydet" Padding="16,3" Margin="0,0,8,0" Command="{Binding RegisterBrowserCommand}" />
+                            <Button Content="Kaldır" Padding="16,3" Command="{Binding UnregisterBrowserCommand}" />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Hint}"
+                                   Text="Tarayıcı uzantısının BoltFetch ile konuşması için gerekir (yönetici gerekmez, yalnız bu kullanıcı). Uzantıyı ayrıca tarayıcıya yüklemeniz gerekir; ayrıntılar README'de." />
                     </StackPanel>
                 </GroupBox>
 

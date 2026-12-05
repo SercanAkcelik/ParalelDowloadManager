@@ -6,6 +6,7 @@ using System.Windows.Threading;
 using BoltFetch.Desktop.Services;
 using BoltFetch.Engine;
 using BoltFetch.Integration;
+using BoltFetch.Ipc;
 using BoltFetch.Queue;
 using BoltFetch.Settings;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -336,29 +337,47 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(IsInteractive))]
     private void AddUrl() => AddUrlCore(null);
 
-    private void AddUrlCore(string? initialUrl)
+    private void AddUrlCore(string? initialUrl, CaptureOptions? capture = null, Uri? captureOrigin = null)
     {
         if (_dialogs.ShowAddUrl(initialUrl) is not { Count: > 0 } requests)
         {
             return;
         }
 
+        if (capture is not null && captureOrigin is not null && (capture.Referer is not null || capture.Cookie is not null))
+        {
+            // Kullanıcı URL'yi başka bir köke (host/şema/port) değiştirdiyse tarayıcıdan gelen referer/cookie o isteğe EKLENMEZ (cookie başka siteye sızmasın).
+            // Tarayıcının dosya adı yalnız tek istekte ve Ekle penceresi ad vermediyse kullanılır.
+            requests =
+            [
+                .. requests.Select(r => CaptureOptions.IsSameOrigin(r.Uri, captureOrigin)
+                    ? r.WithSecrets(HeadersFor(capture), capture.Cookie, requests.Count == 1 && r.FileName is null ? capture.FileName : null)
+                    : r),
+            ];
+        }
+
         AddRequests(requests);
     }
 
-    /// <summary>Tek örnek IPC / <c>--add</c>: URL dolu Ekle penceresini açar (start=false).</summary>
-    public void OpenAddDialogFor(Uri url) => AddUrlCore(url.AbsoluteUri);
+    private static IReadOnlyList<KeyValuePair<string, string>> HeadersFor(CaptureOptions? capture) =>
+        capture?.Referer is { } referer ? [new("Referer", referer.AbsoluteUri)] : [];
+
+    /// <summary>Tek örnek IPC / <c>--add</c>: URL dolu Ekle penceresini açar (start=false). Tarayıcıdan geldiyse referer/cookie yalnız aynı köken (şema+host+port) için taşınır.</summary>
+    public void OpenAddDialogFor(Uri url, CaptureOptions? capture = null) => AddUrlCore(url.AbsoluteUri, capture, url);
 
     /// <summary>Sürükle-bırak: birden çok URL, Ekle penceresinin çok satırlı alanında (start=false).</summary>
     public void OpenAddDialogFor(IReadOnlyList<Uri> urls) =>
         AddUrlCore(string.Join(Environment.NewLine, urls.Select(static u => u.AbsoluteUri)));
 
     /// <summary>Tek örnek IPC / <c>--add --start</c>: varsayılan ayarlarla Core ekleme yolundan ekler ve başlatır.</summary>
-    public void AddAndStart(Uri url)
+    public void AddAndStart(Uri url, CaptureOptions? capture = null)
     {
         var request = new AddDownloadRequest
         {
             Uri = url,
+            FileName = capture?.FileName,
+            Headers = HeadersFor(capture),
+            Cookie = capture?.Cookie,
             TargetFolder = string.IsNullOrWhiteSpace(_settings.DefaultFolder) ? AddUrlViewModel.DefaultFolder() : _settings.DefaultFolder,
             StartImmediately = true,
             Connections = _settings.DefaultConnections,

@@ -13,9 +13,12 @@ public sealed partial class SettingsViewModel : ObservableObject
 {
     private readonly AppSettings _original;
     private readonly IDialogService _dialogs;
+    private readonly BrowserIntegration? _browser;
 
-    public SettingsViewModel(AppSettings current, IDialogService dialogs)
+    public SettingsViewModel(AppSettings current, IDialogService dialogs, BrowserIntegration? browser = null)
     {
+        _browser = browser;
+        _browserStatus = browser?.StatusText ?? string.Empty;
         _original = current.Clone();
         _dialogs = dialogs;
         _defaultFolder = current.DefaultFolder ?? string.Empty;
@@ -125,6 +128,33 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _startWithWindows;
+
+    /// <summary>Tarayıcı entegrasyonu durumu (Kaydet/Kaldır anında uygulanır; ayarlar dosyasına yazılmaz).</summary>
+    [ObservableProperty]
+    private string _browserStatus;
+
+    public bool HasBrowserIntegration => _browser is not null;
+
+    [RelayCommand]
+    private void RegisterBrowser() => RunBrowser(register: true);
+
+    [RelayCommand]
+    private void UnregisterBrowser() => RunBrowser(register: false);
+
+    private void RunBrowser(bool register)
+    {
+        if (_browser is null)
+        {
+            return;
+        }
+
+        var error = _browser.Run(register);
+        BrowserStatus = _browser.StatusText;
+        if (error is not null)
+        {
+            _dialogs.ShowMessage("Tarayıcı entegrasyonu", error);
+        }
+    }
 
     [ObservableProperty]
     private string? _errorText;

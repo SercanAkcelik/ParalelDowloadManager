@@ -142,7 +142,7 @@ public sealed class IpcTests
     [Fact]
     public async Task Protocol_AcceptsExactlyMaxSize()
     {
-        // 8 KiB'lik JSON, ama URL 4096'dan kısa kalmalı: dolgu "show" mesajına ek alanla yapılır.
+        // 64 KiB'lik JSON, ama URL 4096'dan kısa kalmalı: dolgu "show" mesajına ek alanla yapılır.
         var prefix = "{\"v\":1,\"kind\":\"show\",\"pad\":\"";
         var suffix = "\"}";
         var json = prefix + new string('x', IpcProtocol.MaxMessageBytes - prefix.Length - suffix.Length) + suffix;
@@ -329,12 +329,12 @@ public sealed class IpcPipeTests
         }, TimeSpan.FromMilliseconds(500));
         server.Start();
 
-        // 1) 64 KiB gövde bildiren ama 8 KiB sınırını aşan mesaj → red / bağlantı kopması
+        // 1) 128 KiB gövde bildiren ama 64 KiB sınırını aşan mesaj → red / bağlantı kopması
         await using (var big = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
         {
             await big.ConnectAsync(5000);
-            var payload = new byte[4 + 64 * 1024];
-            BinaryPrimitives.WriteInt32LittleEndian(payload, 64 * 1024);
+            var payload = new byte[4 + 128 * 1024];
+            BinaryPrimitives.WriteInt32LittleEndian(payload, 128 * 1024);
             try
             {
                 await big.WriteAsync(payload);

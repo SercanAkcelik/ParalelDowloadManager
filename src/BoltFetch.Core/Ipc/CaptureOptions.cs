@@ -1,0 +1,126 @@
+namespace BoltFetch.Ipc;
+
+/// <summary>
+/// Tarayıcıdan (pipe üzerinden) gelen isteğe bağlı ek alanlar: referer, cookie, dosya adı.
+/// Cookie hassastır: <see cref="ToString"/> değerleri yazmaz. Komut satırı bu alanları asla dolduramaz.
+/// </summary>
+public sealed record CaptureOptions
+{
+    public Uri? Referer { get; init; }
+
+    public string? Cookie { get; init; }
+
+    public string? FileName { get; init; }
+
+    /// <summary>
+    /// Tarayıcıdan gelen referer/cookie yalnız aynı köken (şema + host + port) için taşınır: farklı host, https→http düşüşü
+    /// ya da farklı port'ta cookie/referer verilmez.
+    /// </summary>
+    public static bool IsSameOrigin(Uri a, Uri b) =>
+        Uri.Compare(a, b, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) == 0;
+
+    public bool IsEmpty => Referer is null && Cookie is null && FileName is null;
+
+    /// <summary>Değerler (özellikle cookie) hiçbir metne sızmasın diye yalnız hangi alanların dolu olduğu yazılır.</summary>
+    public override string ToString() =>
+        $"CaptureOptions {{ Referer = {(Referer is null ? "-" : "set")}, Cookie = {(Cookie is null ? "-" : "set")}, FileName = {(FileName is null ? "-" : "set")} }}";
+}
+
+/// <summary>Referer/cookie/dosya adı doğrulaması (pipe ve native host ortak). Hata metinleri alan DEĞERİ içermez.</summary>
+public static class CaptureValidator
+{
+    public const int MaxRefererLength = 8 * 1024;
+    public const int MaxCookieLength = 32 * 1024;
+    public const int MaxFileNameLength = 255;
+
+    /// <summary>Üç alan da boş/null ise <c>options</c> null döner. Geçersizse false ve değer içermeyen hata.</summary>
+    public static bool TryValidate(string? referer, string? cookie, string? fileName, out CaptureOptions? options, out string error)
+    {
+        options = null;
+        Uri? refererUri = null;
+        if (!string.IsNullOrEmpty(referer))
+        {
+            if (referer.Length > MaxRefererLength)
+            {
+                error = "Referer çok uzun.";
+                return false;
+            }
+
+            if (HasControlOrWhitespace(referer)
+                || !Uri.TryCreate(referer, UriKind.Absolute, out refererUri)
+                || refererUri.Scheme is not ("http" or "https")
+                || refererUri.UserInfo.Length > 0)
+            {
+                error = "Referer geçerli bir http/https adresi değil.";
+                return false;
+            }
+
+            // Fragment (#...) Referer başlığına yazılmaz.
+            refererUri = new Uri(refererUri.GetLeftPart(UriPartial.Query), UriKind.Absolute);
+        }
+
+        if (!string.IsNullOrEmpty(cookie))
+        {
+            if (cookie.Length > MaxCookieLength)
+            {
+                error = "Cookie çok uzun.";
+                return false;
+            }
+
+            foreach (var c in cookie)
+            {
+                if (c is < ' ' or > '~')
+                {
+                    error = "Cookie yalnız görünür ASCII karakter içerebilir.";
+                    return false;
+                }
+            }
+        }
+        else
+        {
+            cookie = null;
+        }
+
+        if (!string.IsNullOrEmpty(fileName))
+        {
+            if (fileName.Length > MaxFileNameLength)
+            {
+                error = "Dosya adı çok uzun.";
+                return false;
+            }
+
+            var trimmed = fileName.Trim();
+            if (trimmed.Length == 0
+                || trimmed.AsSpan().IndexOfAny('/', '\\') >= 0
+                || trimmed.Trim('.').Length == 0
+                || trimmed.Any(static c => char.IsControl(c) || ":<>|?*\"".Contains(c)))
+            {
+                error = "Dosya adı geçersiz (boş, yol ayırıcı, '..', denetim karakteri ya da : < > | ? * \").";
+                return false;
+            }
+        }
+        else
+        {
+            fileName = null;
+        }
+
+        error = string.Empty;
+        options = refererUri is null && cookie is null && fileName is null
+            ? null
+            : new CaptureOptions { Referer = refererUri, Cookie = cookie, FileName = fileName?.Trim() };
+        return true;
+    }
+
+    private static bool HasControlOrWhitespace(string text)
+    {
+        foreach (var c in text)
+        {
+            if (char.IsControl(c) || char.IsWhiteSpace(c))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

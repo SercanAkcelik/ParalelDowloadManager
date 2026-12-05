@@ -33,7 +33,7 @@ public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IDialo
 
     public AppSettings? ShowSettings(AppSettings current)
     {
-        var vm = new SettingsViewModel(current, this);
+        var vm = new SettingsViewModel(current, this, BrowserIntegration.CreateDefault());
         var window = new SettingsWindow(vm) { Owner = Owner };
         return window.ShowDialog() == true ? vm.Result : null;
     }
