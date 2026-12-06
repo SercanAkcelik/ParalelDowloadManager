@@ -212,6 +212,16 @@ Dayanak: `docs/bench/DEGERLENDIRME.md`. Plan, Opus taslağı (`docs/bench/FAZ15-
 
 **Başarı ölçütü:** MDM CLI'ye karşı belirgin geride kalınan `slow1of3` ve `max2`'de farkı azaltmak; IDM'e karşı kazanımları korumak.
 
+**İş bölümü:** Ana oturum (Opus) planlar, inceler ve commit atar; yan Opus oturumu açılmaz. Codex commit atmaz. Brief'ler `docs/briefs/` altına yazılır.
+
+| alt adım | uygulayıcı | inceleyen |
+|---|---|---|
+| 15a trace | Sonnet (`uygulayici`) | Codex (salt okuma) |
+| 15a2 bench (15a ile paralel; yalnız `tools/bench/`) | Codex (`workspace-write`) | Opus |
+| 15b yavaş kuyruk | Sonnet | Codex + Opus |
+| 15c bağlantı sınırı | Codex | Opus (gerekirse Sonnet) |
+| 15d/15e ölçüm + analiz | Codex | Opus |
+
 **Ortak ölçüm protokolü (tüm alt adımlar):**
 - Eski ve yeni CLI aynı oturumda, eşleştirilmiş ve dönüşümlü koşulur. Kayıt (trace) kapalıdır. 1 ısınma ve 5 tur yapılır; değer uçtan uca medyandır.
 - `default` ve `equal8` ayrı raporlanır.
@@ -352,4 +362,4 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - **Kaldığı yer (2026-12-05):** Faz 13 tamam ✅ (13a `d0bc5ac`, 13b). Proje tamam; açık: elle kontrol listesi (`docs/kontrol-listesi.md`, Faz 13 tarayıcı maddeleri dahil), aria2c benchmark, Hetzner 429 (Sonraya). Push yapılmadı.
 - **Kaldığı yer (2026-12-06):** Faz 14a (`5f4e3c3`) ve 14b (`e3fee41`) tamam ✅. 5 saatlik kullanım %99 → durduruldu. **Sıradaki: 14c** — kullanıcıya süre bildirilip önce 3 turluk kuru deneme (`tools/bench/Run-Bench.ps1 -Rounds 3 -Warmup 1 -Scenarios all -Clients BoltFetchCli,BoltFetchDesktop,IDM,MdmCli,MdmApp -Configs default,equal8 -VerifyCleanup`), sonra 5–7 tur tam çalıştırma + `-Internet`; `docs/bench/RAPOR.md` ve Faz 15 önerileri (uygulanmaz). `docs/bench/results/dryrun-*` commit'e girmez. MDM 0.5.2 kurulu: `%USERPROFILE%\Downloads\MisterDownloadManager-0.5.2-x64\MisterDownloadManager-0.5.2-x64`. Push yapılmadı.
 - **Kaldığı yer (2026-12-06):** Faz 14 tamam ✅ (14c: `docs/bench/RAPOR.md`; koşular `docs/bench/results/{full,idm,inet}-*`; betik düzeltmesi: IDM deneme penceresi + Hetzner HEAD). Ortam test öncesiyle aynı (IDM kayıt/CstmHdrs/dat, BoltFetch LOCALAPPDATA, Run, native messaging). **Sıradaki: Faz 15** — öneriler PLAN.md'de (öncelik 1 yavaş bağlantı, 2+3 masaüstü 8 bağlantı + AIMD). `probe-*`/`dryrun-*` commit'e girmedi. Push yapılmadı.
-- **Kaldığı yer (2026-12-06):** Faz 15 planlandı (Opus taslağı + Codex incelemesi). **Sıradaki: 15a** (trace + teşhis, davranış değişmez) → `uygulayici`. Push yapılmadı.
+- **Kaldığı yer (2026-12-06):** Faz 15 planlandı (Opus taslağı + Codex incelemesi). **Sıradaki: 15a** (trace + teşhis, davranış değişmez) → `uygulayici`, paralelde 15a2 → Codex. İş bölümü tablosu Faz 15 başlığında. Push yapılmadı.
