@@ -7,7 +7,7 @@
 - **MDM'e karşı:** senaryoların çoğu eşit ya da belirsiz. CLI'nin açıkça geride olduğu iki senaryo var:
   - `slow1of3`: 18–32×.
   - `max2`: 1,8–2,6×.
-- **BoltFetch masaüstü:** varsayılan 4 bağlantı yüzünden bağlantı başına hızı sınırlı sunucularda CLI'nin **~2 katı** sürüyor. Bu senaryolarda IDM'den de yavaş: 13,45 sn'ye karşı 7,78 sn.
+- **BoltFetch masaüstü:** varsayılan 4 bağlantı yüzünden bağlantı başına hızı sınırlı sunucularda aynı koşudaki CLI'nin **~2 katı** sürüyor (`perconn2m` 13,45'e karşı 6,67 sn). Farklı koşudaki IDM ise 7,78 sn, yani IDM'den de yavaş.
 - **IDM'e karşı farkın kaynağı:** CLI'nin IDM'den öne geçtiği yerde fark yalnız açılış gecikmesinden gelmiyor. Aktarım süresinin kendisi de kısa: örneğin `perconn2m`'de 6,51 sn'ye karşı 7,48 sn. Bunun tek istisnası `tiny`.
 
 ## Yöntem ve adillik kuralları
@@ -69,19 +69,21 @@ Hücre: medyan toplam süre (sn), parantez içinde min–maks, ardından başar�
 | senaryo | CLI (idm koşusu) | IDM | **CLI vs IDM** | CLI (full koşusu) | masaüstü (4) | MDM CLI | MDM uygulama | **CLI vs MDM CLI** |
 |---|---|---|---|---|---|---|---|---|
 | big1g 1 GiB sınırsız | 2,17 (1,35–4,22) 5/5 ⚠ | 5,14 (3,50–12,41) 5/5 ⚠ | belirsiz (2,37) | 1,55 (1,46–5,71) 5/5 ⚠ | 1,22 (1,07–1,39) 5/5 | 1,26 (1,20–1,50) 5/5 | 1,26 (1,23–2,96) 5/5 ⚠ | belirsiz (0,81) |
-| perconn2m bağl. başı 2 MB/s | 6,63 (6,62–6,69) 5/5 | 7,78 (7,76–7,91) 4/5 | **önde 1,17×** | 6,67 (6,61–6,71) 5/5 | 13,45 (13,44–13,54) 5/5 | 6,64 (6,62–6,67) 5/5 | 6,62 (6,58–6,63) 5/5 | eşit |
+| perconn2m bağl. başı 2 MB/s | 6,63 (6,62–6,69) 5/5 | 7,78 (7,76–7,91) 4/5† | **önde 1,17×** | 6,67 (6,61–6,71) 5/5 | 13,45 (13,44–13,54) 5/5 | 6,64 (6,62–6,67) 5/5 | 6,62 (6,58–6,63) 5/5 | eşit |
 | lat150 150 ms + 4 MB/s | 3,67 (3,65–3,73) 5/5 | 4,86 (4,82–4,91) 5/5 | **önde 1,32×** | 3,66 (3,65–3,68) 5/5 | 7,21 (7,18–7,26) 5/5 | 4,00 (3,94–4,32) 5/5 | 3,93 (3,89–3,95) 5/5 | eşit (1,09) |
 | slow1of3 3 bağl.'dan 1'i 128 KB/s | 8,28 (8,27–8,32) 5/5 | 3,63 (2,40–3,83) 5/5 | **geride 2,28×** | 8,29 (8,28–8,32) 5/5 | 8,59 (8,57–8,61) 5/5 | 0,26 (0,22–0,30) 5/5 | 0,22 (0,21–0,24) 5/5 | **geride 31,6×** |
 | max2 en fazla 2 TCP | 0,84 (0,81–0,87) 5/5 | 0,54 (0,49–0,59) 5/5 | **geride 1,57×** | 0,84 (0,49–0,91) 5/5 | 0,51 (0,50–0,60) 5/5 | 0,32 (0,17–0,41) 5/5 | 0,23 (0,15–0,36) 5/5 ⚠ | **geride 2,61×** |
 | drop2m her 2. bağl. 2 MiB'de kesilir | 0,30 (0,25–0,44) 5/5 | 0,54 (0,48–0,59) 5/5 | **önde 1,81×** | 0,28 (0,23–0,39) 5/5 | 0,54 (0,54–0,58) 5/5 | 0,18 (0,15–0,24) 5/5 | 0,15 (0,15–0,17) 5/5 | belirsiz (0,64) |
 | tiny 256 KiB | 0,08 (0,07–0,11) 5/5 | 0,31 (0,28–0,34) 5/5 | **önde 4,04×** | 0,08 (0,08–0,14) 5/5 ⚠ | 0,38 (0,36–0,47) 5/5 | 0,09 (0,08–0,11) 5/5 | 0,06 (0,05–0,08) 5/5 | belirsiz (1,23) |
 | gofile5 en fazla 5 istek, 429 | 9,28 (9,25–9,30) 5/5 | 9,07 (8,99–9,25) 5/5 | eşit (0,98) | 9,25 (9,24–9,30) 5/5 | 10,84 (10,82–10,86) 5/5 | 8,86 (8,64–9,06) 5/5 | 8,79 (8,42–8,83) 5/5 | eşit (0,96) |
-| fast32 512 MiB, bağl. başı 10 MB/s | 6,94 (6,91–7,06) 5/5 | 8,10 (7,94–8,21) 4/5 | **önde 1,17×** | 6,90 (6,84–6,96) 5/5 | 13,83 (13,78–13,89) 5/5 | 6,87 (6,82–6,95) 5/5 | 10,77 (6,79–10,79) 5/5 | eşit |
+| fast32 512 MiB, bağl. başı 10 MB/s | 6,94 (6,91–7,06) 5/5 | 8,10 (7,94–8,21) 4/5† | **önde 1,17×** | 6,90 (6,84–6,96) 5/5 | 13,83 (13,78–13,89) 5/5 | 6,87 (6,82–6,95) 5/5 | 10,77 (6,79–10,79) 5/5 | eşit |
 | norange Range yok, 4 MB/s | 26,28 (26,24–26,29) 5/5 | 26,44 (26,41–26,48) 5/5 | eşit | 26,29 (26,26–26,36) 5/5 | 26,58 (26,55–26,60) 5/5 | 26,30 (26,25–26,31) 5/5 | 26,27 (26,24–26,28) 5/5 | eşit |
 | line100 toplam 12,5 MB/s | 8,47 (8,45–8,50) 5/5 | 8,77 (8,74–8,84) 5/5 | eşit (1,04) | 8,57 (8,55–8,61) 5/5 | 9,15 (8,72–9,27) 5/5 | 8,60 (8,58–8,66) 5/5 | 8,56 (8,55–8,58) 5/5 | eşit |
 | signed imzalı URL, TTL 5 sn | 6,63 (6,62–6,64) 5/5 | 7,81 (7,64–7,88) 5/5 | **önde 1,18×** | 6,71 (6,69–6,80) 5/5 | 13,90 (13,88–13,93) 5/5 | 6,78 (6,75–6,83) 5/5 | 6,71 (6,68–6,84) 5/5 | eşit |
 | max5reject en fazla 5 TCP | 0,25 (0,23–0,28) 5/5 | 0,55 (0,52–0,62) 5/5 | **önde 2,20×** | 0,65 (0,33–0,95) 5/5 | 1,13 (1,04–1,29) 5/5 | 0,57 (0,46–0,94) 5/5 ⚠ | 0,52 (0,35–1,28) 5/5 ⚠ | belirsiz (0,88) |
 | pause %40'ta öldür + devam | 6,95 (6,78–7,83) 5/5 | – | – | 7,87 (7,76–7,98) 5/5 | – | 8,00 (7,88–8,07) 5/5 | – | eşit (1,02) |
+
+† Başarısız sayılan tur bir düzenek sınıflandırması: indirme tamamlandı ve hash tuttu, ama betik tanımadığı başlıksız IDM penceresi yüzünden turu başarısız saydı. IDM'in indirme hatası değil.
 
 ## Sonuçlar — `equal8` (herkes 8 bağlantı; MDM uygulaması ayarlanamadığı için yok)
 
@@ -89,7 +91,7 @@ Hücre: medyan toplam süre (sn), parantez içinde min–maks, ardından başar�
 |---|---|---|---|---|---|---|---|
 | big1g | 1,23 (1,18–1,45) 5/5 | 2,83 (2,41–3,73) 5/5 | **önde 2,30×** | 3,00 (2,47–9,61) 5/5 ⚠ | 3,23 (2,74–3,51) 5/5 | 2,97 (2,91–3,24) 5/5 | belirsiz |
 | perconn2m | 6,64 (6,59–6,70) 5/5 | 7,85 (7,83–7,89) 5/5 | **önde 1,18×** | 6,73 (6,70–6,74) 5/5 | 7,41 (7,33–7,46) 5/5 | 6,75 (6,72–6,80) 5/5 | eşit |
-| lat150 | 3,68 (3,64–3,75) 5/5 | 4,89 (4,82–7,60) 5/5 ⚠ | **önde 1,33×** | 3,77 (3,74–3,82) 5/5 | 4,42 (4,33–4,44) 5/5 | 4,14 (4,04–4,20) 5/5 | eşit (1,10) |
+| lat150 | 3,68 (3,64–3,75) 5/5 | 4,89 (4,82–7,60) 5/5 ⚠ | **önde 1,33×** | 3,77 (3,74–3,82) 5/5 | 4,42 (4,33–4,44) 5/5 | 4,14 (4,04–4,20) 5/5 | belirsiz (1,10 — eşik altı: 1,098) |
 | slow1of3 | 8,38 (8,34–8,39) 5/5 | 4,27 (3,70–4,68) 5/5 | **geride 1,96×** | 8,41 (8,40–8,42) 5/5 | 9,12 (9,01–9,21) 5/5 | 0,47 (0,39–0,55) 5/5 | **geride 18,1×** |
 | max2 | 0,91 (0,53–1,01) 5/5 | 1,36 (1,31–1,39) 5/5 | **önde 1,50×** | 1,03 (1,00–1,10) 5/5 | 1,65 (1,60–1,78) 5/5 | 0,57 (0,49–0,74) 5/5 | **geride 1,80×** |
 | drop2m | 0,39 (0,34–0,48) 5/5 | 1,42 (1,37–1,57) 5/5 | **önde 3,61×** | 0,47 (0,42–0,66) 5/5 | 1,12 (1,05–1,26) 5/5 | 0,38 (0,32–0,43) 5/5 | belirsiz (0,80) |
@@ -103,13 +105,21 @@ Hücre: medyan toplam süre (sn), parantez içinde min–maks, ardından başar�
 | pause | 7,70 (6,91–7,82) 5/5 | – | – | 7,93 (7,86–7,98) 5/5 | – | 8,05 (8,02–8,09) 5/5 | eşit |
 
 ## Fark bağlantı sayısından mı, motordan mı?
+- **Eşzamanlılık doğrulaması:** sunucudaki en yüksek açık bağlantı sayısının medyanı (`maxOpenConn`) şöyle:
+  - CLI ve IDM, Range'li ve sınırsız senaryolarda iki konfigde de **8**.
+  - MDM CLI ve MDM uygulama **8–9**; fazlası muhtemelen ilk probe bağlantısı.
+  - Masaüstü `default`'ta 4, `equal8`'de 8.
+  - Sınırlı senaryolarda sunucu sınırı geçerli: `max2`'de herkes 2, `max5reject`'te 4–5.
+  - Yani `equal8` gerçekten eşit havuzla koşuldu. MDM'in `slow1of3`/`max2` üstünlüğü daha büyük havuzdan değil, stratejiden geliyor.
 - **IDM:** iki konfigde de 8 bağlantı kullanıyor, yani CLI–IDM farkı motordan geliyor. İki tablo çoğunlukla aynı sonucu veriyor.
   - Tek ayrışma `max2`: `default`'ta CLI 1,57× geride, `equal8`'de 1,50× önde.
   - CLI'nin aynı ayardaki iki koşusu 0,84 ve 0,91 sn; IDM ise 0,54 ve 1,36 sn.
   - Yani değişen IDM'in kendi davranışı. Bu senaryoda sonuç **kararsız** sayılmalı.
 - **MDM:** `default`'ta da 8 bağlantı kullanıyor. Farklar (`slow1of3`, `max2`) iki konfigde de sürüyor, dolayısıyla **motor stratejisinden** geliyor.
-- **Masaüstü:** motor CLI ile aynı. `default`'taki ~2× gerilik tamamen **4 bağlantıdan** geliyor; `equal8`'de fark %5–17'ye iniyor.
+- **Masaüstü:** motor CLI ile aynı. Aynı koşu ve aynı konfigde masaüstü/CLI oranı `perconn2m`'de `default`'ta (4 bağlantı) 2,02×, `equal8`'de (8 bağlantı) 1,10×. Gerilik **4 bağlantıdan** geliyor; `equal8`'de fark %5–17'ye iniyor.
   - Bu kalan farkın kaynağı sabit açılış gecikmesi ve yüklü makine.
+  - Aşağıdaki tablo iki konfigi yan yana koyuyor; bu yüzden kendi "aynı koşu içi" kuralımızın istisnası. `equal8` yarısı yüklü makinede koştu, yani 8 bağlantı tarafı **aleyhine** ölçüldü; gerçek kazanç en az bu kadar.
+  - IDM sütunu ayrı koşudan (`idm-…`), yalnız fikir vermek için.
   - Bağlantı başına sınırlı senaryolar:
 
 | senaryo | masaüstü 4 bağl. (`default`) | masaüstü 8 bağl. (`equal8`) | IDM (8) |
@@ -178,7 +188,7 @@ Bu bölümden **hüküm çıkarılmadı**. Sonuçlar yalnız kayıt amaçlı.
 |---|---|---|
 | BoltFetch CLI | 5/5 | 12,69 (11,45–16,17) |
 | BoltFetch masaüstü | 5/5 | 12,91 (11,93–16,25) |
-| IDM | 4/5 | 13,32 (10,61–15,25) |
+| IDM | 4/5† | 13,32 (10,61–15,25) |
 | MDM CLI | 5/5 | 14,43 (10,16–15,98) |
 | MDM uygulama | 5/5 | 9,94 (9,40–11,90) |
 
