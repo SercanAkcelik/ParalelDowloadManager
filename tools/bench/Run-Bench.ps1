@@ -104,12 +104,33 @@ function Add-RunRow {
 function Get-HttpLength {
     param([string]$Url)
     [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+    $len = 0L
+    try {
+        $req = [System.Net.HttpWebRequest]::Create($Url)
+        $req.Method = 'HEAD'
+        $req.AllowAutoRedirect = $true
+        $req.Timeout = 30000
+        $req.UserAgent = 'BoltFetchBench/1.0'
+        $resp = $req.GetResponse()
+        try { $len = [long]$resp.ContentLength } finally { $resp.Close() }
+    } catch { $len = 0L }
+    if ($len -gt 0) { return $len }
+    # Bazi sunucular HEAD'de baglantiyi keser: 1 baytlik aralikli GET.
     $req = [System.Net.HttpWebRequest]::Create($Url)
-    $req.Method = 'HEAD'
+    $req.Method = 'GET'
     $req.AllowAutoRedirect = $true
     $req.Timeout = 30000
+    $req.UserAgent = 'BoltFetchBench/1.0'
+    $req.AddRange(0, 0)
     $resp = $req.GetResponse()
-    try { return [long]$resp.ContentLength } finally { $resp.Close() }
+    try {
+        if ([int]$resp.StatusCode -eq 206) {
+            $cr = [string]$resp.Headers['Content-Range']
+            if ($cr -match '/(\d+)\s*$') { return [long]$Matches[1] }
+            throw "Content-Range cozumlenemedi: '$cr'"
+        }
+        return [long]$resp.ContentLength
+    } finally { $resp.Close() }
 }
 
 function Wait-ServerQuiet {
@@ -159,6 +180,7 @@ function Invoke-BenchRound {
     param([string]$Client, [string]$Cfg, $Scn, [int]$Round, [bool]$Warm, [string]$Admin)
     $script:Seq++
     $script:NagClosed = 0
+    $script:NagSeen = @{}
     $seq = $script:Seq
     $fileName = "bench-$seq.bin"
     $runId = "r$($stamp -replace '-', '')-$seq"

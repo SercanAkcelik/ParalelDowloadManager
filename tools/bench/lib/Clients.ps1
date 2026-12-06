@@ -130,7 +130,36 @@ function IDM-Start {
     param($ctx)
     return Start-BenchProcess -Exe $script:Paths.IdmExe -ArgList @('/d', $ctx.Url, '/p', $ctx.Dir, '/f', $ctx.FileName, '/n')
 }
-function IDM-Failed { param($ctx, $h) return $null }
+$script:IdmNagRegex = '^Internet Download Manager( [0-9][0-9.a-z]*| Kay.*)?$'
+$script:NagSeen = @{}
+$script:NagSw = [System.Diagnostics.Stopwatch]::StartNew()
+$script:NagLastMs = -1000
+
+function Close-IdmNag {
+    # Deneme surumu Evet/Hayir diyalogunu 'Hayir' (IDNO) ile yanitlar. Bu cagrida islenen pencere sayisini dondurur.
+    $pids = @((Get-IdmProcesses) | ForEach-Object { $_.Id })
+    $n = 0
+    foreach ($w in @(Get-ProcWindows -ProcessIds $pids | Where-Object { $_.Visible -and $_.Class -eq '#32770' })) {
+        if ($w.Title -notmatch $script:IdmNagRegex) { continue }
+        Write-Log ("IDM deneme surumu penceresi yanitlandi (Hayir): '{0}'" -f $w.Title)
+        $key = [string]$w.Hwnd
+        if (-not $script:NagSeen.ContainsKey($key)) { $script:NagSeen[$key] = $true; $script:NagClosed++ }
+        $null = [BenchWin]::AnswerNo($w.Hwnd)
+        $n++
+    }
+    return $n
+}
+
+function IDM-Failed {
+    param($ctx, $h)
+    $now = $script:NagSw.ElapsedMilliseconds
+    if (($now - $script:NagLastMs) -ge 250) {
+        $script:NagLastMs = $now
+        $null = Close-IdmNag
+    }
+    if (-not $script:IdmAllowNag -and $script:NagClosed -gt 0) { return 'deneme surumu penceresi' }
+    return $null
+}
 
 function IDM-Complete {
     param($ctx, $h)
@@ -141,7 +170,6 @@ function IDM-Complete {
     $closed = 0
     $unexpected = @()
     $emptySeen = @{}
-    $nagSeen = @{}
     $end = [DateTime]::UtcNow.AddSeconds(3)
     $quiet = 0
     while ([DateTime]::UtcNow -lt $end) {
@@ -155,10 +183,10 @@ function IDM-Complete {
                 $closed++; $found = $true
                 continue
             }
-            if ($script:IdmAllowNag -and $w.Class -eq '#32770' -and $w.Title -match '^Internet Download Manager( Kay.*)?$') {
-                Write-Log ("IDM deneme surumu penceresi kapatildi (nag): '{0}'" -f $w.Title)
-                if (-not $nagSeen.ContainsKey([string]$w.Hwnd)) { $nagSeen[[string]$w.Hwnd] = $true; $script:NagClosed++ }
-                Send-WindowClose -Hwnd $w.Hwnd
+            if ($script:IdmAllowNag -and $w.Class -eq '#32770' -and $w.Title -match $script:IdmNagRegex) {
+                Write-Log ("IDM deneme surumu penceresi yanitlandi (Hayir): '{0}'" -f $w.Title)
+                if (-not $script:NagSeen.ContainsKey([string]$w.Hwnd)) { $script:NagSeen[[string]$w.Hwnd] = $true; $script:NagClosed++ }
+                $null = [BenchWin]::AnswerNo($w.Hwnd)
                 $found = $true
                 continue
             }
@@ -180,6 +208,11 @@ function IDM-Complete {
 
 function IDM-AfterTimeout {
     param($ctx, $h)
+    # Teshis: zaman asiminda gorunur tum IDM pencerelerini logla.
+    $pids = @((Get-IdmProcesses) | ForEach-Object { $_.Id })
+    foreach ($w in @(Get-ProcWindows -ProcessIds $pids | Where-Object { $_.Visible })) {
+        Write-Log ("IDM zaman asiminda gorunur pencere: sinif='{0}' baslik='{1}'" -f $w.Class, $w.Title) 'WARN'
+    }
     # Zaman asimina ugrayan IDM indirmesi surer ve sonraki turu bozar: IDM'i kapat, yeniden baslat.
     foreach ($p in (Get-IdmProcesses)) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { } }
     [System.Threading.Thread]::Sleep(1500)

@@ -31,3 +31,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\bench\Summarize-Bench.
   Geri yükleme doğrulaması başarısız olursa betik yedekleri **silmez**, yolu ERROR olarak yazar ve çıkış kodu ≠ 0 olur.
 - **IDM deneme sürümü pencereleri** ("Internet Download Manager" / "... Kaydı") varsayılan olarak kapatılır ve tur geçerli sayılır
   (`runs.csv` `nagClosed` sütunu); `-IdmStrictNag` ile bu pencere turu başarısız sayar.
+  - Deneme sürümünün "X gününüz kaldı ... kayıt?" Evet/Hayır diyaloğu `WM_COMMAND` IDNO ile "Hayır" olarak yanıtlanır (girdi simülasyonu yok) ve `nagClosed` sütununda sayılır.

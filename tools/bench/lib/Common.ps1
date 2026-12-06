@@ -50,6 +50,7 @@ public static class BenchWin
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder sb, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, StringBuilder sb, int max);
+    [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr h, int id);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
 
     // Her satir: hwnd, pid, sinif, baslik, gorunur(1/0)
@@ -79,6 +80,26 @@ public static class BenchWin
     public static void Close(long hwnd)
     {
         PostMessage(new IntPtr(hwnd), 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    // Evet/Hayir MessageBox'ini WM_COMMAND(IDNO) ile yanitlar (girdi simulasyonu yok).
+    public static bool AnswerNo(long hwnd)
+    {
+        IntPtr h = new IntPtr(hwnd);
+        IntPtr b = GetDlgItem(h, 7);   // IDNO
+        if (b != IntPtr.Zero)
+        {
+            PostMessage(h, 0x0111, (IntPtr)7, b);
+            return true;
+        }
+        b = GetDlgItem(h, 2);          // IDCANCEL
+        if (b != IntPtr.Zero)
+        {
+            PostMessage(h, 0x0111, (IntPtr)2, b);
+            return true;
+        }
+        PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+        return false;
     }
 }
 '@
