@@ -256,7 +256,7 @@ public sealed class MockDownloadServer : IAsyncDisposable
                 && rangeHeader.ToString() != "bytes=0-0"
                 && Interlocked.Increment(ref _preHeaderAborts) <= abortPre)
             {
-                ctx.Abort(); // başlık göndermeden bağlantıyı kes
+                await AbortBeforeHeadersAsync(ctx, Options.RangeAbortDelay);
                 return;
             }
 
@@ -399,6 +399,14 @@ public sealed class MockDownloadServer : IAsyncDisposable
             var serving = Interlocked.Increment(ref _serving);
             try
             {
+                if (Options.AbortRequestsAboveConcurrency is { } max && serving > max)
+                {
+                    Interlocked.Decrement(ref _serving);
+                    serving = -1;
+                    await AbortBeforeHeadersAsync(ctx, Options.ConcurrentAbortDelay);
+                    return;
+                }
+
                 if (Options.HoldRequestsAboveConcurrency is { } hold && serving > hold)
                 {
                     // Sunulmuyor: sayaçtan hemen düş (askıdakiler sonraki istekleri de askıya almasın), başlık göndermeden bekle.
@@ -438,6 +446,16 @@ public sealed class MockDownloadServer : IAsyncDisposable
                 Interlocked.Decrement(ref _concurrentGets);
             }
         }
+    }
+
+    private static async Task AbortBeforeHeadersAsync(HttpContext ctx, TimeSpan delay)
+    {
+        if (delay > TimeSpan.Zero)
+        {
+            await Task.Delay(delay, ctx.RequestAborted);
+        }
+
+        ctx.Abort();
     }
 
     private bool ShouldRateLimit(int concurrent)

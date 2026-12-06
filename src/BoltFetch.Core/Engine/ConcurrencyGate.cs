@@ -97,17 +97,18 @@ internal sealed class ConcurrencyGate(int max, int? initialLimit = null)
         }
     }
 
-    /// <summary>Sınırı yarıya indirir (en az 1). Değiştiyse true.</summary>
-    public bool TryReduce()
+    /// <summary>Sınırı gözlenen kapasiteye ya da mevcut sınırın yarısına indirir (en az 1). Değiştiyse true.</summary>
+    public bool TryReduce(int? observedCapacity = null)
     {
         lock (_gate)
         {
-            var next = Math.Max(1, _limit / 2);
-            if (next == _limit)
+            var next = Math.Max(1, observedCapacity ?? _limit / 2);
+            if (next >= _limit)
             {
                 return false;
             }
 
+            // Yalnızca yeni yuvaları sınırla; eldeki yuvaları ve HTTP havuzundaki TCP bağlantılarını açık bırak.
             _limit = next;
             return true;
         }

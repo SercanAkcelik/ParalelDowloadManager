@@ -2,7 +2,8 @@ namespace BoltFetch.Engine;
 
 /// <summary>
 /// Uyarlamalı bağlantı sınırının tek sahibi: hem 429 hem de "sessiz" eşzamanlılık sinyali (ilk bayttan önce stall, başka worker'lar
-/// ilerlerken) aynı yoldan geçer. Sinyalde (bekleme süresi dolduysa) sınır yarıya iner; sınır düşünce geri çekilme üssü sıfırlanır;
+/// ilerlerken) bekleme süresi dolduysa sınırı yarıya indirir. Başlık öncesi kapanış sinyali gözlenen kapasiteyi kullanır ve beklemez.
+/// Sınır düşünce geri çekilme üssü sıfırlanır;
 /// "tek bağlantıda vazgeç" sayacı yalnız sınır 1 iken BAŞLAYAN ve biten denemelerin sinyallerini sayar (düşürmeden önce uçuşta
 /// olan eşzamanlı denemelerin geç gelen 429'ları tek bağlantı denemesi sayılmaz).
 /// </summary>
@@ -20,14 +21,15 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
     private int _reductions;
     private long _lastSignalTimestamp;
     private long _lastReduceTimestamp;
-    private bool _hasReduced;
+    private bool _hasTriedHalving;
 
     public ConcurrencyGate Gate { get; } = new(max, initialLimit);
 
     public int Reductions => Volatile.Read(ref _reductions);
 
     /// <param name="soloAttempt">Sinyali veren deneme sınır 1 iken başlamıştı (gerçekten tek bağlantıydı).</param>
-    public SignalResult OnSignal(bool soloAttempt)
+    /// <param name="observedCapacity">Başlık öncesi kapanış anındaki başarılı ve süren yanıt sayısı; diğer sinyallerde null.</param>
+    public SignalResult OnSignal(bool soloAttempt, int? observedCapacity = null)
     {
         var now = _time.GetTimestamp();
         SignalResult result;
@@ -42,17 +44,25 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
                 _soloStreak++;
             }
 
-            reduced = false;
-            if (!_hasReduced || _time.GetElapsedTime(_lastReduceTimestamp, now) >= options.RateLimitReduceCooldown)
+            if (observedCapacity is not null)
             {
-                _hasReduced = true;
+                reduced = Gate.TryReduce(observedCapacity);
+            }
+            else if (!_hasTriedHalving || _time.GetElapsedTime(_lastReduceTimestamp, now) >= options.RateLimitReduceCooldown)
+            {
+                _hasTriedHalving = true;
                 _lastReduceTimestamp = now;
-                if (Gate.TryReduce())
-                {
-                    reduced = true;
-                    Interlocked.Increment(ref _reductions);
-                    _backoffStreak = 1; // yeni (düşük) sınırda geri çekilme baştan başlar
-                }
+                reduced = Gate.TryReduce();
+            }
+            else
+            {
+                reduced = false;
+            }
+
+            if (reduced)
+            {
+                Interlocked.Increment(ref _reductions);
+                _backoffStreak = 1; // yeni (düşük) sınırda geri çekilme baştan başlar
             }
 
             result = new SignalResult(_backoffStreak, _soloStreak, reduced);
@@ -64,10 +74,22 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
             }
         }
 
-        options.Trace?.Write(
-            "concurrency", -1, -1, 0,
-            ("dir", reduced ? "down" : "signal_no_change"), ("limit", limit), ("user_limit", userLimit),
-            ("backoff_streak", result.BackoffStreak), ("solo_streak", result.SoloStreak), ("solo_attempt", soloAttempt));
+        if (options.Trace is { } trace)
+        {
+            var direction = reduced ? "down" : "signal_no_change";
+            if (observedCapacity is { } observed)
+            {
+                trace.Write("concurrency", -1, -1, 0,
+                    ("dir", direction), ("limit", limit), ("user_limit", userLimit), ("reason", "capacity"), ("observed", observed),
+                    ("backoff_streak", result.BackoffStreak), ("solo_streak", result.SoloStreak), ("solo_attempt", soloAttempt));
+            }
+            else
+            {
+                trace.Write("concurrency", -1, -1, 0,
+                    ("dir", direction), ("limit", limit), ("user_limit", userLimit),
+                    ("backoff_streak", result.BackoffStreak), ("solo_streak", result.SoloStreak), ("solo_attempt", soloAttempt));
+            }
+        }
         return result;
     }
 
@@ -93,7 +115,8 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
         int limit = 0, userLimit = 0;
         lock (_lock)
         {
-            if (!_hasReduced || _time.GetElapsedTime(_lastSignalTimestamp, now) < options.RateLimitRecoveryInterval)
+            if ((!_hasTriedHalving && _reductions == 0)
+                || _time.GetElapsedTime(_lastSignalTimestamp, now) < options.RateLimitRecoveryInterval)
             {
                 return false;
             }

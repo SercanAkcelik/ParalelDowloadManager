@@ -395,12 +395,13 @@ public sealed class TraceTests : IDisposable
     }
 
     [Fact]
-    public async Task Abort_before_response_headers_is_flagged_and_retried()
+    public async Task Single_abort_before_response_headers_is_retried_without_reducing_concurrency()
     {
         await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
         {
             Size = 2L * 1024 * 1024,
-            AbortRangeRequestsBeforeHeaders = 2,
+            AbortRangeRequestsBeforeHeaders = 1,
+            RangeAbortDelay = TimeSpan.FromMilliseconds(400),
         });
         using var ms = new MemoryStream();
         await using (var trace = new JsonlDownloadTrace(ms, leaveOpen: true))
@@ -414,16 +415,136 @@ public sealed class TraceTests : IDisposable
 
         var events = Parse(Encoding.UTF8.GetString(ms.ToArray()));
         var pre = events.Where(e => e.GetProperty("ev").GetString() == "close" && e.GetProperty("before_response_headers").GetBoolean()).ToList();
-        Assert.True(pre.Count >= 1, "başlık öncesi kopma kaydı yok");
-        Assert.All(pre, e =>
-        {
-            Assert.Equal("error", e.GetProperty("reason").GetString());
-            Assert.False(e.GetProperty("got_bytes").GetBoolean());
-        });
+        var close = Assert.Single(pre);
+        Assert.Equal("error", close.GetProperty("reason").GetString());
+        Assert.False(close.GetProperty("got_bytes").GetBoolean());
+        var start = Assert.Single(events, e => e.GetProperty("ev").GetString() == "range"
+            && e.GetProperty("attempt").GetInt32() == close.GetProperty("attempt").GetInt32());
+        Assert.Contains(events, e => e.GetProperty("ev").GetString() == "close" && e.GetProperty("persisted").GetInt64() > 0
+            && e.GetProperty("seq").GetInt64() > start.GetProperty("seq").GetInt64()
+            && e.GetProperty("seq").GetInt64() < close.GetProperty("seq").GetInt64());
+        Assert.DoesNotContain(events, e => e.GetProperty("ev").GetString() == "concurrency");
         // Her kopan istek için sunucu tarafında karşılığı olan bir request olayı var.
         var sends = events.Count(e => e.GetProperty("ev").GetString() == "request");
         Assert.Equal(server.Requests.Count, sends);
         Assert.Equal("Completed", events[^1].GetProperty("outcome").GetString());
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(5)]
+    public async Task Repeated_pre_header_closes_reduce_eight_connections_to_observed_capacity(int capacity)
+    {
+        const int size = 16 * 1024 * 1024;
+
+        async Task<(int Requests, List<JsonElement> Events)> DownloadAsync(string name, TimeProvider time)
+        {
+            await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+            {
+                Size = size,
+                AbortRangeRequestsBeforeHeaders = 1,
+                AbortRequestsAboveConcurrency = capacity,
+                ConcurrentAbortDelay = TimeSpan.FromMilliseconds(200),
+                BytesPerSecond = 4 * 1024 * 1024,
+                LargeChunks = true,
+            });
+            using var ms = new MemoryStream();
+            var path = Path.Combine(_dir, name);
+            await using (var trace = new JsonlDownloadTrace(ms, leaveOpen: true))
+            {
+                var options = new DownloadEngineOptions
+                {
+                    Trace = trace, TimeProvider = time, MinSplitBytes = size / 8, TailMinSplitBytes = 0,
+                    RetryBaseDelay = TimeSpan.FromMilliseconds(10), RetryMaxDelay = TimeSpan.FromMilliseconds(100), MaxRetries = 40,
+                };
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                await new DownloadEngine(options).DownloadAsync(new DownloadRequest
+                {
+                    Uri = server.FileUri, Connections = 8, OutputPath = path, HttpVersion = HttpVersionPreference.Http11,
+                }, cancellationToken: timeout.Token);
+            }
+
+            Assert.Equal(server.GetExpectedBytes(0, size), await File.ReadAllBytesAsync(path));
+            return (server.Requests.Count, Parse(Encoding.UTF8.GetString(ms.ToArray())));
+        }
+
+        var adaptive = await DownloadAsync("adaptive.bin", TimeProvider.System);
+        var firstAbort = adaptive.Events.First(e => e.GetProperty("ev").GetString() == "close"
+            && e.GetProperty("before_response_headers").GetBoolean());
+        Assert.Equal("error", firstAbort.GetProperty("reason").GetString());
+        var reduction = Assert.Single(adaptive.Events, e => e.GetProperty("ev").GetString() == "concurrency"
+            && e.GetProperty("dir").GetString() == "down");
+        Assert.Equal("capacity", reduction.GetProperty("reason").GetString());
+        Assert.Equal(capacity, reduction.GetProperty("observed").GetInt32());
+        Assert.Equal(capacity, reduction.GetProperty("limit").GetInt32());
+        var silentCloses = adaptive.Events.Where(e => e.GetProperty("ev").GetString() == "close"
+            && e.GetProperty("reason").GetString() == "silent_limit").ToList();
+        Assert.NotEmpty(silentCloses);
+        Assert.All(silentCloses, close =>
+        {
+            Assert.True(close.GetProperty("before_response_headers").GetBoolean());
+            var wait = Assert.Single(adaptive.Events, e => e.GetProperty("ev").GetString() == "retry_wait"
+                && e.GetProperty("attempt").GetInt32() == close.GetProperty("attempt").GetInt32());
+            Assert.Equal("silent_limit", wait.GetProperty("reason").GetString());
+            Assert.True(wait.GetProperty("before_response_headers").GetBoolean());
+        });
+        if (capacity == 2)
+        {
+            // Sabit zaman damgalarıyla ilerleme sinyali doğrulanamaz; zamanlayıcılar çalışmaya devam eder.
+            var baseline = await DownloadAsync("baseline.bin", new FixedTimestampProvider());
+            Assert.DoesNotContain(baseline.Events, e => e.GetProperty("ev").GetString() == "concurrency");
+            Assert.True(adaptive.Requests <= baseline.Requests - 2, $"Uyarlamalı: {adaptive.Requests}, sabit: {baseline.Requests}");
+        }
+    }
+
+    private sealed class FixedTimestampProvider : TimeProvider
+    {
+        public override long GetTimestamp() => 1;
+    }
+
+    [Fact]
+    public void Capacity_signals_bypass_halving_cooldown_and_only_lower_the_limit_without_trace()
+    {
+        var controller = new ConcurrencyController(8, new DownloadEngineOptions { TimeProvider = new FixedTimestampProvider() });
+
+        Assert.True(controller.OnSignal(soloAttempt: false).Reduced);
+        Assert.Equal(4, controller.Gate.Limit);
+        Assert.False(controller.OnSignal(soloAttempt: false).Reduced);
+
+        Assert.True(controller.OnSignal(soloAttempt: false, observedCapacity: 2).Reduced);
+        Assert.False(controller.OnSignal(soloAttempt: false, observedCapacity: 2).Reduced);
+        Assert.False(controller.OnSignal(soloAttempt: false, observedCapacity: 5).Reduced);
+        Assert.Equal(2, controller.Gate.Limit);
+
+        Assert.True(controller.OnSignal(soloAttempt: false, observedCapacity: 0).Reduced);
+        Assert.Equal(1, controller.Gate.Limit);
+    }
+
+    [Fact]
+    public async Task All_requests_closed_before_headers_exhaust_retries_without_reducing_concurrency()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+        {
+            Size = 2 * 1024 * 1024,
+            AbortRangeRequestsBeforeHeaders = int.MaxValue,
+        });
+        using var ms = new MemoryStream();
+        await using (var trace = new JsonlDownloadTrace(ms, leaveOpen: true))
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var ex = await Assert.ThrowsAsync<BoltFetchException>(() => new DownloadEngine(Opts(trace)).DownloadAsync(
+                new DownloadRequest
+                {
+                    Uri = server.FileUri, Connections = 4, OutputPath = Path.Combine(_dir, "rejected.bin"),
+                    HttpVersion = HttpVersionPreference.Http11,
+                }, cancellationToken: timeout.Token));
+            Assert.Equal(BoltFetchErrorCode.RetriesExhausted, ex.Code);
+        }
+
+        var events = Parse(Encoding.UTF8.GetString(ms.ToArray()));
+        Assert.Contains(events, e => e.GetProperty("ev").GetString() == "retry_wait"
+            && e.GetProperty("reason").GetString() == "transient");
+        Assert.DoesNotContain(events, e => e.GetProperty("ev").GetString() == "concurrency");
     }
 
     [Fact]

@@ -100,6 +100,15 @@ public sealed class MockServerOptions
     /// <summary>Doluysa Range'li (probe'un bytes=0-0'ı hariç) ilk N /file GET isteğinde bağlantı başlık göndermeden kapatılır.</summary>
     public int? AbortRangeRequestsBeforeHeaders { get; init; }
 
+    /// <summary>İlk N Range isteğinin bağlantısını kapatmadan önce bekleme.</summary>
+    public TimeSpan RangeAbortDelay { get; init; }
+
+    /// <summary>Doluysa bu sayıdan fazla eşzamanlı içerik GET'i başlık göndermeden kapatılır.</summary>
+    public int? AbortRequestsAboveConcurrency { get; init; }
+
+    /// <summary>Fazla eşzamanlı isteklerin bağlantısını kapatmadan önce bekleme.</summary>
+    public TimeSpan ConcurrentAbortDelay { get; init; }
+
     /// <summary>Doluysa /file'a gelen bu sayıdan sonraki istekler başlık göndermeden asılı kalır (re-probe zaman aşımı testi).</summary>
     public int? HangFileRequestsAfter { get; init; }
 

@@ -31,7 +31,12 @@ internal sealed class DownloadSession(
     private int _slowMarks;
     private int _connectionsUsed;
     private int _rateLimits;
+    private int _streamingResponses;
     private long _lastByteTimestamp;
+    private long _lastPersistedTimestamp = long.MinValue;
+    private static readonly TimeSpan PreHeaderCloseWindow = TimeSpan.FromSeconds(2);
+    private readonly Lock _preHeaderCloseGate = new();
+    private readonly Dictionary<(string Scheme, string Host, int Port), long> _preHeaderCloses = [];
     private int _idleWorkers;
     private TaskCompletionSource _workChanged = NewSignal();
 
@@ -52,10 +57,45 @@ internal sealed class DownloadSession(
     }
 
     /// <summary>Sessiz eşzamanlılık sınırı (yanıt gelmedi) — 429 ile aynı yol, ama <see cref="RateLimitCount"/>'a girmez.</summary>
-    public ConcurrencyController.SignalResult OnSilentLimit(bool soloAttempt) => Concurrency.OnSignal(soloAttempt);
+    public ConcurrencyController.SignalResult OnSilentLimit(bool soloAttempt, int? observedCapacity) =>
+        Concurrency.OnSignal(soloAttempt, observedCapacity);
+
+    public int StreamingResponses => Volatile.Read(ref _streamingResponses);
+
+    public void StartStreamingResponse() => Interlocked.Increment(ref _streamingResponses);
+
+    public void EndStreamingResponse() => Interlocked.Decrement(ref _streamingResponses);
 
     /// <summary>Diske bayt yazıldı: ilerlemesiz sinyal serileri sıfırlanır.</summary>
-    public void NoteProgress() => Concurrency.NoteProgress();
+    public void NoteProgress()
+    {
+        var now = Options.TimeProvider.GetTimestamp();
+        long last;
+        do
+        {
+            last = Volatile.Read(ref _lastPersistedTimestamp);
+        }
+        while (now > last && Interlocked.CompareExchange(ref _lastPersistedTimestamp, now, last) != last);
+
+        Concurrency.NoteProgress();
+    }
+
+    /// <summary>Aynı HTTP ucundaki tekrarlanan kapanışı, deneme sürerken diske yazılan baytlarla doğrular.</summary>
+    public bool IsRepeatedPreHeaderClose(Uri uri, long attemptStart)
+    {
+        var endpoint = (uri.Scheme, uri.IdnHost, uri.Port);
+        lock (_preHeaderCloseGate)
+        {
+            var now = Options.TimeProvider.GetTimestamp();
+            var repeated = _preHeaderCloses.TryGetValue(endpoint, out var previous)
+                && Options.TimeProvider.GetElapsedTime(previous, now) <= PreHeaderCloseWindow;
+            // İlk ret, diğer worker'lar henüz diske yazmadıysa bile sonraki kapanış için kanıttır.
+            _preHeaderCloses[endpoint] = now;
+            var persisted = Volatile.Read(ref _lastPersistedTimestamp);
+            return repeated && persisted > attemptStart
+                && Options.TimeProvider.GetElapsedTime(persisted) < PreHeaderCloseWindow;
+        }
+    }
 
     /// <summary>Uzun süre sinyal gelmediyse sınırı 1 artırır (monitor çağırır).</summary>
     public void TryRecoverLimit()
@@ -210,6 +250,8 @@ internal sealed class AttemptState(CancellationTokenSource cts, long startTimest
     public readonly long StartTimestamp = startTimestamp;
     public int StalledFlag;
     public int GotBytesFlag;
+    public Uri? RequestUri { get; set; }
+    public bool HasStreamingResponse { get; set; }
 
     /// <summary>Bu denemede gövdeden en az bir bayt okundu (ilk bayttan önce stall ayrımı için).</summary>
     public bool GotBytes => Volatile.Read(ref GotBytesFlag) != 0;

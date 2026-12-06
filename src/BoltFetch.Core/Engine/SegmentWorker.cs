@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using BoltFetch.Storage;
 using BoltFetch.Telemetry;
 
@@ -21,10 +22,13 @@ internal sealed class TransientFailureException(string message, Exception? inner
 }
 
 /// <summary>
-/// Sessiz eşzamanlılık sınırı: bu deneme ilk bayttan önce durdu (yanıt/gövde gelmedi), oysa başka worker'lar aynı dönemde ilerliyordu.
-/// 429 gibi işlenir (bağlantı sınırı düşer, ilerlemesiz hata sayacı tüketilmez).
+/// Sessiz eşzamanlılık sınırı: ilk bayttan önce durma veya tekrarlanan başlık öncesi kopma, diğer worker'lar ilerlerken.
+/// İlerlemesiz hata sayacı tüketilmez. Başlık öncesi kapanışta sınır gözlenen kapasiteye göre düşer.
 /// </summary>
-internal sealed class SilentLimitException(string message) : Exception(message);
+internal sealed class SilentLimitException(string message, int? observedCapacity = null, Exception? inner = null) : Exception(message, inner)
+{
+    public int? ObservedCapacity { get; } = observedCapacity;
+}
 
 /// <summary>429: sunucu hız sınırı uyguluyor. Normal hata sayacını tüketmez; bağlantı sınırı düşürülür.</summary>
 internal sealed class RateLimitedException(string message, TimeSpan? retryAfter) : Exception(message)
@@ -54,11 +58,11 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
     private bool _holdsSlot;
     private bool _attemptSolo;
 
-    // Trace durumu (yalnız kayıt açıkken anlamlı): son HTTP isteğinin kimliği, segment içi deneme no, HTTP yanıtı alındı mı,
-    // denemenin başlangıcı ve istenen aralığın (dışlayıcı) sonu.
+    private bool _gotHeaders;
+
+    // Trace durumu: HTTP istek kimliği, segment içi deneme no, başlangıç zamanı ve istenen aralığın (dışlayıcı) sonu.
     private int _attemptId;
     private int _segTry;
-    private bool _gotHeaders;
     private long _attemptTs;
     private long _requestEnd;
 
@@ -276,7 +280,8 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             {
                 MadeProgress(segment, ref furthest);
                 var rl = ex as RateLimitedException;
-                var signal = rl is not null ? session.OnRateLimited(_attemptSolo) : session.OnSilentLimit(_attemptSolo);
+                var observedCapacity = (ex as SilentLimitException)?.ObservedCapacity;
+                var signal = rl is not null ? session.OnRateLimited(_attemptSolo) : session.OnSilentLimit(_attemptSolo, observedCapacity);
                 if (signal.SoloStreak > options.MaxRateLimitRetries)
                 {
                     throw new BoltFetchException(
@@ -293,13 +298,16 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                     session.AddRetry();
                 }
 
+                // TCP kapanışlarında normal ağ hatası bekleme ölçeği, 429 ve watchdog için mevcut ölçek kullanılır.
+                var baseDelay = observedCapacity is not null ? options.RetryBaseDelay : options.RateLimitBaseDelay;
+                var maxDelay = observedCapacity is not null ? options.RetryMaxDelay : options.RateLimitMaxDelay;
                 var backoff = TimeSpan.FromTicks(Math.Min(
-                    options.RateLimitMaxDelay.Ticks,
-                    options.RateLimitBaseDelay.Ticks * (1L << Math.Clamp(signal.BackoffStreak - 1, 0, 20))));
+                    maxDelay.Ticks, baseDelay.Ticks * (1L << Math.Clamp(signal.BackoffStreak - 1, 0, 20))));
                 var wait = rl?.RetryAfter is { } serverWait && serverWait > backoff ? serverWait : backoff; // Retry-After: 0 sıkı döngü yapmaz
                 session.Trace?.Write(
                     "retry_wait", activity.Id, segment.Id, _attemptId,
                     ("reason", rl is not null ? "rate_limit" : "silent_limit"), ("delay_ms", wait.TotalMilliseconds),
+                    ("before_response_headers", !_gotHeaders),
                     ("retry_after", rl?.RetryAfter is not null), ("retry_after_ms", rl?.RetryAfter?.TotalMilliseconds),
                     ("backoff_streak", signal.BackoffStreak), ("solo_streak", signal.SoloStreak), ("reduced", signal.Reduced));
                 await WaitReleasingSlotAsync(wait, ct).ConfigureAwait(false);
@@ -404,11 +412,11 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         }
 
         _attemptSolo = session.Gate.Limit <= 1; // yuva elimizde: sınır 1 ise bu deneme gerçekten tek bağlantı
+        _gotHeaders = false;
         var tr = session.Trace;
         if (tr is not null)
         {
             _attemptId = session.NextRequestId();
-            _gotHeaders = false;
             _requestEnd = end;
             _attemptTs = Stopwatch.GetTimestamp();
         }
@@ -424,7 +432,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         {
             try
             {
-                await DownloadRangeAsync(segment, start, end, attemptCts.Token).ConfigureAwait(false);
+                await DownloadRangeAsync(segment, start, end, attempt, attemptCts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && attempt.WasStalled)
             {
@@ -436,8 +444,20 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
 
                 throw new TransientFailureException("Bağlantı durdu (watchdog: bayt gelmedi).", isStall: true);
             }
+            catch (Exception ex) when (!_gotHeaders && !attemptCts.IsCancellationRequested && session.RangeMode
+                && attempt.RequestUri is { } uri && IsPreHeaderConnectionClose(ex)
+                && session.IsRepeatedPreHeaderClose(uri, attempt.StartTimestamp))
+            {
+                throw new SilentLimitException("Diğer bağlantılar ilerlerken yanıt başlıklarından önce bağlantı tekrar kapandı.",
+                    session.StreamingResponses, ex);
+            }
             finally
             {
+                if (attempt.HasStreamingResponse)
+                {
+                    session.EndStreamingResponse();
+                }
+
                 activity.EndAttempt();
             }
 
@@ -465,6 +485,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         {
             OperationCanceledException when ct.IsCancellationRequested => "cancelled",
             OperationCanceledException => "aborted",
+            SilentLimitException { ObservedCapacity: not null } => "silent_limit",
             SilentLimitException => "stalled",
             TransientFailureException { IsStall: true } => "stalled",
             ReProbeRequiredException => "reprobe",
@@ -480,7 +501,27 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             ("persisted", _attemptPersistedBytes), ("dur_ms", Stopwatch.GetElapsedTime(_attemptTs).TotalMilliseconds));
     }
 
-    private async Task DownloadRangeAsync(Segment segment, long start, long end, CancellationToken token)
+    private static bool IsPreHeaderConnectionClose(Exception error)
+    {
+        for (Exception? ex = error; ex is not null; ex = ex.InnerException)
+        {
+            switch (ex)
+            {
+                case HttpRequestException { StatusCode: not null }:
+                    return false;
+                case HttpRequestException { HttpRequestError: HttpRequestError.ResponseEnded }:
+                case HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }:
+                case EndOfStreamException:
+                case SocketException { SocketErrorCode: SocketError.ConnectionRefused or SocketError.ConnectionReset
+                    or SocketError.ConnectionAborted or SocketError.NetworkReset }:
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private async Task DownloadRangeAsync(Segment segment, long start, long end, AttemptState attempt, CancellationToken token)
     {
         var manager = session.Manager;
         var url = session.Refresher.Current;
@@ -502,12 +543,9 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             url.HeadersKept,
             token,
             session.RangeMode ? session.IfRange : null,
-            tr is null ? null : new TraceRequestInfo("segment", activity.Id, segment.Id, _attemptId)).ConfigureAwait(false);
+            tr is null ? null : new TraceRequestInfo("segment", activity.Id, segment.Id, _attemptId), attempt).ConfigureAwait(false);
+        _gotHeaders = true;
         session.RecordConnectOverhead(_time.GetElapsedTime(sent));
-        if (tr is not null)
-        {
-            _gotHeaders = true;
-        }
 
         var response = redirected.Response;
         tr?.Write(
@@ -516,6 +554,8 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             ("content_range", response.Content.Headers.ContentRange?.ToString()), ("http", response.Version.ToString()),
             ("retry_after", response.Headers.RetryAfter is not null), ("ttfb_ms", _time.GetElapsedTime(sent).TotalMilliseconds));
         ValidateResponse(response, start, end, url.Generation);
+        session.StartStreamingResponse();
+        attempt.HasStreamingResponse = true;
 
         var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         await using (stream.ConfigureAwait(false))

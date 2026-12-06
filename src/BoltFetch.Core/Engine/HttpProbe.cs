@@ -206,7 +206,8 @@ public sealed class HttpProbe(HttpMessageInvoker client)
 
     internal async Task<RedirectedResponse> SendFollowingRedirectsAsync(
         DownloadRequest request, HttpMethod method, (long From, long ToInclusive)? range,
-        Uri startUri, bool keepHeaders, CancellationToken cancellationToken, string? ifRange, TraceRequestInfo? traceInfo)
+        Uri startUri, bool keepHeaders, CancellationToken cancellationToken, string? ifRange, TraceRequestInfo? traceInfo,
+        AttemptState? attempt = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(startUri);
@@ -258,6 +259,11 @@ public sealed class HttpProbe(HttpMessageInvoker client)
                     "request", info!.Worker, info.Segment, info.Attempt,
                     ("phase", info.Phase), ("method", method.Method), ("range_start", range?.From), ("range_end", range?.ToInclusive),
                     ("hop", followed), ("url", TraceSanitizer.Url(current)));
+            }
+
+            if (attempt is not null)
+            {
+                attempt.RequestUri = current;
             }
 
             var response = await client.SendAsync(message, cancellationToken).ConfigureAwait(false);
