@@ -238,6 +238,27 @@ internal sealed class WorkerActivity(int id)
 
     public TimeSpan? SlowSince;
 
+    // Kuyruk bölmesi referansı: bu worker'ın son bitirdiği segmentteki ölçülen hız (Speed.ResetWorker'dan ÖNCE yakalanır).
+    // Yalnız worker'ın kendi döngüsü okur/yazar.
+    private double _lastSegmentBps;
+    private long _lastSegmentTimestamp;
+
+    /// <summary>Segment bitişinde ölçülen geçerli (&gt; 0) hızı zaman damgasıyla saklar; 0/bilinmiyor ise önceki referans ve damgası korunur.</summary>
+    public void NoteFinishedSegmentSpeed(double bytesPerSecond, long timestamp)
+    {
+        if (!(bytesPerSecond > 0))
+        {
+            return; // bilinmeyen ölçüm (ör. 256 KiB altı küçük parça) önceki geçerli referansı ezmez
+        }
+
+        _lastSegmentBps = bytesPerSecond;
+        _lastSegmentTimestamp = timestamp;
+    }
+
+    /// <summary>Son bitirilen segmentin hızı; <paramref name="maxAge"/>'den eskiyse ya da yoksa 0.</summary>
+    public double FinishedSegmentSpeed(TimeProvider time, TimeSpan maxAge) =>
+        _lastSegmentTimestamp != 0 && time.GetElapsedTime(_lastSegmentTimestamp) <= maxAge ? _lastSegmentBps : 0;
+
     public long LastByteTimestamp => Volatile.Read(ref _lastByteTimestamp);
 
     public void Touch(TimeProvider time) => Volatile.Write(ref _lastByteTimestamp, time.GetTimestamp());

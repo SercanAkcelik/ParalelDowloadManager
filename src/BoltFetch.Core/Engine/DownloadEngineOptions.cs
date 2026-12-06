@@ -12,6 +12,15 @@ public sealed class DownloadEngineOptions
     /// <summary>Bölme için en az kalan bayt ve ilk bölmedeki en küçük segment (K3).</summary>
     public long MinSplitBytes { get; init; } = SegmentManager.DefaultMinSplitBytes;
 
+    /// <summary>
+    /// Dinamik bölmede kuyruk eşiği: boştaki worker için, ötekilerden belirgin yavaş bir segment (hız &lt;= <see cref="TailSlowRatio"/> x referans hız,
+    /// tahmini bitiş maliyetin 2 katı ve en az 250 ms) bu kadar küçük kalana dek bölünür. 0 = kapalı. İlk parça sayısını etkilemez; hız sınırı etkinken çalışmaz.
+    /// </summary>
+    public long TailMinSplitBytes { get; init; } = 64 * 1024;
+
+    /// <summary>Kuyruk bölmesi için kurban hızının referans hızlı hıza oranı üst sınırı.</summary>
+    public double TailSlowRatio { get; init; } = 0.5;
+
     /// <summary>Bölme eşiğinde bağlantı maliyeti çarpanı k (K3). 0 = yalnız MinSplitBytes.</summary>
     public double ConnectionCostFactor { get; init; } = 2;
 

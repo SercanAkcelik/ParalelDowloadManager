@@ -123,18 +123,20 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             string? ifRange;
             if (resume is not null)
             {
-                manager = SegmentManager.FromSnapshot(resume.Segments, _options.MinSplitBytes);
+                manager = SegmentManager.FromSnapshot(resume.Segments, _options.MinSplitBytes, time);
                 kind = resume.ValidatorKind;
                 ifRange = ResumeValidator.IfRangeValue(kind, resume.ETag, resume.LastModified);
             }
             else
             {
                 manager = rangeMode
-                    ? SegmentManager.CreateInitial(total!.Value, initialConnections, _options.MinSplitBytes)
-                    : SegmentManager.CreateSingle(total);
+                    ? SegmentManager.CreateInitial(total!.Value, initialConnections, _options.MinSplitBytes, time)
+                    : SegmentManager.CreateSingle(total, time);
                 kind = ResumeValidator.Classify(info, time);
                 ifRange = ResumeValidator.IfRangeValue(kind, info.ETag, info.LastModified);
             }
+
+            manager.ConfigureTail(_options.TailMinSplitBytes, _options.TailSlowRatio);
 
             if (rangeMode)
             {

@@ -48,6 +48,8 @@ internal sealed class ReProbeRequiredException(int generation, HttpStatusCode st
 internal sealed class SegmentWorker(DownloadSession session, WorkerActivity activity)
 {
     private readonly TimeProvider _time = session.Options.TimeProvider;
+    private static readonly TimeSpan TailReferenceMaxAge = TimeSpan.FromSeconds(5);
+
     private long _attemptPersistedBytes;
     private bool _holdsSlot;
     private bool _attemptSolo;
@@ -76,7 +78,9 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                 }
 
                 var tr = session.Trace;
-                acquired = session.Manager.TryAcquire(out var segment, out _, out var split, tr is not null);
+                // Kuyruk kuralı referansı: bu worker'ın son bitirdiği segmentin hızı (5 sn'den eskiyse yok); hız sınırı etkinse kural kapalı.
+                var tail = new TailSplitContext(activity.FinishedSegmentSpeed(_time, TailReferenceMaxAge), !session.IsThrottled);
+                acquired = session.Manager.TryAcquire(out var segment, out _, out var split, tr is not null, tail);
                 if (tr is not null && split is { } decision)
                 {
                     TraceSplit(tr, decision);
@@ -101,6 +105,8 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                     try
                     {
                         await RunSegmentAsync(segment!, ct).ConfigureAwait(false);
+                        // Bitirilen segmentin hızı kuyruk bölmesine referans olur; kurban hızıyla aynı tanım (manager ölçer, ilk bayttan).
+                        activity.NoteFinishedSegmentSpeed(session.Manager.MeasureSegmentSpeed(segment!), _time.GetTimestamp());
                     }
                     finally
                     {
@@ -146,6 +152,8 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         tr.Write(
             "split", activity.Id, d.NewSegmentId, 0,
             ("decision", d.Decision), ("result", d.Outcome), ("reason", d.Reason), ("victim", d.VictimId), ("victim_remaining", d.VictimRemaining),
+            ("victim_bps", d.Reason == "tail" ? d.VictimBps : null), ("ref_bps", d.RefBps > 0 ? d.RefBps : null),
+            ("eta_ms", d.Reason == "tail" ? d.EtaMs : null),
             ("threshold", d.Threshold), ("cost_bytes", d.CostBytes), ("victim_slow", d.VictimSlow),
             ("new_start", d.NewStart), ("new_end", d.NewEnd), ("active_segments", d.ActiveSegments),
             ("idle_workers", session.IdleWorkers), ("limit", session.Gate.Limit));
