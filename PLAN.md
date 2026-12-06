@@ -268,7 +268,7 @@ Kademeli ilerlenir; bir adım hedefi tutturursa sonrakine geçilmez.
   - Fazladan indirme diğer senaryolarda en fazla +2 yüzde puan.
   - Birim testleri yazıldı.
 
-### 15c — HTTP öncesi kapanan bağlantılar (`max2`)
+### 15c — HTTP öncesi kapanan bağlantılar (`max2`) ✅ kısmen (süre ~2×; istek hedefi tutmadı; sonuç: `docs/bench/FAZ15C.md`)
 - 15a'daki `-c 2` sonucuna göre: kazancın ne kadarı bağlantı sınırından geliyor?
 - **Sinyal:** aynı uçta tekrarlanan, HTTP yanıtından önce kapanma, ama yalnızca yakın zamanda doğrulanmış ilerleme varken. İlk ret, diğer bağlantıların ilk baytından önce gelebilir.
 - **Tepki:** kalıcı bir sınır değil, süreli düşüş ve tek yoklama.
@@ -292,6 +292,40 @@ Kademeli ilerlenir; bir adım hedefi tutturursa sonrakine geçilmez.
 - IDM ve MDM ayar koruma ve geri yükleme kuralları aynen geçerli.
 
 **Kapsam dışı (sonraya):** `--add` açılış profili, `drop2m` ince ayarı, `big1g` araştırması, çoklu ayna.
+
+## Faz 16 — Masaüstü: indirme bitti penceresi ve kategori klasörleri (planlandı; Faz 15'ten sonra)
+Kullanıcı isteği (2026-12-07). IDM/MDM'deki iki davranış. Kod kopyalanmaz; davranış sıfırdan tasarlanır.
+
+### 16a — "İndirme tamamlandı" penceresi
+- Bir indirme başarıyla bitince küçük, odak çalmayan bir pencere açılır: dosya adı, boyut, konum, süre ve ortalama hız.
+  - Düğmeler: **Aç**, **Klasörü aç** (Explorer'da dosya seçili) ve **Kapat**.
+  - "Bir daha gösterme" kutusu ayara bağlanır. Ayar: `ShowCompletionDialog`, varsayılan açık.
+  - Mevcut tepsi balonu kalır; ikisi ayrı ayrı açılıp kapatılabilir.
+- Aynı anda birden çok indirme biterse pencereler üst üste yığılmaz (tek pencere + sıra ya da kısa liste).
+  - Tam ekran/oyun modunda (Windows "Rahatsız etmeyin") pencere açılmaz, balon yeterli.
+- Hatalı biten indirme pencere açmaz; mevcut hata gösterimi devam eder.
+- Pencere yalnız "Aç" düğmesiyle dosya çalıştırır. Kullanıcı açık tıklamadan hiçbir şey çalıştırılmaz.
+- **Kabul:**
+  - ViewModel ve ayar testleri yazılır.
+  - Elle kontrol listesine madde eklenir.
+  - Ekran görüntüsüyle %100 ve %150 ölçekte kontrol edilir.
+
+### 16b — Kategoriye göre klasörleme
+- Varsayılan klasörün (ör. `İndirilenler`) altında kategori alt klasörleri: **Compressed, Documents, Music, Programs, Video, General** (diğer her şey).
+  - Uzantı listeleri varsayılan olarak gelir. Örnekler:
+    - Compressed: zip, rar, 7z, tar, gz
+    - Programs: exe, msi, msix, apk
+    - Video: mp4, mkv, avi, mov, webm
+    - Music: mp3, flac, wav, m4a, ogg
+    - Documents: pdf, doc(x), xls(x), ppt(x), txt, epub
+- Ayar: "Kategorilere göre klasörle" (varsayılan açık); kategori adları ve uzantılar Ayarlar'da düzenlenebilir.
+- Hedef klasör, dosya adı belirlenince (probe sonrası, `Content-Disposition` dahil) seçilir. Kullanıcı Ekle penceresinde klasörü elle değiştirdiyse kategori uygulanmaz.
+- CLI'de varsayılan davranış değişmez (`-o` ne diyorsa o). İsteğe bağlı `--categorize` sonraya.
+- Kategori klasörü gerekince oluşturulur. Yol güvenliği mevcut kurallarla aynıdır: hedef, kök klasörün dışına çıkmaz.
+- **Kabul:**
+  - Core'da kategori eşleme ve yol testleri yazılır.
+  - Ayar kalıcılığı test edilir.
+  - Masaüstünde Ekle penceresi önerilen klasörü gösterir.
 
 ## Açık konular / notlar
 - Spectre.Console'un trim/AOT uyarıları Faz 6'da kontrol edilecek; sorun çıkarsa yalnız CLI projesinde bastırma veya sade renderer'a düşüş.

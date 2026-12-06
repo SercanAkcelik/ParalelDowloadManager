@@ -1,0 +1,9 @@
+Faz 15c revize 1’i uyguladım.
+
+1. **Kapasiteye göre düşürme.** Tekrarlanan başlık öncesi kapanış sinyali, sınırı o anda gövdesi aktarılan başarılı yanıt sayısına indiriyor. Alt sınır 1. Sayaç kilitsiz ve trace kapalıyken de çalışıyor. Kapasite sinyali cooldown’ı atlıyor. 429 ve watchdog sinyalleri mevcut yarıya indirme ve cooldown davranışını kullanıyor. `concurrency` olayına `reason: capacity` ve `observed` eklendi. [ConcurrencyController.cs](/C:/dev/BoltFetch/src/BoltFetch.Core/Engine/ConcurrencyController.cs), [ConcurrencyGate.cs](/C:/dev/BoltFetch/src/BoltFetch.Core/Engine/ConcurrencyGate.cs), [DownloadSession.cs](/C:/dev/BoltFetch/src/BoltFetch.Core/Engine/DownloadSession.cs), [SegmentWorker.cs](/C:/dev/BoltFetch/src/BoltFetch.Core/Engine/SegmentWorker.cs)
+2. **İstek sayısı.** `TryAcquire` zaten bekleyen segmentleri yeni bölmeden önce alıyor. Ret sırasında worker’a atanmış aralıkları birleştirmek yeniden deneme ve journal tutarlılığını riske atacağı için revizyondaki istisnayı kullandım. `max2` için ≤400 ms ve ≤12 istek hedefleri ile performans regresyonları ölçülmedi. [SegmentManager.cs](/C:/dev/BoltFetch/src/BoltFetch.Core/Engine/SegmentManager.cs:349)
+3. **Testler.** Mock sunucuda sınırın 8’den doğrudan 2’ye ve 5’e indiği, indirilen dosyanın bayt bayt doğru olduğu ve tekil resetin sınırı düşürmediği doğrulandı. Mevcut 429 `Retry-After` testleri dahil 44 hedefli test geçti. [TraceTests.cs](/C:/dev/BoltFetch/tests/BoltFetch.Tests/TraceTests.cs)
+
+`dotnet build`, Windows SDK görüntü adı parametresiyle 0 uyarı ve 0 hatayla tamamlandı. `dotnet test` tam paketinde 680 testin 665’i geçti. 15 HTTP/2 ve HTTPS testi, test sunucusu PFX sertifikasını yüklerken hata verdi. Korumalı alan dışında doğrulama için otomatik onay isteği reddedildi.
+
+Dosya sınırları ve mevcut satır sonları korundu. Commit atılmadı, benchmark çalıştırılmadı.

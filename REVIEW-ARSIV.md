@@ -201,3 +201,18 @@ Neden: worker küçük bir kuyruk parçasını bitirince `MeasureSegmentSpeed` 2
 
 **Opus doğrulaması (ölçümde):** eşit hızlı senaryolarda (`lat150`, `signed`, `fast32`, `max2`, `max5reject`, `perconn2m`) trace açık koşuda `reason=tail` sayısı 0 olmalı.
 - **Kapanış (Opus):** revize 5 sonrası `slow1of3` 0,87/0,90 sn; eşit hızlı senaryolarda `tail`=0 (`results/tr15b-r5-*`); onaylandı.
+
+## Faz 15c — revize 1 (Opus, trace'e dayalı)
+Ölçüm `results/m15c-*` (eşleştirilmiş, 5 tur): `max2` 848 → 541 ms (default), 855 → 544 (equal8); istek medyanı 27 (değişmedi). Hedef ≤ 400 ms, ≤ 12 istek tutmadı. `max5reject/equal8` 248 → 432 ms (q3 1091). `drop2m` farkı trace ile gürültü çıktı (eşzamanlılık olayı yok, 204–341 ms).
+Trace `results/tr15c-*`:
+- `max2`: sınır yalnız bir kez 8 → 4 iniyor; sonra her sinyal `signal_no_change` (yarıya düşürme cooldown'ı). 2'ye hiç inmiyor. Segment isteği 33–38, bölme 16–18.
+- `max5reject`: 8 → 4 (sunucu 5'e izin veriyor) → bir bağlantı boşa.
+
+**Yapılacak:**
+1. **Kapasiteye göre düşürme (yalnız başlık öncesi kapanma sinyali için):** sinyal anında bu indirmede yanıt başlıklarını almış ve hâlâ akan (başarılı) bağlantı sayısı = gözlenen sunucu kapasitesi `k`. Sınırı yarıya bölmek yerine `max(1, k)` değerine indir (yalnız aşağı; mevcut sınırdan büyükse dokunma). Cooldown bu yol için engel olmamalı; ama aynı `k` ile tekrar sinyal gelirse değişiklik yok. 429 ve watchdog-stall sinyalleri mevcut yarıya düşürme + cooldown davranışında kalır.
+   - `k` sayımı için akan bağlantıyı (headers alındı, deneme sürüyor) izleyen hafif bir sayaç ekle (WorkerActivity / session düzeyinde); trace açık/kapalı fark etmeksizin çalışmalı ve kilitsiz/ucuz olmalı.
+   - Trace: `concurrency` olayına `reason: capacity` ve `observed` (k) ekle.
+2. **İstek sayısı:** sınır düştükten sonra henüz başlamamış (hiç bayt alınmamış, worker'a atanmamış) bitişik segmentler varsa, yeni sınıra göre birleştir ya da sınır düşükken boştaki worker'ın yeni bölme yapmasını, sırada bekleyen başlanmamış segment varken engelle — hangisi daha güvenli/az değişiklikse. Amaç: `max2`'de istek ≤ 12. Journal/snapshot tutarlılığını koru (başlanmamış segmentlerin aralığı değişirse kalıcı durum ile uyum). Bu madde riskliyse gerekçesiyle sadece 1. maddeyi yap ve sınırlamayı yaz.
+3. Testler: `max2` benzeri mock (2 bağlantı izin, fazlası başlık öncesi kapatılır) → sınır 2'ye iner (yarıya bölme ile 4'te kalmaz); 5 izinli mock → sınır 5'te kalır (4'e inmez); tekil reset → düşüş yok; 429 testleri değişmeden geçer; birleştirme yapıldıysa SHA ve journal-devam testi.
+
+Kabul (Opus ölçecek): `max2` ≤ 400 ms ve istek ≤ 12 (default, equal8); `max5reject`, `drop2m`, `gofile5`, `slow1of3` gerilemez.
