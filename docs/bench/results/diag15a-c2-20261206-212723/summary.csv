@@ -1,0 +1,2 @@
+﻿"config","scenario","client","n","ok","medianE2eMs","q1Ms","q3Ms","iqrMs","minMs","maxMs","medianStartMs","medianTransferMs","medianMbps","medianConnections","medianRequests","medianMaxOpenConn","medianOverfetch","sum429","sum403","sumRejected","sumAborted","sumNag","ratioVsCli","mwU","mwP"
+"default","max2","BoltFetchCli","3","3","287.3","248.2","344.5","96.3","209","401.6","91","72","182.469","2","4","2","1.012","0","0","1","0",,"1",,

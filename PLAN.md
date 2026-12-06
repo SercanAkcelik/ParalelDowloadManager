@@ -231,7 +231,7 @@ Dayanak: `docs/bench/DEGERLENDIRME.md`. Plan, Opus taslağı (`docs/bench/FAZ15-
 - Fazladan indirme = `bytesSent / dosyaBoyutu − 1`, başlangıca göre yüzde puan olarak verilir.
 - Gerileme matrisi: `perconn2m`, `lat150`, `signed`, `fast32`, `drop2m`, `max5reject`, `gofile5`, `tiny`, `big1g`, `norange`, `line100` ve `pause` (kesinti sonrası bütünlük dahil).
 
-### 15a — Teşhis kaydı (davranış değişmez)
+### 15a — Teşhis kaydı (davranış değişmez) ✅ onaylandı (`408dfa6`, teşhis: `docs/bench/FAZ15-TESHIS.md`)
 - İsteğe bağlı JSONL olay kaydı: CLI `--trace dosya`, kapalıyken maliyetsiz.
   - Zaman damgası monoton; her olayda worker, segment ve deneme kimliği bulunur.
   - Olaylar: bağlantı açma, HTTP başlıkları, ilk gövde baytı, kapanma ve nedeni, Range, yuva bekleme, retry beklemesi, bölme kararı (kurban parça, kalan bayt, eşik, yavaş işareti), watchdog kararı ve hız.
@@ -243,7 +243,7 @@ Dayanak: `docs/bench/DEGERLENDIRME.md`. Plan, Opus taslağı (`docs/bench/FAZ15-
   - `-c 2` ile ne kadar kazanılıyor.
 - **Kabul:** kayıt kapalıyken eşleştirilmiş koşuda gerileme yok; testler geçiyor; teşhis belgesi hipotezleri doğruluyor ya da çürütüyor.
 
-### 15a2 — Bench düzeneği (ayrı commit)
+### 15a2 — Bench düzeneği (ayrı commit) ✅ onaylandı (`375735f`)
 - Turlar arasında güvenli durdurma (durdurma dosyası).
 - İnternet ön kontrolü: kısa bir ranged GET.
   - Not: tek başarılı GET, sekiz bağlantıdaki 429'u sınamaz. Ön kontrol yalnızca açıkça kısıtlanmış sunucuyu atlamak içindir.
@@ -363,3 +363,4 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - **Kaldığı yer (2026-12-06):** Faz 14a (`5f4e3c3`) ve 14b (`e3fee41`) tamam ✅. 5 saatlik kullanım %99 → durduruldu. **Sıradaki: 14c** — kullanıcıya süre bildirilip önce 3 turluk kuru deneme (`tools/bench/Run-Bench.ps1 -Rounds 3 -Warmup 1 -Scenarios all -Clients BoltFetchCli,BoltFetchDesktop,IDM,MdmCli,MdmApp -Configs default,equal8 -VerifyCleanup`), sonra 5–7 tur tam çalıştırma + `-Internet`; `docs/bench/RAPOR.md` ve Faz 15 önerileri (uygulanmaz). `docs/bench/results/dryrun-*` commit'e girmez. MDM 0.5.2 kurulu: `%USERPROFILE%\Downloads\MisterDownloadManager-0.5.2-x64\MisterDownloadManager-0.5.2-x64`. Push yapılmadı.
 - **Kaldığı yer (2026-12-06):** Faz 14 tamam ✅ (14c: `docs/bench/RAPOR.md`; koşular `docs/bench/results/{full,idm,inet}-*`; betik düzeltmesi: IDM deneme penceresi + Hetzner HEAD). Ortam test öncesiyle aynı (IDM kayıt/CstmHdrs/dat, BoltFetch LOCALAPPDATA, Run, native messaging). **Sıradaki: Faz 15** — öneriler PLAN.md'de (öncelik 1 yavaş bağlantı, 2+3 masaüstü 8 bağlantı + AIMD). `probe-*`/`dryrun-*` commit'e girmedi. Push yapılmadı.
 - **Kaldığı yer (2026-12-06):** Faz 15 planlandı (Opus taslağı + Codex incelemesi). **Sıradaki: 15a** (trace + teşhis, davranış değişmez) → `uygulayici`, paralelde 15a2 → Codex. İş bölümü tablosu Faz 15 başlığında. Push yapılmadı.
+- **Kaldığı yer (2026-12-06):** Faz 15a ✅ + 15a2 ✅. Teşhis: slow1of3 kuyruğu 1 MiB bölme eşiği + watchdog `SlowRuleMinWorkers` (2 worker kalınca devre dışı) → 15b adım 2 doğru hedef; max2'de 39–43 gönderimin 12–16'sı başlık öncesi kapanıyor, eşzamanlılık hiç düşmüyor, `-c 2` %67 hızlı → 15c doğru hedef. `big1g` disk gürültüsü ±%40 (A/A), 15b'de izlenecek. Taban exe `publish/baseline-15a/` (15a öncesi). **Sıradaki: 15b** (Sonnet yazar, Codex + Opus inceler). Push yapılmadı.

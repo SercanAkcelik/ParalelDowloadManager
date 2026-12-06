@@ -1,0 +1,8 @@
+[FAZ15-TESHIS.md](/C:/dev/BoltFetch/docs/bench/FAZ15-TESHIS.md) yazıldı.
+
+- **15a’nın süre kabulü açık.** 28 karşılaştırmanın 25’i tolerans içinde. `big1g` iki konfigürasyonda, `drop2m` ise `equal8`’de toleransı aştı. Tur değişkenliği ve koşu sırası nedeniyle kalıcı bir sürüm gerilemesi belirsiz.
+- **`slow1of3` kuyruğunu 1 MiB eşiği açıklıyor.** Yavaş segmentler eşiğin hemen altında kaldı. Son hızlı worker bittikten sonra yavaş parçaların tamamlanması yaklaşık 8,16–8,17 saniye sürdü.
+- **Watchdog altı turun hiçbirinde yavaş segment işaretlemedi.** İki aktif worker kalan kuyruklarda asgari üç worker koşulu devreye giriyor. Üç worker kalan turlarda hız örnekleri kaydedilmediği için hangi koşulun belirleyici olduğu belirsiz.
+- **`max2` sayaç farkı her turda açıklandı.** İstemci 39–43 gönderim kaydetti, sunucu 27 HTTP isteği gördü. Aradaki 12–16 gönderim HTTP başlıklarından önce kapandı ve üstel bekleme tetikledi. Eşzamanlılık sınırı düşmedi.
+- **`max2 -c 2` medyanı 287,3 ms ve 4 HTTP isteğine indirdi.** Süre `default`’a göre %68,1, `equal8`’e göre %66,4 azaldı. İlk segment sayısı da düştüğü için TCP retlerini önlemenin tek başına katkısı ayrıştırılamıyor.
+- **15b için ilk adım**, yazma ve journal bütünlüğü testlerinden sonra dinamik bölme eşiğini düşürmek. **15c için ilk adım**, doğrulanmış ilerleme varken tekrarlanan erken kapanışları geçici eşzamanlılık düşüşüne ve tek yoklamaya bağlamak.
