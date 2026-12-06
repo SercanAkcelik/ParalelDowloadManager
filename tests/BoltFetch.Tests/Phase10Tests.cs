@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using BoltFetch.Engine;
 using BoltFetch.Models;
 using BoltFetch.Queue;
@@ -403,7 +404,7 @@ public sealed class Phase10Tests : IDisposable
         var loaded = new SettingsStore(SettingsPath, new XorProtector()).Load();
 
         Assert.NotNull(loaded.Warning);
-        Assert.Equal(4, loaded.Settings.DefaultConnections);
+        Assert.Equal(8, loaded.Settings.DefaultConnections);
         Assert.False(File.Exists(SettingsPath));
         Assert.Single(Directory.GetFiles(Path.GetDirectoryName(SettingsPath)!, "settings.json.bad-*"));
     }
@@ -414,11 +415,48 @@ public sealed class Phase10Tests : IDisposable
         var loaded = new SettingsStore(SettingsPath, new XorProtector()).Load();
 
         Assert.Null(loaded.Warning);
-        Assert.Equal(4, loaded.Settings.DefaultConnections);
+        Assert.Equal(8, loaded.Settings.DefaultConnections);
         Assert.Equal(3, loaded.Settings.MaxConcurrentDownloads);
         Assert.Equal(8, loaded.Settings.HostConnectionBudget);
         Assert.False(loaded.Settings.GlobalSpeedLimitEnabled);
         Assert.Equal(ProxyMode.System, loaded.Settings.ProxyMode);
+    }
+
+    [Fact]
+    public void Settings_legacy_default_is_migrated_and_an_explicit_v2_four_survives()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, """{"FormatVersion":1,"DefaultConnections":4,"HostConnectionBudget":12}""");
+        var store = new SettingsStore(SettingsPath, new XorProtector());
+
+        var loaded = store.Load();
+        Assert.Null(loaded.Warning);
+        Assert.Equal(8, loaded.Settings.DefaultConnections);
+        Assert.Equal(12, loaded.Settings.HostConnectionBudget);
+        using (var json = JsonDocument.Parse(File.ReadAllText(SettingsPath)))
+        {
+            Assert.Equal(2, json.RootElement.GetProperty("FormatVersion").GetInt32());
+            Assert.Equal(8, json.RootElement.GetProperty("DefaultConnections").GetInt32());
+        }
+
+        loaded.Settings.DefaultConnections = 4;
+        store.Save(loaded.Settings);
+        Assert.Equal(4, store.Load().Settings.DefaultConnections);
+    }
+
+    [Theory]
+    [InlineData(6, 6)]
+    [InlineData(0, AppSettings.MinConnections)]
+    [InlineData(99, AppSettings.MaxConnections)]
+    public void Settings_legacy_connection_choices_are_retained_and_clamped(int stored, int expected)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, $$"""{"FormatVersion":1,"DefaultConnections":{{stored}}}""");
+
+        var loaded = new SettingsStore(SettingsPath, new XorProtector()).Load();
+
+        Assert.Null(loaded.Warning);
+        Assert.Equal(expected, loaded.Settings.DefaultConnections);
     }
 
     [Fact]

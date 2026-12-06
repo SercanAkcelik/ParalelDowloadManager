@@ -64,8 +64,22 @@ public sealed class SettingsStore
             try
             {
                 var file = JsonSerializer.Deserialize(bytes, SettingsJsonContext.Default.SettingsFile);
-                if (file is { FormatVersion: SettingsFile.CurrentFormatVersion })
+                if (file is { FormatVersion: 1 or SettingsFile.CurrentFormatVersion })
                 {
+                    if (file is { FormatVersion: 1, DefaultConnections: 4 })
+                    {
+                        file.DefaultConnections = 8;
+                        file.FormatVersion = SettingsFile.CurrentFormatVersion;
+                        try
+                        {
+                            WriteFile(file);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            return new SettingsLoadResult(FromFile(file), "Ayar dosyası yeni biçime yazılamadı: " + ex.Message);
+                        }
+                    }
+
                     return new SettingsLoadResult(FromFile(file), null);
                 }
             }
@@ -94,35 +108,40 @@ public sealed class SettingsStore
         {
             var file = ToFile(normalized, out var credentialsUnavailable);
             normalized.ProxyCredentialsUnavailable = credentialsUnavailable;
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(file, SettingsJsonContext.Default.SettingsFile);
-            var dir = System.IO.Path.GetDirectoryName(Path);
-            if (!string.IsNullOrEmpty(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
-
-            var tmp = Path + ".tmp";
-            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            {
-                fs.Write(bytes);
-                fs.Flush(flushToDisk: true);
-            }
-
-            for (var attempt = 1; ; attempt++)
-            {
-                try
-                {
-                    File.Move(tmp, Path, overwrite: true);
-                    break;
-                }
-                catch (Exception ex) when (attempt < 8 && ex is IOException or UnauthorizedAccessException)
-                {
-                    Thread.Sleep(10 * attempt);
-                }
-            }
+            WriteFile(file);
         }
 
         return normalized;
+    }
+
+    private void WriteFile(SettingsFile file)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(file, SettingsJsonContext.Default.SettingsFile);
+        var dir = System.IO.Path.GetDirectoryName(Path);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        var tmp = Path + ".tmp";
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+        {
+            fs.Write(bytes);
+            fs.Flush(flushToDisk: true);
+        }
+
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(tmp, Path, overwrite: true);
+                break;
+            }
+            catch (Exception ex) when (attempt < 8 && ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(10 * attempt);
+            }
+        }
     }
 
     private SettingsFile ToFile(AppSettings s, out bool credentialsUnavailable)
@@ -259,13 +278,13 @@ public sealed class SettingsStore
 /// <summary>Diske yazılan biçim. Proxy kimlik bilgisi yalnız <see cref="ProtectedProxyCredentials"/> içindedir.</summary>
 internal sealed class SettingsFile
 {
-    public const int CurrentFormatVersion = 1;
+    public const int CurrentFormatVersion = 2;
 
     public int FormatVersion { get; set; } = CurrentFormatVersion;
 
     public string? DefaultFolder { get; set; }
 
-    public int DefaultConnections { get; set; } = 4;
+    public int DefaultConnections { get; set; } = 8;
 
     public int MaxConcurrentDownloads { get; set; } = 3;
 

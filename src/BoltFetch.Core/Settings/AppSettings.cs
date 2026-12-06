@@ -24,7 +24,7 @@ public sealed class AppSettings
     public string? DefaultFolder { get; set; }
 
     /// <summary>Yeni indirmeler için bağlantı sayısı (1..32). Aynı sunucuya giden toplam bağlantı <see cref="HostConnectionBudget"/>'ı aşmaz.</summary>
-    public int DefaultConnections { get; set; } = 4;
+    public int DefaultConnections { get; set; } = 8;
 
     public int MaxConcurrentDownloads { get; set; } = 3;
 
