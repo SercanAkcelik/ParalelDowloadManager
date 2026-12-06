@@ -1,0 +1,5 @@
+﻿"config","scenario","client","round","warmup","ok","reason","e2eMs","startMs","transferMs","mbps","requests","connections","s200","s206","s429","s403","rejected","aborted","maxOpenConn","overfetch","extra","nagClosed"
+"default","big1g","BoltFetchCli","1","false","true","","2859.9","82","2497","375.451","14","8","1","13","0","0","0","0","8","1.0027",,
+"default","big1g","BoltFetchCli","2","false","true","","2709","83","2360","396.363","13","9","1","12","0","0","0","0","9","1.0048",,
+"equal8","big1g","BoltFetchCli","1","false","true","","2759.7","162","2332","389.081","15","9","1","14","0","0","0","0","9","1.0072",,
+"equal8","big1g","BoltFetchCli","2","false","true","","2958.3","86","2668","362.957","14","8","1","13","0","0","0","0","8","1.0116",,

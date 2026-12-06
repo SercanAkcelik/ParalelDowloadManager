@@ -1,0 +1,2 @@
+﻿"config","scenario","client","round","warmup","ok","reason","e2eMs","startMs","transferMs","mbps","requests","connections","s200","s206","s429","s403","rejected","aborted","maxOpenConn","overfetch","extra","nagClosed"
+"default","slow1of3","BoltFetchCli","1","false","true","","8389.5","128","8196","4","15","8","1","14","0","0","0","0","8","1.0626",,

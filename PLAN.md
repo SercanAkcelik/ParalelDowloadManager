@@ -248,7 +248,7 @@ Dayanak: `docs/bench/DEGERLENDIRME.md`. Plan, Opus taslağı (`docs/bench/FAZ15-
 - İnternet ön kontrolü: kısa bir ranged GET.
   - Not: tek başarılı GET, sekiz bağlantıdaki 429'u sınamaz. Ön kontrol yalnızca açıkça kısıtlanmış sunucuyu atlamak içindir.
 
-### 15b — Yavaş bağlantı kuyruğu (`slow1of3`)
+### 15b — Yavaş bağlantı kuyruğu (`slow1of3`) ✅ onaylandı (adım 1+2 yeterli; sonuç: `docs/bench/FAZ15B.md`)
 Kademeli ilerlenir; bir adım hedefi tutturursa sonrakine geçilmez.
 1. **Testler önce:** bölme sırasında eşzamanlı okuma/yazma, ve süreç öldürülüp devam ettirilirken journal tutarlılığı.
 2. **Yalnız dinamik bölmede son parça eşiğini düşür:**
@@ -364,3 +364,4 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - **Kaldığı yer (2026-12-06):** Faz 14 tamam ✅ (14c: `docs/bench/RAPOR.md`; koşular `docs/bench/results/{full,idm,inet}-*`; betik düzeltmesi: IDM deneme penceresi + Hetzner HEAD). Ortam test öncesiyle aynı (IDM kayıt/CstmHdrs/dat, BoltFetch LOCALAPPDATA, Run, native messaging). **Sıradaki: Faz 15** — öneriler PLAN.md'de (öncelik 1 yavaş bağlantı, 2+3 masaüstü 8 bağlantı + AIMD). `probe-*`/`dryrun-*` commit'e girmedi. Push yapılmadı.
 - **Kaldığı yer (2026-12-06):** Faz 15 planlandı (Opus taslağı + Codex incelemesi). **Sıradaki: 15a** (trace + teşhis, davranış değişmez) → `uygulayici`, paralelde 15a2 → Codex. İş bölümü tablosu Faz 15 başlığında. Push yapılmadı.
 - **Kaldığı yer (2026-12-06):** Faz 15a ✅ + 15a2 ✅. Teşhis: slow1of3 kuyruğu 1 MiB bölme eşiği + watchdog `SlowRuleMinWorkers` (2 worker kalınca devre dışı) → 15b adım 2 doğru hedef; max2'de 39–43 gönderimin 12–16'sı başlık öncesi kapanıyor, eşzamanlılık hiç düşmüyor, `-c 2` %67 hızlı → 15c doğru hedef. `big1g` disk gürültüsü ±%40 (A/A), 15b'de izlenecek. Taban exe `publish/baseline-15a/` (15a öncesi). **Sıradaki: 15b** (Sonnet yazar, Codex + Opus inceler). Push yapılmadı.
+- **Kaldığı yer (2026-12-07):** Faz 15b ✅ — yalnız adım 1 (testler) + adım 2 (dinamik bölmede kuyruk kuralı, 64 KiB) uygulandı; adım 3/4 gerekmedi. `slow1of3` CLI medyanı 8,34 → 0,87 sn (default), 8,34 → 0,90 sn (equal8); gerileme matrisi tolerans içinde (`big1g` A/A ile gürültü), fazladan indirme ≤ +0,9 puan; eşit hızlı senaryolarda trace `tail`=0. 676 test. 5 revize turu (Codex 2 inceleme). Ayrıntı `docs/bench/FAZ15B.md`, `REVIEW-ARSIV.md`. Taban exe `publish/baseline-15b/` (15a sürümü). **Sıradaki: 15c** (`max2`, Codex yazar, Opus inceler). Push yapılmadı.

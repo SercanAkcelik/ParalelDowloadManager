@@ -160,3 +160,44 @@ Bilerek alınmayanlar (gerekçe):
 - Madde 6 null istek / meşgul `DownloadControl`: argüman hataları, indirme sayılmaz.
 - Madde 8 `HttpStatus` yazımı ve `IsSlow` okuması: tek alan erişimi; maliyet eşleştirilmiş koşuyla ölçülecek.
 - `HttpProbe.ProbeAsync` imza uyumluluğu: Core yalnız bu çözümdeki projelerce kullanılıyor, hepsi birlikte derleniyor; dış ikili uyumluluk hedefi yok.
+
+## Faz 15b adım 1+2 — revize 1 (Codex incelemesi: `docs/briefs/15b-codex-inceleme.md`)
+Uygulayıcı: Sonnet. Dosya sınırları brief'tekiyle aynı (`docs/briefs/15b.md`).
+
+**Yapılacak:**
+1. **Sıcak yol (Codex 5):** `ReportReceived` içindeki ilk-bayt zaman damgası/dalı yalnız kuyruk kuralı yapılandırılmışsa (`ConfigureTail` çağrıldı ve `TailMinSplitBytes > 0`) ve manager bölünebilirse çalışsın. Sıralı modda ve kural kapalıyken ek saat okuması olmasın.
+2. **Testler (Codex 4):**
+   - Stres testine başlangıç bariyeri ekle (`Barrier`/`ManualResetEventSlim`); worker'lar ve örnekleyici aynı anda başlasın.
+   - Öldür-devam et testinde iptalden önce en az bir bölmenin gerçekleştiğini doğrula (ör. `StealCount > 0` ya da trace `split` olayı), iptali buna bağla.
+   - Uçtan uca kuyruk testinde süre eşiğine ek olarak trace ile en az bir `split` olayında `reason="tail"` olduğunu doğrula. Süre eşiği gevşek kalsın.
+3. **Eşit hız tutarlılığı (Codex 1) — birim testi:** `F` hazır verilmeden, gerçek akışa yakın bir senaryo yaz: iki segment aynı hızla ilerliyor; biri biter ve worker'ın ölçülen hızı `F` olur; diğerinin `v`'si ilk bayttan ölçülür. Kuyruk bölmesi **olmamalı**. Başlangıç patlaması (ilk okumada büyük blok) durumunu da kapsasın. Test başarısız olursa `F` ile `v`'yi aynı tanıma getir (ör. ikisi de ilk bayttan, en az 150 ms örnek) ve raporla.
+
+**Alınmayanlar (gerekçe):**
+- Codex 2 (hız sınırı bayrağının kilitten önce okunması): yarış penceresinde en fazla bir fazladan bölme olur; doğruluk ve bütünlük etkilenmez. Maliyet/karmaşıklık değmez.
+- Codex 3 (public fabrika imzaları): çağıranların hepsi aynı çözümde; önceden derlenmiş dış tüketici yok. Opsiyonel parametre kaynak uyumluluğunu koruyor.
+
+## Faz 15b — revize 2 (Opus, ölçüme dayalı)
+Revize 1 sonrası `slow1of3` medyanı yeniden 8,3 sn (`results/slow15b-r1-*`, req=15 → kuyruk bölmesi hiç olmadı). Neden: F'nin worker bileşeni 150 ms asgari ölçüm süresi istiyor; `slow1of3`'te hızlı segmentler ~50–120 ms'de bitiyor → F hep 0.
+**Yapılacak:** F (biten segment) için ayrı ve daha kısa asgari: süre ≥ 30 ms **ve** ölçülen bayt (ilk okuma hariç) ≥ 64 KiB. Tanım aynı kalır (ilk bayttan, ilk okuma hariç). v için 150 ms asgari aynen kalır. Revize 1'deki eşit hız/patlama testleri geçmeye devam etmeli; ayrıca "hızlı segment 100 ms'de biter, yavaş kurban 1 MiB altında → kuyruk bölmesi OLUR" testini ekle (bu regresyonu yakalayacak test).
+
+## Faz 15b — revize 3 (Opus, trace'e dayalı)
+Revize 2 sonrası da `slow1of3` 8,3 sn (`results/slow15b-r2-*`). Trace (`results/tr15b-20261206-224642/slow1of3-default-1.jsonl`): 221 kararın hiçbiri `tail` değil (207 `below_threshold`). Neden: loopback'te hızlı segmentin ilk bayttan sonuna gövde süresi 30 ms'nin altında (bağlantı kurma hariç); F yine 0.
+**Yapılacak:**
+1. F (biten segment, `MeasureSegmentSpeed`) için süre asgarisini kaldır: `elapsed` en az 1 ms'ye tabanlanır, yalnız bayt asgarisi (ilk okuma hariç ≥ 64 KiB) kalır. v için 150 ms aynen.
+2. Trace: kuyruk kuralı açıkken `none` kararlarında da `ref_bps` (worker referansı ve aktiflerden gelen F) yazılsın; teşhis için.
+3. Test: hızlı segment ~10 ms'de biter (ör. 4 MiB) → F bilinir, yavaş kurban `tail` ile bölünür. Mevcut eşit hız/patlama testleri geçmeye devam etmeli.
+
+## Faz 15b — revize 4 (Codex 2. inceleme: `docs/briefs/15b-codex-inceleme2.md`)
+Revize 3 ölçümü: `slow1of3` 0,86 sn (default/equal8), eşit hızlı 6 senaryoda trace `tail`=0. Kalan risk: kısa F örneğinde çok okumalı başlangıç patlaması F'yi şişirebilir (Codex 1).
+**Yapılacak:**
+1. F (biten segment) asgari bayt: ilk okuma hariç **≥ 256 KiB** (64 KiB yerine). 1 ms taban kalır. v değişmez.
+2. Deterministik regresyon testi (Codex 2): iki eşit hızlı segment, ortak başlangıç patlaması iki okumaya yayılır; kısa segment gerçekten **tamamlanır** (`Complete`) ve worker referansı `MeasureSegmentSpeed`'den alınır; uzun segmentte `tail` **oluşmaz**. 10 ms gerçek hızlı akış testi (4 MiB) geçmeye devam etmeli.
+**Alınmayan:** Codex 3 (hız sınırı bayrağının kilit dışında okunması) — revize 1'deki gerekçe geçerli: en fazla birkaç fazladan bölme, doğruluk etkilenmez.
+
+## Faz 15b — revize 5 (Opus, trace'e dayalı)
+Revize 4 sonrası `slow1of3` iki kipli: ~0,9 sn ya da ~2,35 sn (medyan 2,34; `results/final15b-*`, iz `results/tr15b-r4-*/slow1of3-equal8-1.jsonl`). İzde kuyruk bölmeleri 274–277 ms'de 1 MiB → 250 KiB'a iniyor, sonra her kararda `ref_bps` ≈ 135 KB/s (yalnız yavaş kurbanın v'si) → bölme duruyor.
+Neden: worker küçük bir kuyruk parçasını bitirince `MeasureSegmentSpeed` 256 KiB şartını karşılamıyor, 0 dönüyor ve `NoteFinishedSegmentSpeed` önceki **geçerli** referansı 0 ile eziyor.
+**Yapılacak:** `NoteFinishedSegmentSpeed` (ya da çağıran) ölçüm 0/bilinmiyorsa önceki referansı ve zaman damgasını korusun; yalnız geçerli ölçüm üzerine yazsın (5 sn tazelik aynı). Test: worker önce büyük hızlı segment (geçerli F), sonra 256 KiB altı küçük parça bitirir → referans korunur ve yavaş kurban `tail` ile bölünmeye devam eder.
+
+**Opus doğrulaması (ölçümde):** eşit hızlı senaryolarda (`lat150`, `signed`, `fast32`, `max2`, `max5reject`, `perconn2m`) trace açık koşuda `reason=tail` sayısı 0 olmalı.
+- **Kapanış (Opus):** revize 5 sonrası `slow1of3` 0,87/0,90 sn; eşit hızlı senaryolarda `tail`=0 (`results/tr15b-r5-*`); onaylandı.
