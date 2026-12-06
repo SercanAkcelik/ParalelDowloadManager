@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text.Json;
 using BoltFetch.Engine;
 using BoltFetch.Models;
 using BoltFetch.Queue;
+using BoltFetch.Storage;
 using BoltFetch.Tests.TestServer;
 
 namespace BoltFetch.Tests;
@@ -75,10 +77,11 @@ public sealed class QueueTests : IDisposable
         return manager;
     }
 
-    private static AddDownloadRequest AddReq(MockDownloadServer server, string folder, int connections = 2, bool start = true, long? maxSpeed = null) => new()
+    private static AddDownloadRequest AddReq(
+        MockDownloadServer server, string folder, int connections = 2, bool start = true, long? maxSpeed = null, string? query = null) => new()
     {
         MaxBytesPerSecond = maxSpeed,
-        Uri = server.FileUri,
+        Uri = query is null ? server.FileUri : new UriBuilder(server.FileUri) { Query = query }.Uri,
         TargetFolder = folder,
         Connections = connections,
         HttpVersion = HttpVersionPreference.Http11,
@@ -199,17 +202,17 @@ public sealed class QueueTests : IDisposable
     {
         await using var s1 = await MockDownloadServer.StartAsync(Throttled(12L * 1024 * 1024, 3 * 1024 * 1024));
         await using var s2 = await MockDownloadServer.StartAsync(Throttled(2L * 1024 * 1024, 4 * 1024 * 1024));
-        var m = NewManager(concurrent: 3, budget: 6);
+        var m = NewManager(concurrent: 3, budget: 1);
         var a = m.Add(AddReq(s1, Folder("a"), connections: 4)).Id;
         var b = m.Add(AddReq(s1, Folder("b"), connections: 4)).Id;
         var c = m.Add(AddReq(s1, Folder("c"), connections: 4)).Id;
         var d = m.Add(AddReq(s2, Folder("d"), connections: 4)).Id; // başka host: tam bütçe
         m.Start();
 
-        Assert.Equal(4, m.Get(a)!.GrantedConnections);
-        Assert.Equal(2, m.Get(b)!.GrantedConnections); // min(istenen 4, kalan 2)
+        Assert.Equal(1, m.Get(a)!.GrantedConnections);
+        Assert.Equal(DownloadState.Queued, m.Get(b)!.State);
         Assert.Equal(DownloadState.Queued, m.Get(c)!.State); // bütçe 0: bekler
-        Assert.Equal(4, m.Get(d)!.GrantedConnections); // c'nin ardındaki başka host tıkanmadı (baş-tıkanma yok)
+        Assert.Equal(1, m.Get(d)!.GrantedConnections); // c'nin ardındaki başka host tıkanmadı (baş-tıkanma yok)
 
         foreach (var id in new[] { a, b, c })
         {
@@ -217,7 +220,110 @@ public sealed class QueueTests : IDisposable
         }
 
         await AssertCompletedWithHashAsync(m, d, s2);
-        Assert.True(s1.PeakConcurrentServed <= 6, $"host bütçesi aşıldı: {s1.PeakConcurrentServed}");
+        Assert.Equal(1, s1.PeakConcurrentServed);
+    }
+
+    [Fact]
+    public async Task Saturated_host_shares_live_connections_and_restores_capacity_after_completion()
+    {
+        await using var server = await MockDownloadServer.StartAsync(Throttled(16L * 1024 * 1024, 2 * 1024 * 1024));
+        await using var other = await MockDownloadServer.StartAsync(Throttled(8L * 1024 * 1024, 512 * 1024));
+        var m = NewManager();
+        m.Start();
+        var a = m.Add(AddReq(server, Folder("first"), connections: 8)).Id;
+        var independent = m.Add(AddReq(other, Folder("independent"), connections: 8)).Id;
+        await WaitUntilAsync(() => server.CurrentConcurrentServed == 8 && other.CurrentConcurrentServed == 8);
+        await WaitDownloadedAsync(m, a, 1024 * 1024);
+        Assert.Equal(8, m.Get(a)!.GrantedConnections);
+        Assert.Equal(8, m.Get(independent)!.GrantedConnections);
+
+        var b = m.Add(AddReq(server, Folder("second"), connections: 8, maxSpeed: 3 * 1024 * 1024)).Id;
+        await WaitUntilAsync(() => m.Get(b)!.PersistedBytes > 0, TimeSpan.FromSeconds(1), "ikinci indirmenin ilk yazımı");
+        Assert.Equal(4, m.Get(a)!.GrantedConnections);
+        Assert.Equal(4, m.Get(b)!.GrantedConnections);
+        Assert.Equal(8, m.Get(independent)!.GrantedConnections);
+        await WaitUntilAsync(() => server.CurrentConcurrentServed == 8, TimeSpan.FromSeconds(1), "paylaşım sonrası etkin istekler");
+        for (var sample = 0; sample < 5; sample++)
+        {
+            await Task.Delay(40);
+            Assert.InRange(server.CurrentConcurrentServed, 1, 8);
+            Assert.Equal(DownloadState.Downloading, m.Get(a)!.State);
+            Assert.Equal(DownloadState.Downloading, m.Get(b)!.State);
+        }
+
+        await AssertCompletedWithHashAsync(m, a, server);
+        Assert.Equal(DownloadState.Downloading, m.Get(b)!.State);
+        Assert.Equal(8, m.Get(b)!.GrantedConnections);
+        await WaitUntilAsync(() => server.CurrentConcurrentServed == 8, TimeSpan.FromSeconds(2), "ikinci indirmenin geri kazandığı istekler");
+        await AssertCompletedWithHashAsync(m, b, server);
+        await AssertCompletedWithHashAsync(m, independent, other);
+    }
+
+    [Fact]
+    public async Task Restart_from_checkpoint_during_host_share_reduction_preserves_both_files()
+    {
+        await using var server = await MockDownloadServer.StartAsync(Throttled(12L * 1024 * 1024, 512 * 1024));
+        var m = NewManager(concurrent: 2);
+        m.Start();
+        var a = m.Add(AddReq(server, Folder("before-restart"), connections: 8, query: "job=first")).Id;
+        await WaitUntilAsync(() => server.CurrentConcurrentServed == 8);
+        await WaitDownloadedAsync(m, a);
+        var b = m.Add(AddReq(server, Folder("during-restart"), connections: 8, query: "job=second")).Id;
+        Assert.Equal(4, m.Get(a)!.GrantedConnections);
+        Assert.Equal(4, m.Get(b)!.GrantedConnections);
+        await WaitDownloadedAsync(m, b);
+        await m.FlushAsync();
+
+        var savedQueue = await File.ReadAllBytesAsync(QueueFile);
+        var firstPath = m.Get(a)!.FinalPath!;
+        var secondPath = m.Get(b)!.FinalPath!;
+        var firstCheckpoint = await ReadCheckpointAsync(firstPath);
+        var secondCheckpoint = await ReadCheckpointAsync(secondPath);
+
+        // Süreç kaybını, temiz kapanışın yazdığı son journal ve kuyruk yerine canlı kayıtları yükleyerek canlandır.
+        await m.DisposeAsync();
+        await File.WriteAllBytesAsync(QueueFile, savedQueue);
+        await WriteCheckpointAsync(firstPath, firstCheckpoint);
+        await WriteCheckpointAsync(secondPath, secondCheckpoint);
+
+        var requestsBeforeRestart = server.Requests.Count;
+        var restored = NewManager(concurrent: 2);
+        Assert.Equal(DownloadState.Paused, restored.Get(a)!.State);
+        Assert.Equal(DownloadState.Paused, restored.Get(b)!.State);
+        restored.Start();
+        Assert.True(restored.Resume(a));
+        Assert.True(restored.Resume(b));
+        await AssertCompletedWithHashAsync(restored, a, server);
+        await AssertCompletedWithHashAsync(restored, b, server);
+        Assert.Equal(firstPath, restored.Get(a)!.FinalPath);
+        Assert.Equal(secondPath, restored.Get(b)!.FinalPath);
+        var resumedRequests = server.Requests.Skip(requestsBeforeRestart).ToArray();
+        AssertResumedFromCheckpoint(firstCheckpoint, "/file?job=first", resumedRequests);
+        AssertResumedFromCheckpoint(secondCheckpoint, "/file?job=second", resumedRequests);
+    }
+
+    private static async Task<DownloadMetadata> ReadCheckpointAsync(string finalPath)
+    {
+        DownloadMetadata? checkpoint = null;
+        await WaitUntilAsync(() =>
+        {
+            var (status, metadata) = ResumeJournal.TryLoad(finalPath);
+            checkpoint = metadata;
+            return status == JournalLoadStatus.Ok && metadata!.Segments.Any(s => s.PersistedOffset > s.Start && s.PersistedOffset < s.End);
+        });
+        return checkpoint!;
+    }
+
+    private static Task WriteCheckpointAsync(string finalPath, DownloadMetadata checkpoint) =>
+        File.WriteAllBytesAsync(ResumeJournal.MetaPathFor(finalPath),
+            JsonSerializer.SerializeToUtf8Bytes(checkpoint, BoltFetchJsonContext.Default.DownloadMetadata));
+
+    private static void AssertResumedFromCheckpoint(DownloadMetadata checkpoint, string path, RecordedRequest[] requests)
+    {
+        var resumedPrefixes = checkpoint.Segments.Where(s => s.PersistedOffset > s.Start && s.PersistedOffset < s.End)
+            .Select(s => $"bytes={s.PersistedOffset}-").ToArray();
+        Assert.Contains(requests, r => r.PathAndQuery == path && r.GetHeader("Range") is { } range
+            && resumedPrefixes.Any(prefix => range.StartsWith(prefix, StringComparison.Ordinal)));
     }
 
     [Fact]

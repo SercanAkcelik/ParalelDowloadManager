@@ -2,7 +2,7 @@ namespace BoltFetch.Engine;
 
 /// <summary>
 /// Eşzamanlı aktif bağlantı sınırı (uyarlamalı): worker'lar segment almadan önce yuva alır. Sınır 429 sonrası düşürülür,
-/// uzun süre 429 gelmezse yavaşça geri artırılır. Sınır düşünce çalışan istekler kesilmez; yeni yuva/steal sınırı aşamaz.
+/// uzun süre 429 gelmezse yavaşça geri artırılır. Uyarlamalı düşüşler yalnızca yeni yuvaları sınırlar.
 /// </summary>
 internal sealed class ConcurrencyGate(int max, int? initialLimit = null)
 {
@@ -11,6 +11,7 @@ internal sealed class ConcurrencyGate(int max, int? initialLimit = null)
     private int _limit = Math.Clamp(initialLimit ?? max, 1, Math.Max(1, max));
     private int _userLimit = Math.Clamp(initialLimit ?? max, 1, Math.Max(1, max));
     private int _inUse;
+    private int _yielding;
 
     /// <summary>Tavan (kullanıcının seçebileceği en büyük değer); kullanıcı sınırından ayrıdır.</summary>
     public int Max { get; } = Math.Max(1, max);
@@ -26,7 +27,7 @@ internal sealed class ConcurrencyGate(int max, int? initialLimit = null)
     /// değer değişmediyse hiçbir şey değişmez (aynı değerin tekrarı uyarlamalı düşüşü sıfırlamaz);
     /// değer düşüyorsa etkin sınır yalnızca yeni değerin üstündeyse ona iner (429 ile zaten daha düşükse yükselmez);
     /// değer artıyorsa açık bir kullanıcı isteğidir: etkin sınır yeni değere çıkar (429 gelirse denetleyici yeniden düşürür).
-    /// Sürmekte olan istekler kesilmez. Etkin sınır değişmişse true.
+    /// Kullanıcı sınırını aşan worker'lar okuma döngüsündeki güvenli noktada yuvalarını bırakır. Etkin sınır değişmişse true.
     /// </summary>
     public bool SetUserLimit(int value)
     {
@@ -88,10 +89,35 @@ internal sealed class ConcurrencyGate(int max, int? initialLimit = null)
         }
     }
 
-    public void Leave()
+    public bool TryReserveYield()
+    {
+        if (Volatile.Read(ref _inUse) <= Volatile.Read(ref _userLimit))
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            // Kapanmakta olan HTTP istekleri Leave'e kadar yuva tutar. Onları yeniden seçme.
+            if (_inUse - _yielding <= _userLimit)
+            {
+                return false;
+            }
+
+            _yielding++;
+            return true;
+        }
+    }
+
+    public void Leave(bool yielding = false)
     {
         lock (_gate)
         {
+            if (yielding)
+            {
+                _yielding--;
+            }
+
             _inUse--;
             WakeAllLocked();
         }

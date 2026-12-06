@@ -581,6 +581,16 @@ public sealed class SegmentManager
         lock (_gate) { segment.State = SegmentState.Failed; }
     }
 
+    /// <summary>Worker yanıtı kapattı ve tamponunu yazdı. Kalan aralığı aynı ofsetlerle yeniden alınabilir yap.</summary>
+    public void ReturnToPending(Segment segment)
+    {
+        lock (_gate)
+        {
+            segment.State = segment.PersistedOffset == segment.End ? SegmentState.Completed : SegmentState.Pending;
+            segment.IsSlow = false;
+        }
+    }
+
     /// <summary>Segmenti yavaş olarak işaretler (yalnız Active ve henüz işaretsizse).</summary>
     public bool MarkSlow(Segment segment)
     {

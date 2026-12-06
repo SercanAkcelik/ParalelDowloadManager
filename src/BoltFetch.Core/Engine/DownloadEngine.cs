@@ -88,8 +88,14 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         var ceiling = control is null ? request.Connections : Math.Max(request.Connections, _options.MaxConnectionsCeiling);
         var initialConnections = Math.Clamp(control?.PendingConnections ?? request.Connections, 1, ceiling);
 
-        using var invoker = new HttpMessageInvoker(
-            ConnectionFactory.CreateHandler(request, _options.ConfigureHandler, ceiling), disposeHandler: true);
+        var handler = ConnectionFactory.CreateHandler(request, _options.ConfigureHandler, ceiling);
+        if (control is not null)
+        {
+            // Boşaltılan bir yuvanın yarım HTTP/1.1 gövdesi arka planda okunursa host bütçesini aşmaya devam eder.
+            handler.MaxResponseDrainSize = 0;
+        }
+
+        using var invoker = new HttpMessageInvoker(handler, disposeHandler: true);
         var probe = new HttpProbe(invoker) { Trace = _options.Trace };
         var info = await ProbeWithTimeoutAsync(probe, request, cancellationToken).ConfigureAwait(false);
 

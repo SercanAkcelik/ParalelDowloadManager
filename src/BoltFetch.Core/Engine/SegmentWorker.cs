@@ -56,6 +56,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
 
     private long _attemptPersistedBytes;
     private bool _holdsSlot;
+    private bool _yieldingSlot;
     private bool _attemptSolo;
 
     private bool _gotHeaders;
@@ -109,8 +110,15 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                     try
                     {
                         await RunSegmentAsync(segment!, ct).ConfigureAwait(false);
-                        // Bitirilen segmentin hızı kuyruk bölmesine referans olur; kurban hızıyla aynı tanım (manager ölçer, ilk bayttan).
-                        activity.NoteFinishedSegmentSpeed(session.Manager.MeasureSegmentSpeed(segment!), _time.GetTimestamp());
+                        if (_yieldingSlot)
+                        {
+                            session.Manager.ReturnToPending(segment!);
+                        }
+                        else
+                        {
+                            // Bitirilen segmentin hızı kuyruk bölmesine referans olur; kurban hızıyla aynı tanım.
+                            activity.NoteFinishedSegmentSpeed(session.Manager.MeasureSegmentSpeed(segment!), _time.GetTimestamp());
+                        }
                     }
                     finally
                     {
@@ -118,7 +126,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                         session.Speed.ResetWorker(activity.Id);
                     }
 
-                    session.NotifyWorkChanged(); // segment bitti: boşta bekleyenler yeniden baksın / çıksın
+                    session.NotifyWorkChanged(); // segment bitti ya da geri verildi: boşta bekleyenler yeniden baksın
                 }
             }
             finally
@@ -216,7 +224,8 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         if (_holdsSlot)
         {
             _holdsSlot = false;
-            session.Gate.Leave();
+            session.Gate.Leave(_yieldingSlot);
+            _yieldingSlot = false;
         }
     }
 
@@ -467,7 +476,8 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                 var split = manager.GetEnd(segment) < _requestEnd;
                 tr.Write(
                     "close", activity.Id, segment.Id, _attemptId,
-                    ("reason", split ? "split" : "completed"), ("before_response_headers", false), ("got_bytes", attempt.GotBytes),
+                    ("reason", _yieldingSlot ? "user_limit" : split ? "split" : "completed"),
+                    ("before_response_headers", false), ("got_bytes", attempt.GotBytes),
                     ("persisted", _attemptPersistedBytes), ("dur_ms", Stopwatch.GetElapsedTime(_attemptTs).TotalMilliseconds));
             }
         }
@@ -595,6 +605,15 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             {
                 while (unknownLength || received < currentEnd)
                 {
+                    // Host bütçesindeki geçici aşım sırasında fazla worker başına en çok devam eden okuma
+                    // arabelleği işlenir. Kalan aralığı devretmeden önce yazılan ofseti kalıcılaştır.
+                    if (session.RangeMode && session.Gate.TryReserveYield())
+                    {
+                        _yieldingSlot = true;
+                        await FlushAsync().ConfigureAwait(false);
+                        return;
+                    }
+
                     var want = Math.Min(Math.Min(buffer.Length - count, session.ReadCap(buffer.Length)), unknownLength ? int.MaxValue : currentEnd - received);
                     var read = await stream.ReadAsync(buffer.AsMemory(count, (int)want), token).ConfigureAwait(false);
                     if (read == 0)

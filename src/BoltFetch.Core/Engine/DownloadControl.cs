@@ -46,7 +46,7 @@ public sealed class DownloadControl
 
     /// <summary>
     /// En çok eşzamanlı bağlantıyı ayarlar (1..tavan; tavan <see cref="DownloadEngineOptions.MaxConnectionsCeiling"/>).
-    /// Düşürme sürmekte olan istekleri kesmez; bu istekler bitince yeni sınır uygulanır. Artırma, 429 nedeniyle
+    /// Düşürme, fazla worker'ların bir sonraki güvenli okuma sınırında yuvalarını bırakmasını sağlar. Artırma, 429 nedeniyle
     /// düşürülmüş uyarlamalı sınırı da bu değere çeker. Sıralı (Range'siz) indirmede etkisizdir.
     /// </summary>
     public void SetConnections(int connections)
@@ -59,11 +59,11 @@ public sealed class DownloadControl
             _connections = connections;
             gate = _gate;
             ensure = _ensureWorkers;
+            gate?.SetUserLimit(connections);
         }
 
         if (gate is not null)
         {
-            gate.SetUserLimit(connections);
             ensure?.Invoke(Math.Min(connections, gate.Max));
         }
     }

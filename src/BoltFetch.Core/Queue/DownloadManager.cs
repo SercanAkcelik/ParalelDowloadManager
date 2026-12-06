@@ -582,8 +582,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
                     var allowed = Math.Max(1, Math.Min(Math.Min(connections, _ceiling), _hostBudget - UsedBudgetLocked(run.HostKey, except: run)));
                     run.Granted = allowed;
                     item = item with { GrantedConnections = allowed };
-                    var control = run.Control;
-                    p.Actions.Add(() => control.SetConnections(allowed));
+                    run.Control.SetConnections(allowed);
                 }
 
                 SetItem(e, item, p);
@@ -879,8 +878,8 @@ public sealed partial class DownloadManager : IAsyncDisposable
 
     /// <summary>
     /// Zamanlayıcı (kilit altında). Başlatılacak öğeler <paramref name="p"/>'ye eklenir; görev kilit dışında başlar.
-    /// Host bütçesi tükenmiş öğe bekler ama sıradaki başka host'a ait öğeler başlayabilir (baş-tıkanma yok).
-    /// Not: bağlantı sayısını düşürmek sürmekte olan istekleri kesmez; bütçe bu yüzden kısa süre taşabilir.
+    /// Host bütçesi doluysa çalışanlardan birer bağlantı kalacak şekilde pay alınabilir. Bu da yetmiyorsa
+    /// öğe bekler ama sıradaki başka host'a ait öğeler başlayabilir.
     /// </summary>
     private void ScheduleLocked(Pending p)
     {
@@ -917,6 +916,11 @@ public sealed partial class DownloadManager : IAsyncDisposable
 
             var hostKey = HostKeyOf(e.Item.Url);
             var remaining = _hostBudget - UsedBudgetLocked(hostKey, except: null);
+            if (remaining <= 0 && _hostBudget > 1)
+            {
+                remaining += ReclaimHostBudgetLocked(hostKey, p);
+            }
+
             if (remaining <= 0)
             {
                 continue;
@@ -949,12 +953,40 @@ public sealed partial class DownloadManager : IAsyncDisposable
             var want = Math.Min(Math.Min(e.Item.Connections, _ceiling), run.Granted + Math.Max(0, _hostBudget - UsedBudgetLocked(run.HostKey, except: null)));
             if (want > run.Granted)
             {
-                run.Granted = want;
-                SetItem(e, e.Item with { GrantedConnections = want }, p);
-                var control = run.Control;
-                p.Actions.Add(() => control.SetConnections(want));
+                SetGrantedLocked(e, run, want, p);
             }
         }
+    }
+
+    private int ReclaimHostBudgetLocked(string hostKey, Pending p)
+    {
+        var hostRuns = _entries.Where(e => e.Run?.HostKey == hostKey).ToArray();
+        if (hostRuns.Length >= _hostBudget)
+        {
+            return 0; // Her çalışan en az bir yuva tutar.
+        }
+
+        var fairShare = Math.Max(1, _hostBudget / (hostRuns.Length + 1));
+        var reclaimed = 0;
+        foreach (var e in hostRuns)
+        {
+            var run = e.Run!;
+            if (run.Granted > fairShare)
+            {
+                reclaimed += run.Granted - fairShare;
+                SetGrantedLocked(e, run, fairShare, p);
+            }
+        }
+
+        return reclaimed;
+    }
+
+    private void SetGrantedLocked(Entry e, Run run, int granted, Pending p)
+    {
+        run.Granted = granted;
+        // Kontrole de kilit altında uygula: eşzamanlı bir zamanlama eski bir payı sonradan geri yüklemesin.
+        run.Control.SetConnections(granted);
+        SetItem(e, e.Item with { GrantedConnections = granted }, p);
     }
 
     private static void CancelQuietly(CancellationTokenSource cts)

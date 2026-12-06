@@ -121,6 +121,9 @@ public sealed class MockDownloadServer : IAsyncDisposable
     /// <summary>Aynı anda fiilen sunulan (429'lanmayan, askıya alınmayan) GET'lerin görülen en yüksek sayısı.</summary>
     public int PeakConcurrentServed => Volatile.Read(ref _peakServing);
 
+    /// <summary>Şu anda fiilen sunulan içerik GET sayısı.</summary>
+    public int CurrentConcurrentServed => Volatile.Read(ref _serving);
+
     /// <summary>Gzip senaryosunda sunulan sıkıştırılmış baytlar.</summary>
     public byte[] GzipBytes => _gzipBytes.Value;
 
