@@ -32,3 +32,54 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\bench\Summarize-Bench.
 - **IDM deneme sürümü pencereleri** ("Internet Download Manager" / "... Kaydı") varsayılan olarak kapatılır ve tur geçerli sayılır
   (`runs.csv` `nagClosed` sütunu); `-IdmStrictNag` ile bu pencere turu başarısız sayar.
   - Deneme sürümünün "X gününüz kaldı ... kayıt?" Evet/Hayır diyaloğu `WM_COMMAND` IDNO ile "Hayır" olarak yanıtlanır (girdi simülasyonu yok) ve `nagClosed` sütununda sayılır.
+
+## Faz 15a2
+
+### Turlar arasında durdurma
+
+Koşu sürerken betiğin yazdığı sonuç klasöründe boş bir STOP dosyası oluşturun. Özel bir işaret kullanmak için önce koşuyu `-StopFile .\bench.stop` ile
+başlatın ve ayrı bir PowerShell oturumunda şu komutu çalıştırın. Göreli `-StopFile` yolu, koşuyu başlattığınız dizine göre çözülür.
+
+```powershell
+New-Item -ItemType File -Path .\bench.stop
+```
+
+İşaret görüldüğünde bütün istemcilerin o turdaki işi tamamlanır. Betik CSV ve Markdown özetlerini yazar, ardından sunucuyu kapatır, ayarları geri
+yükler ve geçici dosyaları temizler. Sonuç `machine.json` içinde `stopped`, `stopFile` ve `notes` alanlarına ve Markdown özetindeki notlara yazılır.
+İşaret ilk turdan önce varsa CSV'ler yalnız sütun başlıklarını içerir. Aynı özel işaret yoluyla yeniden koşmadan önce işaret dosyasını kaldırın.
+
+### İnternet ön kontrolü
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\bench\Run-Bench.ps1 -Clients BoltFetchCli -Scenarios tiny -Rounds 1 -Warmup 0 -Internet
+```
+
+Yerel koşulardan sonra, her internet hedefine ilk 1 MiB için bir Range GET gönderilir. Ön kontrolün süre sınırı 10 saniye, asgari hızı 256 KiB/sn'dir
+(istek başlangıcından gövdenin sonuna kadar). HTTP 403/429, geçersiz Range yanıtı, düşük hız veya istek hatasında hedef atlanır. Nedenler
+`machine.json` içindeki `internetSkipped` ve `notes` alanlarına ve Markdown özetindeki notlara yazılır. Tek GET, sekiz bağlantıdaki 429'u sınamaz.
+Ön kontrol yalnız açıkça kısıtlı sunucuları elemek içindir.
+
+### Taban sürümle eşleştirilmiş koşu
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\bench\Run-Bench.ps1 -Clients BoltFetchCli -BaselineCliPath publish\baseline-15a\boltfetch.exe -Scenarios slow1of3,max2 -Configs default,equal8 -Rounds 5 -Warmup 1
+```
+
+Göreli taban exe yolu depo kökünden çözülür. Taban yolu verilince `BoltFetchCliBase` ve henüz seçilmediyse `BoltFetchCli` eklenir. İkisi de
+uygunsa aynı senaryo ve turda art arda, aynı bağlantı ayarıyla çalışır. İlk turda güncel CLI önce çalışır, sonraki turda sıra tersine döner.
+Isınma turları da sıraya dahildir. Taban sürüm özetlerde ayrı satır alır. Exe yaşı uyarısı güncel sürüm için geçerlidir.
+Faz 15 karşılaştırmalarını trace kapalıyken yapın.
+
+### Ek CLI argümanları ve trace
+
+```powershell
+# Mevcut Windows PowerShell oturumundan dogrudan bir dizi gecirin.
+& .\tools\bench\Run-Bench.ps1 -Clients BoltFetchCli -Scenarios slow1of3,max2 -Configs default,equal8 -Rounds 1 -Warmup 0 -CliExtraArgs @(
+    '--trace', '{outdir}\trace\{scenario}-{config}-{round}.jsonl'
+)
+```
+
+`-CliExtraArgs` içindeki her öğe, yalnız güncel `BoltFetchCli` komutuna ayrı bir argüman olarak eklenir. `{outdir}` zaman damgalı koşu
+klasörünün tam yoluna, `{scenario}`, `{config}` ve `{round}` ilgili koşu değerlerine dönüşür. Tur numarası 1'den başlar ve ısınmayı içerir.
+`--trace` yolunun üst klasörü gerektiğinde oluşturulur. Trace üretimi için CLI sürümünün bu seçeneği desteklemesi gerekir. `pause` senaryosunda
+indirme ve devam çağrıları aynı tur değerleriyle aynı argümanları alır.

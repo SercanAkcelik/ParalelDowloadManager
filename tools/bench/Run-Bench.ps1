@@ -12,7 +12,10 @@
 .PARAMETER Scenarios    all ya da virgullu liste (scenarios.json adlari).
 .PARAMETER Configs      default,equal8
 .PARAMETER MdmDir       MDM klasoru (misterdownloadmanager.exe + -cli.exe). Yoksa MDM istemcileri atlanir.
-.PARAMETER Internet     Gercek internet tablosu (Hetzner 100 MB + GitHub release); sunucu sayaci yok.
+.PARAMETER Internet     Range on kontrolunden gecen Hetzner/GitHub hedeflerini olcer.
+.PARAMETER StopFile     Durma isareti (varsayilan: kosu klasorundeki STOP).
+.PARAMETER BaselineCliPath  Eslesmis kosu icin taban boltfetch.exe yolu (goreli ise depo kokunden).
+.PARAMETER CliExtraArgs Her BoltFetchCli cagrisi icin ek arguman dizisi: {scenario}, {round}, {config}, {outdir}.
 .PARAMETER VerifyCleanup  Oncesi/sonrasi ortam durumunu karsilastirir (cleanup-verify.txt).
 .PARAMETER Label        Sonuc klasoru adina on ek (ornek: dryrun).
 .PARAMETER IdmStrictNag  Katı mod: IDM deneme surumu kayit/uyari penceresi turu basarisiz sayar (varsayilan: pencere kapatilir, tur gecerli, nagClosed sutununa sayilir).
@@ -31,7 +34,10 @@ param(
     [double]$TimeoutScale = 1,
     [switch]$VerifyCleanup,
     [switch]$IdmStrictNag,
-    [string]$Label = ''
+    [string]$Label = '',
+    [string]$StopFile,
+    [string]$BaselineCliPath,
+    [string[]]$CliExtraArgs = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,17 +55,28 @@ $Configs = Split-List $Configs
 $allClients = @('BoltFetchCli', 'BoltFetchDesktop', 'IDM', 'MdmCli', 'MdmApp')
 foreach ($c in $Clients) { if ($allClients -notcontains $c) { throw "Bilinmeyen istemci: $c (gecerli: $($allClients -join ', '))" } }
 
+if ($BaselineCliPath) {
+    if ($Clients -notcontains 'BoltFetchCli') { $Clients = @($Clients) + 'BoltFetchCli' }
+    $Clients = @($Clients) + 'BoltFetchCliBase'
+    if (-not [System.IO.Path]::IsPathRooted($BaselineCliPath)) {
+        $BaselineCliPath = Join-Path $repoRoot $BaselineCliPath
+    }
+}
+
 # Konfig -> istemci basina baglanti sayisi (0 = istemci varsayilani, -1 = ayarlanamaz -> bu konfigde atlanir)
 $ConfigSpec = @{
     default  = @{ BoltFetchCli = 0; BoltFetchDesktop = 4; IDM = 0; MdmCli = 0; MdmApp = 0 }
     equal8   = @{ BoltFetchCli = 8; BoltFetchDesktop = 8; IDM = 0; MdmCli = 8; MdmApp = -1 }
     internet = @{ BoltFetchCli = 0; BoltFetchDesktop = 4; IDM = 0; MdmCli = 0; MdmApp = 0 }
 }
+foreach ($spec in $ConfigSpec.Values) { $spec['BoltFetchCliBase'] = $spec['BoltFetchCli'] }
 foreach ($c in $Configs) { if (-not $ConfigSpec.ContainsKey($c) -or $c -eq 'internet') { throw "Bilinmeyen konfig: $c (gecerli: default, equal8)" } }
 
 $outRoot = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $repoRoot $OutDir }
 $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
-$runDir = Join-Path $outRoot ($(if ($Label) { "$Label-$stamp" } else { $stamp }))
+$runDir = [System.IO.Path]::GetFullPath((Join-Path $outRoot ($(if ($Label) { "$Label-$stamp" } else { $stamp }))))
+if ($StopFile) { $StopFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($StopFile) }
+else { $StopFile = Join-Path $runDir 'STOP' }
 New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 $script:LogFile = Join-Path $runDir 'bench.log'
 $runsCsv = Join-Path $runDir 'runs.csv'
@@ -68,6 +85,7 @@ $tempBase = Join-Path $env:TEMP 'boltfetch-bench'
 $script:TempRoot = Join-Path $tempBase $stamp
 $script:Paths = @{
     Cli       = Join-Path $repoRoot 'publish\cli\boltfetch.exe'
+    CliBase   = $BaselineCliPath
     Desktop   = Join-Path $repoRoot 'publish\desktop\BoltFetch.exe'
     MdmDir    = $null
     MdmCliExe = $null
@@ -87,6 +105,8 @@ $script:NeedQuiet = $false
 $script:InetRef = @{}
 $script:Skipped = @{}      # istemci -> neden
 $script:Notes = @()
+$script:Stopped = $false
+$script:InternetSkipped = [ordered]@{}
 $script:MdmResume = $false
 $script:DesktopConns = 4
 $script:DesktopHandle = $null
@@ -101,36 +121,66 @@ function Add-RunRow {
     [pscustomobject]$o | Export-Csv -LiteralPath $runsCsv -Append -NoTypeInformation -Delimiter ',' -Encoding UTF8
 }
 
-function Get-HttpLength {
+function Test-StopRequested {
+    if (-not $script:Stopped -and (Test-Path -LiteralPath $StopFile -PathType Leaf)) {
+        $script:Stopped = $true
+        $msg = "Guvenli durdurma istendi: $StopFile"
+        $script:Notes += $msg
+        Write-Log $msg
+    }
+    return $script:Stopped
+}
+
+function Get-InternetProbeLength {
     param([string]$Url)
+    $probeBytes = 1MB
+    $minBytesPerSec = 256KB
+    $timeoutMs = 10000
     [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
-    $len = 0L
-    try {
-        $req = [System.Net.HttpWebRequest]::Create($Url)
-        $req.Method = 'HEAD'
-        $req.AllowAutoRedirect = $true
-        $req.Timeout = 30000
-        $req.UserAgent = 'BoltFetchBench/1.0'
-        $resp = $req.GetResponse()
-        try { $len = [long]$resp.ContentLength } finally { $resp.Close() }
-    } catch { $len = 0L }
-    if ($len -gt 0) { return $len }
-    # Bazi sunucular HEAD'de baglantiyi keser: 1 baytlik aralikli GET.
     $req = [System.Net.HttpWebRequest]::Create($Url)
     $req.Method = 'GET'
-    $req.AllowAutoRedirect = $true
-    $req.Timeout = 30000
+    $req.Timeout = $timeoutMs
     $req.UserAgent = 'BoltFetchBench/1.0'
-    $req.AddRange(0, 0)
-    $resp = $req.GetResponse()
+    $req.AddRange(0, ($probeBytes - 1))
+    $resp = $null
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
     try {
-        if ([int]$resp.StatusCode -eq 206) {
-            $cr = [string]$resp.Headers['Content-Range']
-            if ($cr -match '/(\d+)\s*$') { return [long]$Matches[1] }
-            throw "Content-Range cozumlenemedi: '$cr'"
+        $resp = $req.GetResponse()
+        $range = [string]$resp.Headers['Content-Range']
+        if ([int]$resp.StatusCode -ne 206 -or $range -notmatch "^bytes 0-$($probeBytes - 1)/(\d+)$") {
+            throw "Range desteklenmiyor (HTTP $([int]$resp.StatusCode), Content-Range: '$range')."
         }
-        return [long]$resp.ContentLength
-    } finally { $resp.Close() }
+        $size = [long]$Matches[1]
+        if ($size -lt $probeBytes) { throw "Gecersiz Content-Range: '$range'." }
+
+        $stream = $resp.GetResponseStream()
+        $buffer = New-Object byte[] 65536
+        $received = 0
+        while ($received -lt $probeBytes) {
+            $remainingMs = $timeoutMs - [int]$sw.ElapsedMilliseconds
+            if ($remainingMs -le 0) { throw 'On kontrol zaman asimi (10 sn).' }
+            $stream.ReadTimeout = $remainingMs
+            $count = $stream.Read($buffer, 0, [Math]::Min($buffer.Length, ($probeBytes - $received)))
+            if ($count -eq 0) { throw "Eksik Range govdesi ($received/$probeBytes bayt)." }
+            $received += $count
+        }
+        if ($sw.ElapsedMilliseconds -ge $timeoutMs) { throw 'On kontrol zaman asimi (10 sn).' }
+        $speed = $received / $sw.Elapsed.TotalSeconds
+        if ($speed -lt $minBytesPerSec) {
+            throw ('Hiz esik altinda ({0:N0} KiB/sn, esik {1} KiB/sn).' -f ($speed / 1KB), ($minBytesPerSec / 1KB))
+        }
+        return $size
+    } catch {
+        $errorCause = $_.Exception.GetBaseException()
+        if ($errorCause -is [System.Net.WebException] -and $errorCause.Response) {
+            $resp = $errorCause.Response
+            throw "HTTP $([int]$resp.StatusCode) $($resp.StatusDescription)."
+        }
+        throw
+    } finally {
+        $req.Abort()
+        if ($resp) { $resp.Close() }
+    }
 }
 
 function Wait-ServerQuiet {
@@ -202,7 +252,7 @@ function Invoke-BenchRound {
         Send-Post "$Admin/_reset"
     }
     $size = [long]$Scn.size
-    $ctx = @{ Url = $url; Dir = $dir; FileName = $fileName; Target = $target; Conns = $conns; Scenario = $Scn.name; Size = $size; RunId = $runId; Config = $Cfg }
+    $ctx = @{ Url = $url; Dir = $dir; FileName = $fileName; Target = $target; Conns = $conns; Scenario = $Scn.name; Size = $size; RunId = $runId; Config = $Cfg; Round = $Round; OutDir = $runDir; CliExtraArgs = $CliExtraArgs }
     $timeoutMs = (Get-ScenarioTimeoutSec $Scn $TimeoutScale) * 1000
 
     $h = $null
@@ -277,7 +327,7 @@ function Invoke-PauseRound {
     if ($script:NeedQuiet) { Wait-ServerQuiet $Admin $Scn.name; $script:NeedQuiet = $false }
     Send-Post "$Admin/_reset"
     $size = [long]$Scn.size
-    $ctx = @{ Url = $url; Dir = $dir; FileName = $fileName; Target = $target; Conns = $conns; Scenario = $Scn.name; Size = $size; RunId = $runId; Config = $Cfg }
+    $ctx = @{ Url = $url; Dir = $dir; FileName = $fileName; Target = $target; Conns = $conns; Scenario = $Scn.name; Size = $size; RunId = $runId; Config = $Cfg; Round = $Round; OutDir = $runDir; CliExtraArgs = $CliExtraArgs }
     $timeoutMs = (Get-ScenarioTimeoutSec $Scn $TimeoutScale) * 1000
     $t0Ms = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -300,9 +350,8 @@ function Invoke-PauseRound {
             if (Test-Path -LiteralPath $target) { if ((Get-Item -LiteralPath $target).Length -eq $size) { $fail = 'oldurmeden once dosya tamamlanmis' } }
         }
         if (-not $fail) {
-            $conn = @(); if ($conns -gt 0) { $conn = @('-c', [string]$conns) }
-            if ($Client -eq 'BoltFetchCli') {
-                $h2 = Start-BenchProcess -Exe $script:Paths.Cli -ArgList (@('resume', $url, '-o', $target, '--quiet') + $conn) -Redirect
+            if ($Client -in @('BoltFetchCli', 'BoltFetchCliBase')) {
+                $h2 = Start-BoltFetchCli -Ctx $ctx -Command 'resume' -Baseline:($Client -eq 'BoltFetchCliBase')
             } else {
                 $state = @(Get-ChildItem -LiteralPath $dir -Recurse -Force -Filter '*.mdm.json' -ErrorAction SilentlyContinue | Select-Object -First 1)
                 if ($state.Count -eq 0) { throw 'MDM durum dosyasi (.mdm.json) bulunamadi' }
@@ -407,6 +456,10 @@ function Write-MachineJson {
         parameters = [ordered]@{ rounds = $Rounds; warmup = $Warmup; clients = $Clients; scenarios = $Scenarios; configs = $Configs; internet = [bool]$Internet; timeoutScale = $TimeoutScale; basePort = $BasePort }
         skippedClients = $skipped
         notes = $script:Notes
+        boltfetchCliBase = Get-ExeInfo $script:Paths.CliBase
+        stopped = $script:Stopped
+        stopFile = $StopFile
+        internetSkipped = $script:InternetSkipped
     }
     $json = ConvertTo-Json $m -Depth 6
     [System.IO.File]::WriteAllText((Join-Path $runDir 'machine.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
@@ -481,23 +534,30 @@ try {
     Write-MachineJson -Meta $meta
 
     $totalRounds = $Warmup + $Rounds
-    $cfgPasses = @()
-    foreach ($c in $Configs) { $cfgPasses += , @($c, $scnList) }
-    if ($Internet) {
-        $inet = @()
-        foreach ($d in @(@{ n = 'inet-hetzner'; u = 'https://fsn1-speed.hetzner.com/100MB.bin' },
-                @{ n = 'inet-github'; u = 'https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/PowerShell-7.4.6-win-x64.zip' })) {
-            $len = 0
-            try { $len = Get-HttpLength $d.u } catch { Write-Log ("Internet senaryosu atlandi ({0}): {1}" -f $d.n, $_.Exception.Message) 'WARN'; $script:Notes += "$($d.n) HEAD basarisiz: atlandi"; continue }
-            $o = [pscustomobject]@{ name = $d.n; port = 0; size = $len; sha256 = $null; url = $d.u; internet = $true
-                rules = [pscustomobject]@{ totalBps = 12500000; perConnBps = 0; slowBps = 0; latencyMs = 0; signedTtlSeconds = 0 } }
-            $inet += $o
+    $passes = @($Configs)
+    if ($Internet) { $passes += 'internet' }
+    :passes foreach ($cfg in $passes) {
+        if (Test-StopRequested) { break }
+        $scns = $scnList
+        if ($cfg -eq 'internet') {
+            $scns = @()
+            foreach ($d in @(@{ n = 'inet-hetzner'; u = 'https://fsn1-speed.hetzner.com/100MB.bin' },
+                    @{ n = 'inet-github'; u = 'https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/PowerShell-7.4.6-win-x64.zip' })) {
+                if (Test-StopRequested) { break passes }
+                try {
+                    $len = Get-InternetProbeLength $d.u
+                } catch {
+                    $reason = $_.Exception.Message
+                    $script:InternetSkipped[$d.n] = $reason
+                    $msg = "Internet senaryosu atlandi ($($d.n)): $reason"
+                    $script:Notes += $msg
+                    Write-Log $msg 'WARN'
+                    continue
+                }
+                $scns += [pscustomobject]@{ name = $d.n; port = 0; size = $len; sha256 = $null; url = $d.u; internet = $true
+                    rules = [pscustomobject]@{ totalBps = 12500000; perConnBps = 0; slowBps = 0; latencyMs = 0; signedTtlSeconds = 0 } }
+            }
         }
-        $cfgPasses += , @('internet', $inet)
-    }
-
-    foreach ($pass in $cfgPasses) {
-        $cfg = $pass[0]; $scns = $pass[1]
         if ($active -contains 'BoltFetchDesktop') { Set-DesktopConfig -Conns $ConfigSpec[$cfg]['BoltFetchDesktop'] }
         foreach ($scn in $scns) {
             $applicable = @()
@@ -508,17 +568,26 @@ try {
                     continue
                 }
                 if ($scn.name -eq 'pause') {
-                    if ($c -eq 'BoltFetchCli' -or ($c -eq 'MdmCli' -and $script:MdmResume)) { $applicable += $c }
+                    if ($c -in @('BoltFetchCli', 'BoltFetchCliBase') -or ($c -eq 'MdmCli' -and $script:MdmResume)) { $applicable += $c }
                     continue
                 }
                 $applicable += $c
             }
             if ($applicable.Count -eq 0) { continue }
             Write-Log ("=== {0} / {1} ({2}) : {3} ===" -f $cfg, $scn.name, $(if ($scn.internet) { 'internet' } else { "$([Math]::Round($scn.size / 1MB, 1)) MB" }), ($applicable -join ', '))
+            $paired = ($applicable -contains 'BoltFetchCli') -and ($applicable -contains 'BoltFetchCliBase')
+            $rotation = @($applicable)
+            if ($paired) { $rotation = @($rotation | Where-Object { $_ -ne 'BoltFetchCliBase' }) }
             for ($r = 0; $r -lt $totalRounds; $r++) {
-                $n = $applicable.Count
+                if (Test-StopRequested) { break passes }
                 $order = @()
-                for ($i = 0; $i -lt $n; $i++) { $order += $applicable[($i + $r) % $n] }
+                for ($i = 0; $i -lt $rotation.Count; $i++) {
+                    $next = $rotation[($i + $r) % $rotation.Count]
+                    if ($paired -and $next -eq 'BoltFetchCli') {
+                        if ($r % 2 -eq 0) { $order += @('BoltFetchCli', 'BoltFetchCliBase') }
+                        else { $order += @('BoltFetchCliBase', 'BoltFetchCli') }
+                    } else { $order += $next }
+                }
                 foreach ($c in $order) {
                     if ($scn.name -eq 'pause') { Invoke-PauseRound -Client $c -Cfg $cfg -Scn $scn -Round ($r + 1) -Warm ($r -lt $Warmup) -Admin $admin }
                     else { Invoke-BenchRound -Client $c -Cfg $cfg -Scn $scn -Round ($r + 1) -Warm ($r -lt $Warmup) -Admin $admin }
@@ -527,6 +596,10 @@ try {
         }
     }
 
+    $null = Test-StopRequested
+    if (-not (Test-Path -LiteralPath $runsCsv)) {
+        ('"' + ($csvColumns -join '","') + '"') | Set-Content -LiteralPath $runsCsv -Encoding UTF8
+    }
     Write-MachineJson -Meta $meta
     Write-Log 'Ozet uretiliyor...'
     & (Join-Path $here 'Summarize-Bench.ps1') -RunDir $runDir

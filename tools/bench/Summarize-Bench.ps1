@@ -45,7 +45,19 @@ function Format-P {
     return ([double]$p).ToString('F3', $script:Inv)
 }
 
-$clientOrder = @('BoltFetchCli', 'BoltFetchDesktop', 'IDM', 'MdmCli', 'MdmApp')
+function New-SummaryRow {
+    param([string]$Config, [string]$Scenario, [string]$Client, [int]$Count, [int]$Ok)
+    return [ordered]@{
+        config = $Config; scenario = $Scenario; client = $Client; n = $Count; ok = $Ok
+        medianE2eMs = $null; q1Ms = $null; q3Ms = $null; iqrMs = $null; minMs = $null; maxMs = $null
+        medianStartMs = $null; medianTransferMs = $null; medianMbps = $null
+        medianConnections = $null; medianRequests = $null; medianMaxOpenConn = $null; medianOverfetch = $null
+        sum429 = $null; sum403 = $null; sumRejected = $null; sumAborted = $null; sumNag = $null
+        ratioVsCli = $null; mwU = $null; mwP = $null
+    }
+}
+
+$clientOrder = @('BoltFetchCli', 'BoltFetchCliBase', 'BoltFetchDesktop', 'IDM', 'MdmCli', 'MdmApp')
 $measured = @($rows | Where-Object { $_.warmup -ne 'true' })
 $cfgOrder = @($rows | ForEach-Object { $_.config } | Select-Object -Unique)
 $summary = @()
@@ -62,14 +74,7 @@ foreach ($cfg in $cfgOrder) {
             $all = @($measured | Where-Object { $_.config -eq $cfg -and $_.scenario -eq $scn -and $_.client -eq $cl })
             $ok = @($all | Where-Object { $_.ok -eq 'true' })
             $e = Get-Col $ok 'e2eMs'
-            $o = [ordered]@{
-                config = $cfg; scenario = $scn; client = $cl; n = $all.Count; ok = $ok.Count
-                medianE2eMs = $null; q1Ms = $null; q3Ms = $null; iqrMs = $null; minMs = $null; maxMs = $null
-                medianStartMs = $null; medianTransferMs = $null; medianMbps = $null
-                medianConnections = $null; medianRequests = $null; medianMaxOpenConn = $null; medianOverfetch = $null
-                sum429 = $null; sum403 = $null; sumRejected = $null; sumAborted = $null; sumNag = $null
-                ratioVsCli = $null; mwU = $null; mwP = $null
-            }
+            $o = New-SummaryRow -Config $cfg -Scenario $scn -Client $cl -Count $all.Count -Ok $ok.Count
             if ($e.Count -gt 0) {
                 $o.medianE2eMs = [Math]::Round((Get-Median $e), 1)
                 $o.q1Ms = [Math]::Round((Get-Quantile $e 0.25), 1)
@@ -98,7 +103,13 @@ foreach ($cfg in $cfgOrder) {
     }
 }
 
-$summary | Export-Csv -LiteralPath (Join-Path $RunDir 'summary.csv') -NoTypeInformation -Delimiter ',' -Encoding UTF8
+$summaryPath = Join-Path $RunDir 'summary.csv'
+if ($summary.Count -gt 0) {
+    $summary | Export-Csv -LiteralPath $summaryPath -NoTypeInformation -Delimiter ',' -Encoding UTF8
+} else {
+    $header = [pscustomobject](New-SummaryRow) | ConvertTo-Csv -NoTypeInformation | Select-Object -First 1
+    $header | Set-Content -LiteralPath $summaryPath -Encoding UTF8
+}
 
 # ------------------------------------------------------------------ summary.md
 $md = New-Object System.Collections.Generic.List[string]
@@ -107,7 +118,7 @@ $md.Add('')
 $machinePath = Join-Path $RunDir 'machine.json'
 if (Test-Path -LiteralPath $machinePath) {
     try {
-        $m = Get-Content -LiteralPath $machinePath -Raw | ConvertFrom-Json
+        $m = Get-Content -LiteralPath $machinePath -Raw -Encoding UTF8 | ConvertFrom-Json
         $md.Add(('Makine: {0}, {1} GB RAM, {2}; .NET SDK {3}; IDM {4}; MDM {5}.' -f $m.cpu.name, $m.ramGB, $m.os.caption, $m.dotnetSdk, $m.idm.idmvers, $m.mdm.cliVersion))
         $md.Add('')
     } catch { }
@@ -144,7 +155,7 @@ foreach ($cfg in $cfgOrder) {
 
 if (Test-Path -LiteralPath $machinePath) {
     try {
-        $m2 = Get-Content -LiteralPath $machinePath -Raw | ConvertFrom-Json
+        $m2 = Get-Content -LiteralPath $machinePath -Raw -Encoding UTF8 | ConvertFrom-Json
         $sk = @()
         if ($m2.skippedClients) { $sk = @($m2.skippedClients.PSObject.Properties) }
         $nt = @($m2.notes | Where-Object { $_ })

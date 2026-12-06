@@ -1,7 +1,7 @@
 ﻿# Istemci suruculeri. Run-Bench.ps1 dot-source eder; Common.ps1 once yuklenmis olmali.
 # Her istemci: <Ad>-Available / <Ad>-Init / <Ad>-Start / <Ad>-Failed / <Ad>-Complete / <Ad>-AfterTimeout / <Ad>-Restore
 # Baglam ($ctx): Url, Dir (indirme klasoru), FileName, Target (tam dosya yolu), Conns (0 = istemci varsayilani),
-#                Scenario, Size, RunId, Config
+#                Scenario, Size, RunId, Config; BoltFetch CLI icin Round, OutDir, CliExtraArgs
 # Fare/klavye simulasyonu YOK: yalniz surec baslatma ve pencere mesajlari (WM_CLOSE).
 
 $script:RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -12,12 +12,28 @@ function BoltFetchCli-Available {
     return $null
 }
 function BoltFetchCli-Init { }
-function BoltFetchCli-Start {
-    param($ctx)
-    $a = @('download', $ctx.Url, '-o', $ctx.Target, '--quiet')
-    if ($ctx.Conns -gt 0) { $a += @('-c', [string]$ctx.Conns) }
-    return Start-BenchProcess -Exe $script:Paths.Cli -ArgList $a -Redirect
+function Start-BoltFetchCli {
+    param($Ctx, [string]$Command = 'download', [switch]$Baseline)
+    $exe = if ($Baseline) { $script:Paths.CliBase } else { $script:Paths.Cli }
+    $a = @($Command, $Ctx.Url, '-o', $Ctx.Target, '--quiet')
+    if ($Ctx.Conns -gt 0) { $a += @('-c', [string]$Ctx.Conns) }
+    if (-not $Baseline -and $Ctx.CliExtraArgs.Count -gt 0) {
+        $values = @{ scenario = $Ctx.Scenario; round = [string]$Ctx.Round; config = $Ctx.Config; outdir = $Ctx.OutDir }
+        $extra = @(
+            foreach ($arg in $Ctx.CliExtraArgs) {
+                [regex]::Replace($arg, '\{(scenario|round|config|outdir)\}', { param($m) $values[$m.Groups[1].Value] })
+            }
+        )
+        for ($i = 0; $i -lt $extra.Count - 1; $i++) {
+            if ($extra[$i] -ne '--trace' -or -not $extra[$i + 1]) { continue }
+            $traceDir = Split-Path -LiteralPath $extra[$i + 1]
+            if ($traceDir) { $null = [System.IO.Directory]::CreateDirectory($traceDir) }
+        }
+        $a += $extra
+    }
+    return Start-BenchProcess -Exe $exe -ArgList $a -Redirect
 }
+function BoltFetchCli-Start { param($ctx) Start-BoltFetchCli -Ctx $ctx }
 function BoltFetchCli-Failed {
     param($ctx, $h)
     if ($h.Proc.HasExited -and $h.Proc.ExitCode -ne 0) { return ("cikis kodu {0}: {1}" -f $h.Proc.ExitCode, (Get-ProcText $h)) }
@@ -31,6 +47,18 @@ function BoltFetchCli-Complete {
 }
 function BoltFetchCli-AfterTimeout { param($ctx, $h) Stop-HandleProcess $h }
 function BoltFetchCli-Restore { }
+
+# ---------------------------------------------------------------- BoltFetchCliBase
+function BoltFetchCliBase-Available {
+    if (-not (Test-Path -LiteralPath $script:Paths.CliBase -PathType Leaf)) { return "yok: $($script:Paths.CliBase)" }
+    return $null
+}
+function BoltFetchCliBase-Init { }
+function BoltFetchCliBase-Start { param($ctx) Start-BoltFetchCli -Ctx $ctx -Baseline }
+function BoltFetchCliBase-Failed { param($ctx, $h) BoltFetchCli-Failed $ctx $h }
+function BoltFetchCliBase-Complete { param($ctx, $h) BoltFetchCli-Complete $ctx $h }
+function BoltFetchCliBase-AfterTimeout { param($ctx, $h) BoltFetchCli-AfterTimeout $ctx $h }
+function BoltFetchCliBase-Restore { }
 
 # ---------------------------------------------------------------- MdmCli
 function MdmCli-Available {
