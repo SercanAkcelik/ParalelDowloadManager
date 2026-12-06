@@ -199,13 +199,89 @@ Kararlar (2026-12-06, Opus):
 ## Faz 15 önerileri (ölçüme dayalı; Faz 14'te uygulanmadı)
 1. **Yavaş bağlantıdan kurtulma (en büyük gerilik).** `slow1of3`: CLI 8,3 sn, IDM 3,6, MDM 0,22 sn. Bir bağlantının hızı diğerlerinin medyanının ~%20'sinin altına düşer ve kalan parçası büyükse, o parçayı yeniden böl ve boştaki hızlı bağlantıya ver. Uçtaki son parçalarda yavaş parçayı ikinci bir bağlantıyla yarıştır, ilk biten kazanır. MDM'in fazla indirme oranı 1,13–1,15 bu stratejinin bedelini gösteriyor; tavan olarak ≤%15 konmalı. Kabul: `slow1of3` ≤ 1 sn, diğer senaryolarda fazla indirme ≤ 1,02.
 2. **Masaüstü varsayılan bağlantı 4 → 8.** perconn2m/signed/fast32'de 4 bağlantı 13,5–13,9 sn, 8 bağlantı 7,3–7,7 sn sürüyor; IDM 7,8. Hetzner'deki 429 riski (Faz 12b) için 3. madde ile birlikte gelmeli.
-3. **Sunucu sınırına uyum (AIMD).** 429 ya da TCP reddi alınca hedef bağlantı sayısını hemen düşür, sonra yavaşça artır; reddedilen bağlantıyı aynı hızla yeniden açma. `max2`'de CLI 27 istek ve 56 TCP reddi ile 0,84 sn sürüyor; MDM 8–11 istekle 0,23–0,32 sn. Hetzner'deki `-c 8` 429 sorununu da çözer. Kabul: `max2` ≤ 0,4 sn, `gofile5` 429 sayısı düşük kalır.
+3. **Sunucu sınırına uyum.** 429 sonrası düşür/kademeli artır zaten var (`ConcurrencyController`). Yeni iş: ilk HTTP yanıtından önce kapanan bağlantıları (TCP reddi) hangi koşulda bu mekanizmaya bağlayacağımız; reddedilen bağlantıyı aynı hızla yeniden açma. `max2`'de CLI 27 HTTP isteği (ret medyanı 12) ile 0,84 sn sürüyor; MDM 8–11 istek (ret 14) ile 0,23–0,32 sn. Darboğaz ret sayısı değil fazla istek; önce kapanma/ilk yanıt/Range/yeniden deneme zamanları loglanmalı. Hetzner'deki `-c 8` 429'unun aynı kökten gelip gelmediği açık; düzeltme sonrası ayrıca denenmeli. Kabul: `max2` ≤ 0,4 sn, `gofile5` 429 sayısı düşük kalır.
 4. **(Düşük öncelik) Kesilen bağlantıda hızlı yeniden deneme.** `drop2m` default: CLI 0,28 (0,23–0,39), MDM CLI 0,18 (0,15–0,24); aralıklar örtüşüyor → belirsiz. Önce 1 ve 3'ün etkisi ölçülsün.
 5. **Masaüstü başlangıç yükü.** `tiny`: masaüstü 0,38 sn, CLI 0,08 sn. Süreç başlatma + pipe devrinden ~0,3 sn geliyor. Tarayıcı yakalama yolu zaten açık uygulamaya pipe ile gelir; ölçüm `--add` yardımcı süreci için. Önce `--add` yolunda gereksiz başlatma işlerini profille.
 6. **Ölçüm düzeneği:** bench'e tur arasında güvenli durdurma (durdurma dosyası) ve internet senaryosu için ön kontrol (kısa ranged GET hız testi; kısıtlıysa atla) ekle. Gerçek internet sonuçları tek ve kısıtlayan sunucuyla kıyas için kullanılmadı.
 7. **(Belirsiz, araştırma) `big1g` loopback:** full koşusunda CLI 1,55 (1,46–5,71) vs masaüstü-4/MDM 1,22–1,26; equal8'de fark yok. Önce disk yazımı/bağlantı sayısı profillensin, kanıt güçlenmeden değişiklik yapılmasın.
 
 ---
+
+## Faz 15 — Motor: yavaş bağlantı kuyruğu ve bağlantı sınırı (planlandı)
+Dayanak: `docs/bench/DEGERLENDIRME.md`. Plan, Opus taslağı (`docs/bench/FAZ15-TASLAK.md`) ve Codex incelemesiyle birlikte hazırlandı.
+
+**Başarı ölçütü:** MDM CLI'ye karşı belirgin geride kalınan `slow1of3` ve `max2`'de farkı azaltmak; IDM'e karşı kazanımları korumak.
+
+**Ortak ölçüm protokolü (tüm alt adımlar):**
+- Eski ve yeni CLI aynı oturumda, eşleştirilmiş ve dönüşümlü koşulur. Kayıt (trace) kapalıdır. 1 ısınma ve 5 tur yapılır; değer uçtan uca medyandır.
+- `default` ve `equal8` ayrı raporlanır.
+- Her turda SHA-256 doğrulaması ve başarı şartı aranır.
+- Gerileme toleransı: 1 sn ve üstü senaryolarda %5; 1 sn altındakilerde en fazla 50 ms ya da %15, hangisi büyükse.
+- HTTP istekleri ve TCP retleri ayrı sayılır.
+- Fazladan indirme = `bytesSent / dosyaBoyutu − 1`, başlangıca göre yüzde puan olarak verilir.
+- Gerileme matrisi: `perconn2m`, `lat150`, `signed`, `fast32`, `drop2m`, `max5reject`, `gofile5`, `tiny`, `big1g`, `norange`, `line100` ve `pause` (kesinti sonrası bütünlük dahil).
+
+### 15a — Teşhis kaydı (davranış değişmez)
+- İsteğe bağlı JSONL olay kaydı: CLI `--trace dosya`, kapalıyken maliyetsiz.
+  - Zaman damgası monoton; her olayda worker, segment ve deneme kimliği bulunur.
+  - Olaylar: bağlantı açma, HTTP başlıkları, ilk gövde baytı, kapanma ve nedeni, Range, yuva bekleme, retry beklemesi, bölme kararı (kurban parça, kalan bayt, eşik, yavaş işareti), watchdog kararı ve hız.
+  - İmzalı URL sorgusu ve kimlik bilgileri kayda **yazılmaz**.
+- Önce sunucu sayaçları ve zaman çizelgesi kullanılır; eksik kalan noktalar trace ile kapatılır.
+- `slow1of3`, `max2` ve kontrol olarak `max2 -c 2` kayıtla koşulur. Sonuç `docs/bench/FAZ15-TESHIS.md`'ye yazılır:
+  - son bölme kararı nerede durdu;
+  - 27 isteğin kaçı yeni Range, kaçı tekrar;
+  - `-c 2` ile ne kadar kazanılıyor.
+- **Kabul:** kayıt kapalıyken eşleştirilmiş koşuda gerileme yok; testler geçiyor; teşhis belgesi hipotezleri doğruluyor ya da çürütüyor.
+
+### 15a2 — Bench düzeneği (ayrı commit)
+- Turlar arasında güvenli durdurma (durdurma dosyası).
+- İnternet ön kontrolü: kısa bir ranged GET.
+  - Not: tek başarılı GET, sekiz bağlantıdaki 429'u sınamaz. Ön kontrol yalnızca açıkça kısıtlanmış sunucuyu atlamak içindir.
+
+### 15b — Yavaş bağlantı kuyruğu (`slow1of3`)
+Kademeli ilerlenir; bir adım hedefi tutturursa sonrakine geçilmez.
+1. **Testler önce:** bölme sırasında eşzamanlı okuma/yazma, ve süreç öldürülüp devam ettirilirken journal tutarlılığı.
+2. **Yalnız dinamik bölmede son parça eşiğini düşür:**
+   - Boşta worker varsa ve kurban parçanın tahmini bitiş süresi "yeni istek gecikmesi + devralınacak bayt / hızlı hız" toplamından belirgin uzunsa ~64 KiB'a kadar böl.
+   - `MinSplitBytes` ilk parça sayısını da belirlediği için ilk bölmeye ve `FromSnapshot`'a dokunulmaz.
+   - Simetrik yarıya bölme korunur. Hız sınırlayıcı (`_maxSpeedActive`) istisnası korunur.
+3. **Hâlâ hedef dışındaysa kuyruk algılama ve asimetrik bölme:**
+   - Watchdog'a süre damgalı, ayrı bir "son hızlı örnek" eklenir; bitmiş worker'ın hız geçmişi silindiği için gerekli.
+   - Kuyrukta `SlowRuleMinWorkers` şartı ve 5 sn'lik süre gevşetilir.
+   - Yavaş kurban yalnız ~0,5 sn'de bitirebileceği kadarını tutar.
+4. **Range yarıştırma ayrı bir karar noktasıdır;** uygulanmadan önce kullanıcıya sorulur.
+   - Tek yazar kuralı kaybedenin tampon boşaltmasını da kapsar: worker iptal yolunda tamponu diske yazıyor.
+   - Fazladan indirme en fazla 15 yüzde puan.
+- **Kabul:**
+  - `slow1of3` CLI medyanı ≤ 1 sn (default ve equal8).
+  - Gerileme matrisinde tolerans aşılmıyor.
+  - Fazladan indirme diğer senaryolarda en fazla +2 yüzde puan.
+  - Birim testleri yazıldı.
+
+### 15c — HTTP öncesi kapanan bağlantılar (`max2`)
+- 15a'daki `-c 2` sonucuna göre: kazancın ne kadarı bağlantı sınırından geliyor?
+- **Sinyal:** aynı uçta tekrarlanan, HTTP yanıtından önce kapanma, ama yalnızca yakın zamanda doğrulanmış ilerleme varken. İlk ret, diğer bağlantıların ilk baytından önce gelebilir.
+- **Tepki:** kalıcı bir sınır değil, süreli düşüş ve tek yoklama.
+  - Düşen worker üstel beklemede yuva tutmaz, sırada bekler.
+  - Düşürme eldeki yuvaları ve havuzdaki TCP bağlantılarını kapatmıyor; bu bilinçli olarak ele alınır.
+- **Regresyon testleri:** tekil reset, tüm bağlantıların kesilmesi, 429 `Retry-After`.
+- **Kabul:**
+  - `max2` CLI medyanı ≤ 0,4 sn ve istek medyanı ≤ 12 (default ve equal8 ayrı).
+  - `drop2m`, `max5reject` ve `gofile5`'te gerileme yok.
+  - Hetzner `-c 8` 429 sorunu ayrı bir el denemesiyle kontrol edilir.
+
+### 15d — Masaüstü varsayılanı (motor adımlarından sonra)
+- 4 ve 8 bağlantı aynı oturumda dönüşümlü koşulur.
+- İkinci indirme, birincisi başladıktan sonra aynı sunucuya eklenir. Raporlanır: ikincinin ilk bayta kadar bekleme süresi, iki işin toplam bitiş süresi ve 429 sayısı.
+- 8'e geçmek ile host bütçesinde adil paylaşım iki **ayrı** değişiklik; ayrı commit'lerle yapılır.
+- **Kabul:** karar tablosu `DEGERLENDIRME.md`'de; değişiklik yapıldıysa testleri yazıldı.
+
+### 15e — Yeniden ölçüm ve rapor eki
+- Bütün matris (hedef senaryolar + gerileme matrisi) koşulur: BoltFetch CLI, masaüstü, MDM CLI ve IDM aynı koşuda.
+- `RAPOR.md`'ye "Faz 15 sonrası" eki eklenir: önce/sonra tablosu.
+- IDM ve MDM ayar koruma ve geri yükleme kuralları aynen geçerli.
+
+**Kapsam dışı (sonraya):** `--add` açılış profili, `drop2m` ince ayarı, `big1g` araştırması, çoklu ayna.
 
 ## Açık konular / notlar
 - Spectre.Console'un trim/AOT uyarıları Faz 6'da kontrol edilecek; sorun çıkarsa yalnız CLI projesinde bastırma veya sade renderer'a düşüş.
@@ -276,3 +352,4 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - **Kaldığı yer (2026-12-05):** Faz 13 tamam ✅ (13a `d0bc5ac`, 13b). Proje tamam; açık: elle kontrol listesi (`docs/kontrol-listesi.md`, Faz 13 tarayıcı maddeleri dahil), aria2c benchmark, Hetzner 429 (Sonraya). Push yapılmadı.
 - **Kaldığı yer (2026-12-06):** Faz 14a (`5f4e3c3`) ve 14b (`e3fee41`) tamam ✅. 5 saatlik kullanım %99 → durduruldu. **Sıradaki: 14c** — kullanıcıya süre bildirilip önce 3 turluk kuru deneme (`tools/bench/Run-Bench.ps1 -Rounds 3 -Warmup 1 -Scenarios all -Clients BoltFetchCli,BoltFetchDesktop,IDM,MdmCli,MdmApp -Configs default,equal8 -VerifyCleanup`), sonra 5–7 tur tam çalıştırma + `-Internet`; `docs/bench/RAPOR.md` ve Faz 15 önerileri (uygulanmaz). `docs/bench/results/dryrun-*` commit'e girmez. MDM 0.5.2 kurulu: `%USERPROFILE%\Downloads\MisterDownloadManager-0.5.2-x64\MisterDownloadManager-0.5.2-x64`. Push yapılmadı.
 - **Kaldığı yer (2026-12-06):** Faz 14 tamam ✅ (14c: `docs/bench/RAPOR.md`; koşular `docs/bench/results/{full,idm,inet}-*`; betik düzeltmesi: IDM deneme penceresi + Hetzner HEAD). Ortam test öncesiyle aynı (IDM kayıt/CstmHdrs/dat, BoltFetch LOCALAPPDATA, Run, native messaging). **Sıradaki: Faz 15** — öneriler PLAN.md'de (öncelik 1 yavaş bağlantı, 2+3 masaüstü 8 bağlantı + AIMD). `probe-*`/`dryrun-*` commit'e girmedi. Push yapılmadı.
+- **Kaldığı yer (2026-12-06):** Faz 15 planlandı (Opus taslağı + Codex incelemesi). **Sıradaki: 15a** (trace + teşhis, davranış değişmez) → `uygulayici`. Push yapılmadı.

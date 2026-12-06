@@ -156,7 +156,7 @@ Aktarım süresi, yani sunucunun ilk ve son baytı arası, toplam süreden ayrı
 
 - **`tiny`:** fark tamamen açılış gecikmesinden geliyor; aktarım tüm istemcilerde ~0. IDM'e karşı 4× ve masaüstüne karşı 5× fark aktarım hızı değil.
 - **Diğer senaryolar:** CLI'nin IDM'e karşı üstünlüğü aktarımın kendisinde de var (`perconn2m`, `lat150`, `fast32`). Gerilikler de aktarımda: `slow1of3`, `max2`.
-- **`max2`:** CLI'nin aktarımı 0,73 sn, diğerleri 0,11–0,20 sn. Darboğaz TCP reddi sonrası yeniden deneme. CLI 27 istek açtı ve 56 ret aldı; IDM 9 istek açtı, MDM 8–11.
+- **`max2`:** CLI'nin aktarımı 0,73 sn, diğerleri 0,11–0,20 sn. CLI tur medyanında 27 HTTP isteği açtı, TCP reddi medyanı 12; IDM 9 istek ve 8 ret, MDM 8–11 istek ve 14 ret (düzeltme 2026-12-06: önceki "56 ret" beş turun toplamıydı, tur medyanıyla karıştırılmıştı). MDM daha çok ret aldığı halde hızlı, yani darboğaz retlerin sayısı değil, CLI'nin 2 bağlantı üzerinde açtığı fazla istek.
 
 ## BoltFetch'in geride kaldığı yerler (tam liste)
 1. **`slow1of3`** — bir bağlantı 128 KB/s'e düşünce CLI, o bağlantının kalan parçasının bitmesini bekliyor.
