@@ -1,0 +1,10 @@
+﻿Temizlik dogrulamasi: TUMU AYNI Zaman: 2026-12-06T17:32:04 
+bf-data	AYNI	3 satir
+idm-reg	AYNI	9515 satir
+idm-appdata	AYNI	28 satir
+idm-dwnldata	AYNI	11 satir
+run-key	AYNI	9 satir
+mdm-data	AYNI	1 satir
+mdm-reg	AYNI	1 satir
+procs	AYNI	5 satir
+tmp-bench-icerik	AYNI	0 satir
