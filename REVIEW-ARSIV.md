@@ -132,3 +132,31 @@ Madde 9 doğrulandı (Ekle çalışıyor). Ekranda doğrulanan (yerel Range'li s
 
 ## Faz 13a — revize 1 (2026-12-05) — kapatıldı
 inceleyici REVİZE: (1) pipe'ta 64 KiB taşmasında host yanıtsız çöküyordu → IpcProtocolException + son çare catch, değersiz `ok:false`; (2) Ekle penceresinde yalnız host karşılaştırılıyordu → `CaptureOptions.IsSameOrigin` (şema+host+port); nit'ler: cookie 0x20–0x7E, fileName `:<>|?*"` red, start=false'ta tarayıcı dosya adı, host .pdb yayından silindi. Hepsi uygulandı, 613 test.
+
+## Faz 15a — revize 1 (Codex incelemesi, Opus onayıyla)
+Kaynak: `docs/briefs/15a-codex-inceleme.md` (ayrıntı ve dosya:satır orada). Kapsam ve dosya sınırları `docs/briefs/15a.md` ile aynı. Motor kararları (bölme, retry, watchdog, eşzamanlılık) değişmez.
+
+1. **Kritik — trace yolu çakışması.** `--trace` yolu hedef dosya, `.part` ya da journal ile aynıysa (tam yol, büyük/küçük harf duyarsız) indirme başlamadan hata ver. Dosya `FileMode.Create` ile kalabilir (aynı trace yoluyla tekrar koşmak serbest), ama çakışma kontrolü motor hedefi belirlendikten sonra, trace dosyası açılmadan önce yapılmalı. Sunucudan belirlenen hedef için de geçerli; gerekirse trace dosyası hedef belirlenince açılır (tembel açma).
+2. **Yüksek — trace açıkken zamanlama.** `first_byte` kaydını `Touch`/`MarkBytes` sonrasına al. Hata `close` kaydını `catch when` süzgecinden çıkar; mevcut sınıflandırma/`EndAttempt` sonrasında yaz. Başarı `close`'u da `EndAttempt` sonrası.
+3. **Yüksek — gizlilik.** Serbest hata metni (`message`) kayda girmesin. Yerine: hata türü (exception tipi adı), HTTP durumu, `SocketError` kodu, `HttpRequestError` değeri, BoltFetch hata kodu. Test: sunucu ReasonPhrase/gövdede Authorization, Cookie, özel header değeri ve tek başına `?sig=...` yankıladığında bunlar kayıtta yok.
+4. **Yüksek — istek sayımı.** `HttpProbe` içindeki her gönderim (ilk probe, re-probe) ve yönlendirme adımları da kayda girsin: `ev: "request"` gibi; alanlar: evre (`probe`/`reprobe`/`segment`), yöntem, aralık, yönlendirme adımı, attempt. Amaç: trace'teki istek sayısı sunucu sayacıyla (`max2`'de ~27) karşılaştırılabilsin. `pre_http` adını `before_response_headers` yap. Başlık öncesi kopma için test ekle (mock sunucu bağlantıyı başlık göndermeden kapatırsa).
+5. **Orta — olay sırası.** `concurrency` olayındaki `limit`/`user_limit` değerlerini geçişle aynı kilit altında al (yazım kilit dışında kalsın). `split` kararına, manager kilidi altında artan bir `decision` sıra numarası ekle. Watchdog olayına değerlendirilen denemenin `attempt` ve segmentini eylemden **önce** yakala.
+6. **Orta — başlangıç/son olayları.** `download_start`/`download_end` bütün `DownloadAsync`'i kapsasın (probe hatası, hedef hazırlığı, Ctrl+C, son journal/SHA/taşıma hatası dahil; nihai sonuç doğru olsun). Worker özeti ayrı bir `transfer_end` olayı olarak kalabilir.
+7. **Orta — yazıcı sağlamlığı.** Eşzamanlı `DisposeAsync` çağrıları aynı tamamlanma görevini beklesin. Kuyruk sınırlı olsun (örn. 64K satır; dolarsa düşür ve say). Disk hatası veya düşürülen olay varsa CLI indirme sonucunu değiştirmeden tek satır uyarı versin (`--quiet`'te de stderr'e). Test: hatalı akış ve eşzamanlı kapanış.
+8. **Düşük — kapalıyken iş.** `traceStart` zaman okuması ve yalnız trace'e ait alan yazımları (`_segTry`, `_gotHeaders` vb.) trace null değilken yapılsın; `TryAcquire` taramasındaki ek bilgi yalnız `wantInfo` iken toplansın.
+9. **Düşük — `slot_wait`.** Bekleme iptalle bittiğinde de olay yaz (`result: acquired|cancelled`). Aktif deneme yokken `attempt` 0 olsun (önceki `_attemptId` değil).
+
+Bitince: `dotnet build` (0 uyarı) + `dotnet test` özeti; dosyaların satır sonlarını HEAD'deki gibi koru (bazıları CRLF, bazıları LF — Edit aracının dosyayı toptan çevirmediğini `git diff --stat` ile kontrol et).
+
+## Faz 15a — revize 2 (Codex ikinci tur: `docs/briefs/15a-codex-inceleme2.md`)
+Uygulanacak:
+1. **Hedef yan dosyaları:** çakışma koruması tam eşleşme yerine şunu reddetsin: trace yolu hedefle aynı **ya da** `<hedef>.part` ile başlıyor (büyük/küçük harf duyarsız, tam yol). Böylece journal'ın geçici dosyası (`.part.idm.meta.tmp` vb.) da kapsanır.
+2. **Hedef seçilmeden kapanış:** `{"t":` önekine bakarak ezme kaldırılsın. Hedef hiç seçilmediyse dosya `FileMode.CreateNew` ile açılsın; dosya zaten varsa yazılmasın ve CLI uyarısı verilsin. Hedef seçildiyse (koruma geçtiyse) mevcut davranış (`Create`) kalır.
+Testler: `.part.idm.meta.tmp` yolu reddediliyor; probe hatasında var olan dosya değişmiyor.
+
+Bilerek alınmayanlar (gerekçe):
+- Madde 3 uçtan uca ReasonPhrase testi: serbest metin kaynağı tamamen kaldırıldı; mock sunucu ReasonPhrase desteklemiyor. Birim testi yeterli.
+- Madde 5 kalan yarışlar (`SetUserLimit` araya girmesi, watchdog'un yeni attempt'i görmeden okuması): yalnız trace açıkken, teşhis doğruluğunu etkilemeyecek kadar nadir; motor kararını değiştirmez.
+- Madde 6 null istek / meşgul `DownloadControl`: argüman hataları, indirme sayılmaz.
+- Madde 8 `HttpStatus` yazımı ve `IsSlow` okuması: tek alan erişimi; maliyet eşleştirilmiş koşuyla ölçülecek.
+- `HttpProbe.ProbeAsync` imza uyumluluğu: Core yalnız bu çözümdeki projelerce kullanılıyor, hepsi birlikte derleniyor; dış ikili uyumluluk hedefi yok.

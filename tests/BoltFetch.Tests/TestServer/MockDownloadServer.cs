@@ -75,6 +75,7 @@ public sealed class MockDownloadServer : IAsyncDisposable
     private int _drops;
     private int _stalls;
     private int _fileRequests;
+    private int _preHeaderAborts;
 
     private MockDownloadServer(
         MockServerOptions options,
@@ -249,6 +250,16 @@ public sealed class MockDownloadServer : IAsyncDisposable
 
         if (path == "/file")
         {
+            if (Options.AbortRangeRequestsBeforeHeaders is { } abortPre
+                && ctx.Request.Method == "GET"
+                && ctx.Request.Headers.TryGetValue("Range", out var rangeHeader)
+                && rangeHeader.ToString() != "bytes=0-0"
+                && Interlocked.Increment(ref _preHeaderAborts) <= abortPre)
+            {
+                ctx.Abort(); // başlık göndermeden bağlantıyı kes
+                return;
+            }
+
             if (Options.HangFileRequestsAfter is { } hangAfter
                 && Interlocked.Increment(ref _fileRequests) > hangAfter)
             {

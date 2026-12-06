@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using System.Diagnostics;
 using BoltFetch.Models;
 using BoltFetch.Security;
 using BoltFetch.Storage;
@@ -42,13 +43,38 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             throw new InvalidOperationException("Bu DownloadControl zaten çalışan başka bir indirmede kullanılıyor.");
         }
 
+        // Başlangıç/son olayları tüm DownloadAsync'i kapsar (probe hatası, hedef hazırlığı, iptal, SHA/taşıma hatası dahil).
+        var trace = _options.Trace;
+        var traceTs = trace is null ? 0 : Stopwatch.GetTimestamp();
+        trace?.Write(
+            "download_start", -1, -1, 0,
+            ("url", TraceSanitizer.Url(request.Uri)), ("connections", request.Connections), ("resume_mode", request.ResumeMode),
+            ("http", request.HttpVersion), ("max_speed", request.MaxBytesPerSecond), ("expected_hash", request.ExpectedHash is not null || request.ExpectedSha256 is not null));
+        DownloadResult? result = null;
+        Exception? error = null;
         try
         {
-            return await DownloadCoreAsync(request, progress, cancellationToken, control).ConfigureAwait(false);
+            result = await DownloadCoreAsync(request, progress, cancellationToken, control).ConfigureAwait(false);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            error = ex;
+            throw;
         }
         finally
         {
             control?.EndUse();
+            if (trace is not null)
+            {
+                var outcome = error is null ? "Completed" : error is OperationCanceledException ? "Cancelled" : "Failed";
+                var info = error is null ? (TraceError?)null : TraceError.From(error);
+                trace.Write(
+                    "download_end", -1, -1, 0,
+                    ("outcome", outcome), ("error", info?.Type), ("status", info?.Status), ("socket", info?.Socket),
+                    ("http_error", info?.HttpError), ("code", info?.Code), ("bytes", result?.TotalBytes), ("resumed", result?.Resumed),
+                    ("hash_algorithm", result?.HashAlgorithm), ("elapsed_ms", Stopwatch.GetElapsedTime(traceTs).TotalMilliseconds));
+            }
         }
     }
 
@@ -64,7 +90,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
 
         using var invoker = new HttpMessageInvoker(
             ConnectionFactory.CreateHandler(request, _options.ConfigureHandler, ceiling), disposeHandler: true);
-        var probe = new HttpProbe(invoker);
+        var probe = new HttpProbe(invoker) { Trace = _options.Trace };
         var info = await ProbeWithTimeoutAsync(probe, request, cancellationToken).ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(info.ContentEncoding)
@@ -82,6 +108,8 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         // Kilit sırası: önce journal kilidi, sonra .part yazıcısı; bırakma ters sırada. Hedef, kilit ALTINDA doğrulanarak seçilir.
         using var journal = AcquireTarget(request, info.FileName, _options.TimeProvider, warnings, out var finalPath);
         var partPath = ResumeJournal.PartPathFor(finalPath);
+        // Trace dosyası hedefle/.part/journal ile çakışıyorsa hiçbir şeye dokunulmadan (PrepareResume silmeden önce) hata.
+        (_options.Trace as ITraceTargetGuard)?.OnTargetSelected(finalPath, partPath, ResumeJournal.MetaPathFor(finalPath));
         var resume = PrepareResume(request, info, rangeMode, finalPath, journal, warnings);
         control?.RaiseTargetSelected(new TargetSelectedInfo(finalPath, DownloadPreview.From(info, time), resume is not null)); // ilk bayttan ve .part'tan önce
 
@@ -344,7 +372,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         var maxWorkers = rangeMode ? ceiling : 1;
         manager.ConnectionCostFactor = _options.ConnectionCostFactor;
 
-        var refresher = new UrlRefresher(info, token => probe.ProbeAsync(request, token), _options.ProbeTimeout);
+        var refresher = new UrlRefresher(info, token => probe.ProbeAsync(request, token, "reprobe"), _options.ProbeTimeout);
         var speed = new SpeedTracker(TimeSpan.FromSeconds(5), time);
         // İstekteki --max-speed eskisi gibi tam kova (bir saniyelik başlangıç patlamasıyla) başlar; yalnız çalışırken
         // SetMaxSpeed ile sınırsızdan sınırlıya geçişte patlama verilmez.
@@ -355,6 +383,15 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         var session = new DownloadSession(
             request, _options, probe, refresher, writer, manager, bucket, speed, total, rangeMode, ifRange, resumed, ceiling, initialConnections);
         var watchdog = new WorkerWatchdog(_options, () => session.IsThrottled); // hız sınırı çalışırken değişebilir (K6)
+        var trace = _options.Trace;
+        var traceStart = trace is null ? 0 : time.GetTimestamp();
+        trace?.Write(
+            "transfer_start", -1, -1, 0,
+            ("url", TraceSanitizer.Url(request.Uri)), ("total_bytes", total), ("range_mode", rangeMode), ("resumed", resumed),
+            ("connections", initialConnections), ("ceiling", ceiling), ("segments", manager.GetSegments().Count),
+            ("min_split", _options.MinSplitBytes), ("cost_factor", _options.ConnectionCostFactor),
+            ("stall_timeout_ms", _options.StallTimeout.TotalMilliseconds), ("slow_ratio", _options.SlowRatio),
+            ("slow_duration_ms", _options.SlowDuration.TotalMilliseconds), ("slow_min_workers", _options.SlowRuleMinWorkers));
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Exception? firstError = null;
@@ -492,6 +529,13 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             : ct.IsCancellationRequested ? DownloadOutcome.Cancelled
             : DownloadOutcome.Completed;
         var errorCode = (firstError as BoltFetchException)?.Code ?? (firstError is not null ? BoltFetchErrorCode.Unknown : (BoltFetchErrorCode?)null);
+        trace?.Write(
+            "transfer_end", -1, -1, 0,
+            ("outcome", outcome), ("error_code", errorCode), ("error", firstError?.GetType().Name),
+            ("persisted_bytes", persisted), ("total_bytes", total), ("elapsed_ms", time.GetElapsedTime(startTimestamp).TotalMilliseconds),
+            ("run_ms", time.GetElapsedTime(traceStart).TotalMilliseconds), ("connections_used", session.ConnectionsUsed),
+            ("attempts", session.RequestCount), ("http_sends", probe.SendCount), ("steals", manager.StealCount), ("retries", session.Retries), ("stalls", session.Stalls),
+            ("slow_marks", session.SlowMarks), ("rate_limits", session.RateLimitCount), ("concurrency_reductions", session.ConcurrencyReductions));
 
         // Son flush başarısızsa son görüntü yazılmaz (diske inmemiş ofsetler journal'a girmesin; son periyodik meta korunur).
         // İstisna: RemoteFileChanged — sink journal'ı YAZMAZ, geçersiz kılar (K4).
@@ -572,6 +616,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                     session.NotifyWorkChanged(); // bölme eşiği değişmiş olabilir: boşta bekleyen worker'lar yeniden baksın
                 }
 
+                var tr = session.Trace;
                 foreach (var a in active)
                 {
                     if (a.Throttled)
@@ -580,18 +625,39 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                     }
 
                     var idle = time.GetElapsedTime(a.LastByteTimestamp, now);
-                    var verdict = watchdog.Evaluate(
-                        idle, session.Speed.GetWorkerBytesPerSecond(a.Id), median, active.Count, nowSpan, ref a.SlowSince);
+                    var workerBps = session.Speed.GetWorkerBytesPerSecond(a.Id);
+                    var hadSlow = tr is not null && a.SlowSince is not null;
+                    // Değerlendirilen deneme/segment, eylemden (iptal/işaretleme) ÖNCE yakalanır.
+                    var wSegment = tr is null ? -1 : a.Segment?.Id ?? -1;
+                    var wAttempt = tr is null ? 0 : Volatile.Read(ref a.TraceAttemptId);
+                    var verdict = watchdog.Evaluate(idle, workerBps, median, active.Count, nowSpan, ref a.SlowSince);
                     if (verdict == WatchdogVerdict.Stalled)
                     {
-                        if (a.CancelStalled())
+                        var cancelled = a.CancelStalled();
+                        if (cancelled)
                         {
                             session.AddStall();
                         }
+
+                        TraceWatchdog(tr, session, a, "stalled", workerBps, median, active.Count, idle, cancelled, wSegment, wAttempt);
                     }
-                    else if (verdict == WatchdogVerdict.Slow && a.Segment is { } seg && session.Manager.MarkSlow(seg))
+                    else if (verdict == WatchdogVerdict.Slow && a.Segment is { } seg)
                     {
-                        session.AddSlowMark();
+                        var marked = session.Manager.MarkSlow(seg);
+                        if (marked)
+                        {
+                            session.AddSlowMark();
+                        }
+
+                        TraceWatchdog(tr, session, a, "slow", workerBps, median, active.Count, idle, marked, wSegment, wAttempt);
+                    }
+                    else if (tr is not null && !hadSlow && a.SlowSince is not null)
+                    {
+                        TraceWatchdog(tr, session, a, "slow_start", workerBps, median, active.Count, idle, null, wSegment, wAttempt);
+                    }
+                    else if (tr is not null && hadSlow && a.SlowSince is null)
+                    {
+                        TraceWatchdog(tr, session, a, "slow_clear", workerBps, median, active.Count, idle, null, wSegment, wAttempt);
                     }
                 }
 
@@ -613,6 +679,23 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         {
             fail(ex);
         }
+    }
+
+    private static void TraceWatchdog(
+        IDownloadTrace? tr, DownloadSession session, WorkerActivity a, string verdict, double workerBps, double medianBps,
+        int peers, TimeSpan idle, bool? acted, int segmentId, int attemptId)
+    {
+        if (tr is null)
+        {
+            return;
+        }
+
+        var o = session.Options;
+        tr.Write(
+            "watchdog", a.Id, segmentId, attemptId,
+            ("verdict", verdict), ("acted", acted), ("worker_bps", workerBps), ("median_bps", medianBps),
+            ("slow_threshold_bps", o.SlowRatio * medianBps), ("peers", peers), ("min_workers_met", peers >= o.SlowRuleMinWorkers),
+            ("idle_ms", idle.TotalMilliseconds), ("throttled", session.IsThrottled));
     }
 
     /// <summary>

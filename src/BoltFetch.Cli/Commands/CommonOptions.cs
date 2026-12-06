@@ -187,6 +187,13 @@ internal sealed class TransferOptions
         Description = "Hedef dosya varsa üzerine yazar (aksi halde 'ad (1).uzantı' seçilir).",
     };
 
+    public Option<string?> Trace { get; } = new("--trace")
+    {
+        Description = "Teşhis kaydı: olayları (bağlantı, başlık, bölme, retry, watchdog...) JSONL olarak dosyaya yazar. "
+            + "URL sorgusu, başlık değerleri ve hata metinleri yazılmaz; hedef/.part/journal ile aynı yol reddedilir. Verilmezse kapalı (maliyetsiz).",
+        HelpName = "dosya",
+    };
+
     public Option<bool> Quiet { get; } = new("--quiet")
     {
         Description = "Canlı çizim yok; yalnızca hata ve sonuç yolu yazılır.",
@@ -218,6 +225,7 @@ internal sealed class TransferOptions
             command.Options.Add(Overwrite);
         }
 
+        command.Options.Add(Trace);
         command.Options.Add(Quiet);
         command.Validators.Add(r =>
         {

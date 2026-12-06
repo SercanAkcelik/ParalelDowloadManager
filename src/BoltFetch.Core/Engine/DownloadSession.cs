@@ -100,6 +100,15 @@ internal sealed class DownloadSession(
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// <summary>Teşhis kaydı; null = kapalı (her çağrı noktası önce buna bakar).</summary>
+    public IDownloadTrace? Trace { get; } = options.Trace;
+
+    /// <summary>Trace için indirme genelinde artan HTTP istek kimliği (probe ile ortak sayaç; yalnız kayıt açıkken çağrılır).</summary>
+    public int NextRequestId() => Probe.NextRequestId();
+
+    /// <summary>Trace açıkken verilen istek kimliği sayısı (kapalıyken 0).</summary>
+    public int RequestCount => Probe.IssuedIds;
+
     public DownloadRequest Request { get; } = request;
 
     public DownloadEngineOptions Options { get; } = options;
@@ -223,6 +232,9 @@ internal sealed class WorkerActivity(int id)
     public volatile bool Throttled;
 
     public volatile Segment? Segment;
+
+    /// <summary>Yalnız trace: şu anki denemenin istek kimliği (watchdog kaydı için; kapalıyken 0).</summary>
+    public int TraceAttemptId;
 
     public TimeSpan? SlowSince;
 

@@ -49,6 +49,23 @@ public sealed class Segment
 public readonly record struct SegmentInfo(
     int Id, long Start, long End, long ReceivedOffset, long PersistedOffset, SegmentState State, bool IsSlow);
 
+/// <summary>Bölme karar noktasının teşhis görüntüsü (yalnız trace açıkken üretilir; davranışı etkilemez).</summary>
+/// <param name="Outcome">"split" ya da "none".</param>
+/// <param name="Reason">none ise: not_splittable, no_active_segment, below_threshold.</param>
+/// <param name="VictimId">Kurban segment (none ise en çok kalanı olan aktif segment; yoksa -1).</param>
+/// <param name="VictimRemaining">Karar anında kurbanın kalan baytı (bölmeden önce).</param>
+/// <param name="Threshold">Bölme eşiği (max(MinSplit, k x maliyet)).</param>
+/// <param name="CostBytes">Tahmini bağlantı maliyeti (bayt).</param>
+/// <param name="VictimSlow">Kurban yavaş işaretli mi.</param>
+/// <param name="NewSegmentId">Yeni segment kimliği (split); aksi -1.</param>
+/// <param name="NewStart">Yeni segmentin başı (split); aksi -1.</param>
+/// <param name="NewEnd">Yeni segmentin sonu, dışlayıcı (split); aksi -1.</param>
+/// <param name="ActiveSegments">Karar anında aktif segment sayısı.</param>
+/// <param name="Decision">Manager kilidi altında artan karar sıra numarası (olaylar ters yazılsa bile sıra kurtarılır).</param>
+internal readonly record struct SplitTraceInfo(
+    string Outcome, string? Reason, int VictimId, long VictimRemaining, long Threshold, long CostBytes, bool VictimSlow,
+    int NewSegmentId, long NewStart, long NewEnd, int ActiveSegments, long Decision);
+
 /// <summary>Segment durum özeti (progress için).</summary>
 public readonly record struct SegmentSummary(int Total, int Pending, int Active, int Completed, int Failed);
 
@@ -68,6 +85,7 @@ public sealed class SegmentManager
     private long _connectionCostBytes;
     private int _nextId;
     private long _stealCount;
+    private long _decisionSeq;
 
     private SegmentManager(List<Segment> segments, bool splittable, long minSplitBytes)
     {
@@ -172,8 +190,15 @@ public sealed class SegmentManager
     /// Worker'a iş verir: önce Pending segment (Active olur); yoksa en çok kalan alana sahip Active segmenti böler.
     /// Yavaş işaretli segmentler (eşiği geçiyorsa) önceliklidir.
     /// </summary>
-    public bool TryAcquire(out Segment? segment, out bool stolen)
+    public bool TryAcquire(out Segment? segment, out bool stolen) => TryAcquire(out segment, out stolen, out _, wantInfo: false);
+
+    /// <summary>
+    /// <see cref="TryAcquire(out Segment?, out bool)"/> + teşhis: Pending'den alındıysa <paramref name="info"/> null; bölme karar
+    /// noktası çalıştıysa (Pending yok) sonucu (bölündü / neden bölünmedi) döner. <paramref name="wantInfo"/> false ise hiç üretilmez.
+    /// </summary>
+    internal bool TryAcquire(out Segment? segment, out bool stolen, out SplitTraceInfo? info, bool wantInfo)
     {
+        info = null;
         lock (_gate)
         {
             foreach (var s in _segments)
@@ -191,6 +216,11 @@ public sealed class SegmentManager
             stolen = false;
             if (!_splittable)
             {
+                if (wantInfo)
+                {
+                    info = new SplitTraceInfo("none", "not_splittable", -1, 0, 0, 0, false, -1, -1, -1, 0, ++_decisionSeq);
+                }
+
                 return false;
             }
 
@@ -198,6 +228,10 @@ public sealed class SegmentManager
             var victimIndex = -1;
             long best = 0;
             var bestSlow = false;
+            var activeCount = 0;
+            long maxRemaining = -1;
+            var maxId = -1;
+            var maxSlow = false;
             for (var i = 0; i < _segments.Count; i++)
             {
                 var s = _segments[i];
@@ -207,6 +241,17 @@ public sealed class SegmentManager
                 }
 
                 var remaining = s.End - s.ReceivedOffset;
+                if (wantInfo)
+                {
+                    activeCount++;
+                    if (remaining > maxRemaining)
+                    {
+                        maxRemaining = remaining;
+                        maxId = s.Id;
+                        maxSlow = s.IsSlow;
+                    }
+                }
+
                 var candidateMid = s.ReceivedOffset + remaining / 2;
                 if (remaining < threshold || candidateMid <= s.Start || candidateMid >= s.End)
                 {
@@ -223,12 +268,26 @@ public sealed class SegmentManager
 
             if (victimIndex < 0)
             {
+                if (wantInfo)
+                {
+                    info = new SplitTraceInfo(
+                        "none", activeCount == 0 ? "no_active_segment" : "below_threshold", maxId, Math.Max(0, maxRemaining), threshold,
+                        _connectionCostBytes, maxSlow, -1, -1, -1, activeCount, ++_decisionSeq);
+                }
+
                 return false;
             }
 
             var victim = _segments[victimIndex];
             var mid = victim.ReceivedOffset + best / 2;
+            var victimSlow = victim.IsSlow;
             var created = new Segment(_nextId++, mid, victim.End, mid, SegmentState.Active);
+            if (wantInfo)
+            {
+                info = new SplitTraceInfo(
+                    "split", null, victim.Id, best, threshold, _connectionCostBytes, victimSlow, created.Id, mid, victim.End, activeCount, ++_decisionSeq);
+            }
+
             victim.End = mid;
             _segments.Insert(victimIndex + 1, created);
             _stealCount++;

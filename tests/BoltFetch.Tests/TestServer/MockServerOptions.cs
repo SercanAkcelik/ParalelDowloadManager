@@ -97,6 +97,9 @@ public sealed class MockServerOptions
     /// <summary>true ise 200 yanıtlarında Content-Length gönderilmez (chunked; toplam boyut bilinmez).</summary>
     public bool OmitContentLength { get; init; }
 
+    /// <summary>Doluysa Range'li (probe'un bytes=0-0'ı hariç) ilk N /file GET isteğinde bağlantı başlık göndermeden kapatılır.</summary>
+    public int? AbortRangeRequestsBeforeHeaders { get; init; }
+
     /// <summary>Doluysa /file'a gelen bu sayıdan sonraki istekler başlık göndermeden asılı kalır (re-probe zaman aşımı testi).</summary>
     public int? HangFileRequestsAfter { get; init; }
 

@@ -1,6 +1,7 @@
 using System.Net;
 using BoltFetch.Models;
 using BoltFetch.Storage;
+using BoltFetch.Telemetry;
 
 namespace BoltFetch.Engine;
 
@@ -17,17 +18,37 @@ public sealed class RedirectedResponse(HttpResponseMessage response, Uri finalUr
     public void Dispose() => Response.Dispose();
 }
 
+/// <summary>Teşhis kaydı için bir gönderimin bağlamı (evre: probe/reprobe/segment).</summary>
+internal sealed record TraceRequestInfo(string Phase, int Worker, int Segment, int Attempt);
+
 /// <summary>Sunucu yeteneklerini ve dosya bilgisini keşfeder: önce HEAD, olmazsa <c>Range: bytes=0-0</c> GET.</summary>
 public sealed class HttpProbe(HttpMessageInvoker client)
 {
-    public async Task<ProbeResult> ProbeAsync(DownloadRequest request, CancellationToken cancellationToken = default)
+    private int _ids;
+    private int _sends;
+
+    /// <summary>İsteğe bağlı teşhis kaydı; her gönderim (yönlendirme adımları dahil) <c>request</c> olarak yazılır.</summary>
+    public IDownloadTrace? Trace { get; init; }
+
+    /// <summary>İndirme genelinde artan HTTP istek kimliği (yalnız kayıt açıkken çağrılır).</summary>
+    internal int NextRequestId() => Interlocked.Increment(ref _ids);
+
+    internal int IssuedIds => Volatile.Read(ref _ids);
+
+    /// <summary>Kayıt açıkken yapılan gerçek HTTP gönderimi sayısı (yönlendirme adımları dahil).</summary>
+    internal int SendCount => Volatile.Read(ref _sends);
+
+    private TraceRequestInfo? Info(string phase) => Trace is null ? null : new TraceRequestInfo(phase, -1, -1, NextRequestId());
+
+    public async Task<ProbeResult> ProbeAsync(DownloadRequest request, CancellationToken cancellationToken = default, string phase = "probe")
     {
         ArgumentNullException.ThrowIfNull(request);
 
         ProbeResult? headResult = null;
         try
         {
-            using var head = await SendFollowingRedirectsAsync(request, HttpMethod.Head, null, cancellationToken).ConfigureAwait(false);
+            using var head = await SendFollowingRedirectsAsync(
+                request, HttpMethod.Head, null, request.Uri, keepHeaders: true, cancellationToken, null, Info(phase)).ConfigureAwait(false);
             if (head.Response.IsSuccessStatusCode)
             {
                 headResult = BuildResult(head, request);
@@ -45,7 +66,7 @@ public sealed class HttpProbe(HttpMessageInvoker client)
 
         try
         {
-            return await ProbeWithRangeGetAsync(request, cancellationToken).ConfigureAwait(false);
+            return await ProbeWithRangeGetAsync(request, cancellationToken, phase).ConfigureAwait(false);
         }
         catch (HttpRequestException) when (headResult is not null)
         {
@@ -57,9 +78,10 @@ public sealed class HttpProbe(HttpMessageInvoker client)
         }
     }
 
-    private async Task<ProbeResult> ProbeWithRangeGetAsync(DownloadRequest request, CancellationToken ct)
+    private async Task<ProbeResult> ProbeWithRangeGetAsync(DownloadRequest request, CancellationToken ct, string phase)
     {
-        using var get = await SendFollowingRedirectsAsync(request, HttpMethod.Get, (0, 0), ct).ConfigureAwait(false);
+        using var get = await SendFollowingRedirectsAsync(
+            request, HttpMethod.Get, (0, 0), request.Uri, keepHeaders: true, ct, null, Info(phase)).ConfigureAwait(false);
         var response = get.Response;
 
         // 416: boş dosya (Content-Range: bytes */0). Toplamı oradan al.
@@ -177,9 +199,14 @@ public sealed class HttpProbe(HttpMessageInvoker client)
     /// böylece cross-host sonrası düşen başlıklar worker isteklerinde geri gelmez (G1).
     /// <paramref name="ifRange"/> doluysa ve <paramref name="range"/> verilmişse If-Range başlığı eklenir (G3).
     /// </summary>
-    public async Task<RedirectedResponse> SendFollowingRedirectsAsync(
+    public Task<RedirectedResponse> SendFollowingRedirectsAsync(
         DownloadRequest request, HttpMethod method, (long From, long ToInclusive)? range,
-        Uri startUri, bool keepHeaders, CancellationToken cancellationToken, string? ifRange = null)
+        Uri startUri, bool keepHeaders, CancellationToken cancellationToken, string? ifRange = null) =>
+        SendFollowingRedirectsAsync(request, method, range, startUri, keepHeaders, cancellationToken, ifRange, traceInfo: null);
+
+    internal async Task<RedirectedResponse> SendFollowingRedirectsAsync(
+        DownloadRequest request, HttpMethod method, (long From, long ToInclusive)? range,
+        Uri startUri, bool keepHeaders, CancellationToken cancellationToken, string? ifRange, TraceRequestInfo? traceInfo)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(startUri);
@@ -222,7 +249,19 @@ public sealed class HttpProbe(HttpMessageInvoker client)
                 }
             }
 
+            var tr = Trace;
+            var info = tr is null ? null : traceInfo ?? new TraceRequestInfo("other", -1, -1, NextRequestId());
+            if (tr is not null)
+            {
+                Interlocked.Increment(ref _sends);
+                tr.Write(
+                    "request", info!.Worker, info.Segment, info.Attempt,
+                    ("phase", info.Phase), ("method", method.Method), ("range_start", range?.From), ("range_end", range?.ToInclusive),
+                    ("hop", followed), ("url", TraceSanitizer.Url(current)));
+            }
+
             var response = await client.SendAsync(message, cancellationToken).ConfigureAwait(false);
+            tr?.Write("response", info!.Worker, info.Segment, info.Attempt, ("phase", info.Phase), ("hop", followed), ("status", (int)response.StatusCode));
             if (!RedirectPolicy.IsRedirect(response.StatusCode))
             {
                 return new RedirectedResponse(response, current, keepHeaders);

@@ -1,6 +1,8 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Net;
 using BoltFetch.Storage;
+using BoltFetch.Telemetry;
 
 namespace BoltFetch.Engine;
 
@@ -8,6 +10,9 @@ namespace BoltFetch.Engine;
 internal sealed class TransientFailureException(string message, Exception? inner = null, TimeSpan? retryAfter = null, bool isStall = false)
     : Exception(message, inner)
 {
+    /// <summary>Hataya yol açan HTTP durumu (yalnız teşhis kaydı için); yoksa null.</summary>
+    public int? HttpStatus { get; init; }
+
     /// <summary>Watchdog'un mutlak durma (sıfır-ilerleme) nedeniyle iptal ettiği deneme.</summary>
     public bool IsStall { get; } = isStall;
 
@@ -47,6 +52,14 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
     private bool _holdsSlot;
     private bool _attemptSolo;
 
+    // Trace durumu (yalnız kayıt açıkken anlamlı): son HTTP isteğinin kimliği, segment içi deneme no, HTTP yanıtı alındı mı,
+    // denemenin başlangıcı ve istenen aralığın (dışlayıcı) sonu.
+    private int _attemptId;
+    private int _segTry;
+    private bool _gotHeaders;
+    private long _attemptTs;
+    private long _requestEnd;
+
     public async Task RunAsync(CancellationToken ct)
     {
         var usedAny = false;
@@ -62,7 +75,13 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                     return;
                 }
 
-                acquired = session.Manager.TryAcquire(out var segment, out _);
+                var tr = session.Trace;
+                acquired = session.Manager.TryAcquire(out var segment, out _, out var split, tr is not null);
+                if (tr is not null && split is { } decision)
+                {
+                    TraceSplit(tr, decision);
+                }
+
                 if (!acquired)
                 {
                     if (!session.Manager.HasOutstandingWork)
@@ -123,10 +142,61 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         }
     }
 
+    private void TraceSplit(IDownloadTrace tr, SplitTraceInfo d) =>
+        tr.Write(
+            "split", activity.Id, d.NewSegmentId, 0,
+            ("decision", d.Decision), ("result", d.Outcome), ("reason", d.Reason), ("victim", d.VictimId), ("victim_remaining", d.VictimRemaining),
+            ("threshold", d.Threshold), ("cost_bytes", d.CostBytes), ("victim_slow", d.VictimSlow),
+            ("new_start", d.NewStart), ("new_end", d.NewEnd), ("active_segments", d.ActiveSegments),
+            ("idle_workers", session.IdleWorkers), ("limit", session.Gate.Limit));
+
     private async Task EnterSlotAsync(CancellationToken ct)
     {
+        if (session.Trace is { } tr)
+        {
+            await EnterSlotTracedAsync(tr, ct).ConfigureAwait(false);
+            return;
+        }
+
         await session.Gate.EnterAsync(ct).ConfigureAwait(false);
         _holdsSlot = true;
+    }
+
+    /// <summary>
+    /// Trace açıkken yuva girişi: kuyruğa gerçekten girildiğinde (<c>phase=queued</c>) ve bekleme bittiğinde
+    /// (<c>phase=end</c>, <c>result=acquired|cancelled</c>, <c>wait_ms</c>) olay yazar. Beklemesiz girişte olay yoktur.
+    /// </summary>
+    private async Task EnterSlotTracedAsync(IDownloadTrace tr, CancellationToken ct)
+    {
+        var t0 = Stopwatch.GetTimestamp();
+        var queued = false;
+        try
+        {
+            await session.Gate.EnterAsync(ct, () =>
+            {
+                queued = true;
+                tr.Write("slot_wait", activity.Id, -1, 0, ("phase", "queued"), ("limit", session.Gate.Limit));
+            }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            if (queued)
+            {
+                tr.Write(
+                    "slot_wait", activity.Id, -1, 0,
+                    ("phase", "end"), ("result", "cancelled"), ("wait_ms", Stopwatch.GetElapsedTime(t0).TotalMilliseconds));
+            }
+
+            throw;
+        }
+
+        _holdsSlot = true;
+        if (queued)
+        {
+            tr.Write(
+                "slot_wait", activity.Id, -1, 0,
+                ("phase", "end"), ("result", "acquired"), ("wait_ms", Stopwatch.GetElapsedTime(t0).TotalMilliseconds), ("limit", session.Gate.Limit));
+        }
     }
 
     private void LeaveSlot()
@@ -152,6 +222,10 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         var failures = 0;
         var reProbes = 0;
         var furthest = segment.PersistedOffset; // sıralı modda önceki denemelerin ulaştığı en ileri ofset
+        if (session.Trace is not null)
+        {
+            _segTry = 0;
+        }
 
         while (true)
         {
@@ -159,6 +233,10 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             Exception? transient = null;
             int? refreshGeneration = null;
             _attemptPersistedBytes = 0;
+            if (session.Trace is not null)
+            {
+                _segTry++;
+            }
 
             try
             {
@@ -211,6 +289,11 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                     options.RateLimitMaxDelay.Ticks,
                     options.RateLimitBaseDelay.Ticks * (1L << Math.Clamp(signal.BackoffStreak - 1, 0, 20))));
                 var wait = rl?.RetryAfter is { } serverWait && serverWait > backoff ? serverWait : backoff; // Retry-After: 0 sıkı döngü yapmaz
+                session.Trace?.Write(
+                    "retry_wait", activity.Id, segment.Id, _attemptId,
+                    ("reason", rl is not null ? "rate_limit" : "silent_limit"), ("delay_ms", wait.TotalMilliseconds),
+                    ("retry_after", rl?.RetryAfter is not null), ("retry_after_ms", rl?.RetryAfter?.TotalMilliseconds),
+                    ("backoff_streak", signal.BackoffStreak), ("solo_streak", signal.SoloStreak), ("reduced", signal.Reduced));
                 await WaitReleasingSlotAsync(wait, ct).ConfigureAwait(false);
                 continue; // hata sayacı (failures) tüketilmez
             }
@@ -221,6 +304,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
 
             if (refreshGeneration is { } generation)
             {
+                session.Trace?.Write("retry_wait", activity.Id, segment.Id, _attemptId, ("reason", "reprobe"), ("delay_ms", 0), ("retry_after", false));
                 try
                 {
                     await session.Refresher.RefreshAsync(generation, ct).ConfigureAwait(false);
@@ -261,6 +345,12 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                 : TimeSpan.FromTicks(Math.Min(
                     options.RetryMaxDelay.Ticks,
                     options.RetryBaseDelay.Ticks * (1L << Math.Min(failures - 1, 20))));
+            session.Trace?.Write(
+                "retry_wait", activity.Id, segment.Id, _attemptId,
+                ("reason", "transient"), ("error", TraceError.From(transient!).Type), ("status", TraceError.From(transient!).Status),
+                ("socket", TraceError.From(transient!).Socket), ("http_error", TraceError.From(transient!).HttpError),
+                ("delay_ms", delay.TotalMilliseconds), ("retry_after", transient is TransientFailureException { RetryAfter: not null }),
+                ("stall", transient is TransientFailureException { IsStall: true }), ("failures", failures));
             await Task.Delay(delay, _time, ct).ConfigureAwait(false);
         }
     }
@@ -306,32 +396,94 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         }
 
         _attemptSolo = session.Gate.Limit <= 1; // yuva elimizde: sınır 1 ise bu deneme gerçekten tek bağlantı
+        var tr = session.Trace;
+        if (tr is not null)
+        {
+            _attemptId = session.NextRequestId();
+            _gotHeaders = false;
+            _requestEnd = end;
+            _attemptTs = Stopwatch.GetTimestamp();
+        }
+
         using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var attempt = activity.BeginAttempt(attemptCts, _time);
+        if (tr is not null)
+        {
+            activity.TraceAttemptId = _attemptId;
+        }
+
         try
         {
-            await DownloadRangeAsync(segment, start, end, attemptCts.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && attempt.WasStalled)
-        {
-            if (!attempt.GotBytes && session.OthersProgressedSince(attempt.StartTimestamp))
+            try
             {
-                // İlk bayttan önce stall + başkaları ilerliyor = sunucunun sessiz eşzamanlılık sınırı (429 göndermeden askıda tutma).
-                throw new SilentLimitException("Yanıt gelmedi (watchdog) ama diğer bağlantılar ilerliyor: sessiz eşzamanlılık sınırı.");
+                await DownloadRangeAsync(segment, start, end, attemptCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && attempt.WasStalled)
+            {
+                if (!attempt.GotBytes && session.OthersProgressedSince(attempt.StartTimestamp))
+                {
+                    // İlk bayttan önce stall + başkaları ilerliyor = sunucunun sessiz eşzamanlılık sınırı (429 göndermeden askıda tutma).
+                    throw new SilentLimitException("Yanıt gelmedi (watchdog) ama diğer bağlantılar ilerliyor: sessiz eşzamanlılık sınırı.");
+                }
+
+                throw new TransientFailureException("Bağlantı durdu (watchdog: bayt gelmedi).", isStall: true);
+            }
+            finally
+            {
+                activity.EndAttempt();
             }
 
-            throw new TransientFailureException("Bağlantı durdu (watchdog: bayt gelmedi).", isStall: true);
+            if (tr is not null)
+            {
+                // Bölme kurbanı yeni (daha küçük) End'e ulaşıp bittiyse neden "split", aksi halde "completed".
+                var split = manager.GetEnd(segment) < _requestEnd;
+                tr.Write(
+                    "close", activity.Id, segment.Id, _attemptId,
+                    ("reason", split ? "split" : "completed"), ("before_response_headers", false), ("got_bytes", attempt.GotBytes),
+                    ("persisted", _attemptPersistedBytes), ("dur_ms", Stopwatch.GetElapsedTime(_attemptTs).TotalMilliseconds));
+            }
         }
-        finally
+        catch (Exception ex) when (tr is not null)
         {
-            activity.EndAttempt();
+            // Sınıflandırma (stall/silent limit dönüşümü) ve EndAttempt tamamlandıktan SONRA yazılır; akışı değiştirmez.
+            TraceFailedClose(tr, ex, segment, attempt, ct);
+            throw;
         }
+    }
+
+    private void TraceFailedClose(IDownloadTrace tr, Exception ex, Segment segment, AttemptState attempt, CancellationToken ct)
+    {
+        var reason = ex switch
+        {
+            OperationCanceledException when ct.IsCancellationRequested => "cancelled",
+            OperationCanceledException => "aborted",
+            SilentLimitException => "stalled",
+            TransientFailureException { IsStall: true } => "stalled",
+            ReProbeRequiredException => "reprobe",
+            RateLimitedException => "rate_limited",
+            _ => "error",
+        };
+        var error = TraceError.From(ex);
+        tr.Write(
+            "close", activity.Id, segment.Id, _attemptId,
+            ("reason", reason), ("before_response_headers", !_gotHeaders), ("got_bytes", attempt.GotBytes),
+            ("silent_limit", ex is SilentLimitException), ("error", error.Type), ("status", error.Status), ("socket", error.Socket),
+            ("http_error", error.HttpError), ("code", error.Code),
+            ("persisted", _attemptPersistedBytes), ("dur_ms", Stopwatch.GetElapsedTime(_attemptTs).TotalMilliseconds));
     }
 
     private async Task DownloadRangeAsync(Segment segment, long start, long end, CancellationToken token)
     {
         var manager = session.Manager;
         var url = session.Refresher.Current;
+        var tr = session.Trace;
+        tr?.Write(
+            "range", activity.Id, segment.Id, _attemptId,
+            ("start", start), ("end", end), ("bytes", end - start), ("try", _segTry), ("range_mode", session.RangeMode),
+            ("seg_start", segment.Start), ("seg_end", manager.GetEnd(segment)));
+        tr?.Write(
+            "connect", activity.Id, segment.Id, _attemptId,
+            ("url", TraceSanitizer.Url(url.Uri)), ("generation", url.Generation), ("limit", session.Gate.Limit), ("solo", _attemptSolo));
         var sent = _time.GetTimestamp();
 
         using var redirected = await session.Probe.SendFollowingRedirectsAsync(
@@ -341,10 +493,20 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             url.Uri,
             url.HeadersKept,
             token,
-            session.RangeMode ? session.IfRange : null).ConfigureAwait(false);
+            session.RangeMode ? session.IfRange : null,
+            tr is null ? null : new TraceRequestInfo("segment", activity.Id, segment.Id, _attemptId)).ConfigureAwait(false);
         session.RecordConnectOverhead(_time.GetElapsedTime(sent));
+        if (tr is not null)
+        {
+            _gotHeaders = true;
+        }
 
         var response = redirected.Response;
+        tr?.Write(
+            "headers", activity.Id, segment.Id, _attemptId,
+            ("status", (int)response.StatusCode), ("content_length", response.Content.Headers.ContentLength),
+            ("content_range", response.Content.Headers.ContentRange?.ToString()), ("http", response.Version.ToString()),
+            ("retry_after", response.Headers.RetryAfter is not null), ("ttfb_ms", _time.GetElapsedTime(sent).TotalMilliseconds));
         ValidateResponse(response, start, end, url.Generation);
 
         var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
@@ -356,6 +518,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             var received = start;
             var currentEnd = end;
             var unknownLength = !session.RangeMode && session.TotalBytes is null;
+            var pendingFirstByte = tr is not null;
 
             async ValueTask FlushAsync()
             {
@@ -400,6 +563,15 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                     activity.MarkBytes();
                     session.NoteBytes();
                     session.Speed.Record(activity.Id, read);
+                    if (pendingFirstByte)
+                    {
+                        // Bayt durumu (watchdog'un baktığı) güncellendikten SONRA yazılır: kayıt kilidi beklemesi stall kararını etkilemesin.
+                        pendingFirstByte = false;
+                        tr!.Write(
+                            "first_byte", activity.Id, segment.Id, _attemptId,
+                            ("bytes", read), ("since_connect_ms", _time.GetElapsedTime(sent).TotalMilliseconds));
+                    }
+
                     if (session.IsThrottled)
                     {
                         activity.Throttled = true; // kısıtlama beklemesi durma sayılmaz (K6)
@@ -486,7 +658,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         {
             throw new TransientFailureException(
                 $"Sunucu {(int)status} {response.ReasonPhrase} döndü.",
-                retryAfter: status == HttpStatusCode.ServiceUnavailable ? ParseRetryAfter(response) : null);
+                retryAfter: status == HttpStatusCode.ServiceUnavailable ? ParseRetryAfter(response) : null) { HttpStatus = (int)status };
         }
 
         if (!response.IsSuccessStatusCode)

@@ -1,4 +1,5 @@
 using BoltFetch.Storage;
+using BoltFetch.Telemetry;
 using BoltFetch.Throttling;
 
 namespace BoltFetch.Engine;
@@ -79,6 +80,9 @@ public sealed class DownloadEngineOptions
 
     /// <summary>Ek durum alıcısı (ör. test/telemetri); ResumeJournal her zaman motor tarafından ayrıca çağrılır. Varsayılan no-op.</summary>
     public IDownloadStateSink StateSink { get; init; } = NullDownloadStateSink.Instance;
+
+    /// <summary>İsteğe bağlı teşhis kaydı (CLI <c>--trace</c>); null = kapalı (motor hiçbir kayıt nesnesi üretmez). Davranışı değiştirmez.</summary>
+    public IDownloadTrace? Trace { get; init; }
 
     /// <summary>Test kancası (yalnız iç kullanım): .part yazıcısını üretir (varsayılan <see cref="RandomAccessFileWriter.Open"/>); hatalı flush/yazma simülasyonu için.</summary>
     internal Func<string, long, long, IDriveInfoProvider?, RandomAccessFileWriter>? WriterFactory { get; init; }

@@ -30,6 +30,9 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
     public SignalResult OnSignal(bool soloAttempt)
     {
         var now = _time.GetTimestamp();
+        SignalResult result;
+        bool reduced;
+        int limit = 0, userLimit = 0;
         lock (_lock)
         {
             _lastSignalTimestamp = now;
@@ -39,7 +42,7 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
                 _soloStreak++;
             }
 
-            var reduced = false;
+            reduced = false;
             if (!_hasReduced || _time.GetElapsedTime(_lastReduceTimestamp, now) >= options.RateLimitReduceCooldown)
             {
                 _hasReduced = true;
@@ -52,8 +55,20 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
                 }
             }
 
-            return new SignalResult(_backoffStreak, _soloStreak, reduced);
+            result = new SignalResult(_backoffStreak, _soloStreak, reduced);
+            if (options.Trace is not null)
+            {
+                // Sınırlar geçişle aynı kilit altında alınır; yazım kilit dışındadır.
+                limit = Gate.Limit;
+                userLimit = Gate.UserLimit;
+            }
         }
+
+        options.Trace?.Write(
+            "concurrency", -1, -1, 0,
+            ("dir", reduced ? "down" : "signal_no_change"), ("limit", limit), ("user_limit", userLimit),
+            ("backoff_streak", result.BackoffStreak), ("solo_streak", result.SoloStreak), ("solo_attempt", soloAttempt));
+        return result;
     }
 
     /// <summary>Diske bayt yazıldı: ilerlemesiz sinyal serileri sıfırlanır.</summary>
@@ -75,6 +90,7 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
     public bool TryRecover()
     {
         var now = _time.GetTimestamp();
+        int limit = 0, userLimit = 0;
         lock (_lock)
         {
             if (!_hasReduced || _time.GetElapsedTime(_lastSignalTimestamp, now) < options.RateLimitRecoveryInterval)
@@ -88,7 +104,14 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
             }
 
             _lastSignalTimestamp = now; // sonraki artış için yeniden bekle
-            return true;
+            if (options.Trace is not null)
+            {
+                limit = Gate.Limit;
+                userLimit = Gate.UserLimit;
+            }
         }
+
+        options.Trace?.Write("concurrency", -1, -1, 0, ("dir", "up"), ("limit", limit), ("user_limit", userLimit));
+        return true;
     }
 }

@@ -51,8 +51,10 @@ internal sealed class ConcurrencyGate(int max, int? initialLimit = null)
         get { lock (_gate) { return _limit; } }
     }
 
-    public async Task EnterAsync(CancellationToken ct)
+    /// <param name="onQueued">Yalnız teşhis için: sıraya ilk girişte (bekleme başlarken) bir kez çağrılır; null = yok.</param>
+    public async Task EnterAsync(CancellationToken ct, Action? onQueued = null)
     {
+        var notified = false;
         while (true)
         {
             TaskCompletionSource tcs;
@@ -66,6 +68,12 @@ internal sealed class ConcurrencyGate(int max, int? initialLimit = null)
 
                 tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _waiters.Add(tcs);
+            }
+
+            if (onQueued is not null && !notified)
+            {
+                notified = true;
+                onQueued();
             }
 
             try
