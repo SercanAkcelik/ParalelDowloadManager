@@ -340,6 +340,7 @@ function Write-DesktopSettings {
 {
   "FormatVersion": 2,
   "DefaultFolder": "$folderJson",
+  "CategorizeDownloads": false,
   "DefaultConnections": $Conns,
   "MaxConcurrentDownloads": 3,
   "HostConnectionBudget": $budget,
