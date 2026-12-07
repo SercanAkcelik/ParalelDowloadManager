@@ -445,7 +445,8 @@ public sealed class TraceTests : IDisposable
                 AbortRangeRequestsBeforeHeaders = 1,
                 AbortRequestsAboveConcurrency = capacity,
                 ConcurrentAbortDelay = TimeSpan.FromMilliseconds(200),
-                BytesPerSecond = 4 * 1024 * 1024,
+                // İlk ret ve yeniden deneme başlıkları gelirken kabul edilen ilk gövdeleri açık tut.
+                BytesPerSecond = 2 * 1024 * 1024,
                 LargeChunks = true,
             });
             using var ms = new MemoryStream();
@@ -491,21 +492,203 @@ public sealed class TraceTests : IDisposable
         if (capacity == 2)
         {
             // Sabit zaman damgalarıyla ilerleme sinyali doğrulanamaz; zamanlayıcılar çalışmaya devam eder.
-            var baseline = await DownloadAsync("baseline.bin", new FixedTimestampProvider());
+            var baseline = await DownloadAsync("baseline.bin", new TestTimestampProvider());
             Assert.DoesNotContain(baseline.Events, e => e.GetProperty("ev").GetString() == "concurrency");
             Assert.True(adaptive.Requests <= baseline.Requests - 2, $"Uyarlamalı: {adaptive.Requests}, sabit: {baseline.Requests}");
         }
     }
 
-    private sealed class FixedTimestampProvider : TimeProvider
+    private sealed class TestTimestampProvider : TimeProvider
     {
-        public override long GetTimestamp() => 1;
+        public long Timestamp { get; set; } = 1;
+
+        public override long GetTimestamp() => Timestamp;
+    }
+
+    [Theory]
+    [InlineData(5, 3, 5)]
+    [InlineData(null, 8, 4)]
+    public async Task Immediate_rate_limits_reduce_eight_connections_before_success_headers(
+        int? serverCapacity, int rejectedRequests, int expectedLimit)
+    {
+        const int size = 8 * 1024 * 1024;
+        var headersGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+        {
+            Size = size,
+            MaxConcurrentRequests = serverCapacity,
+            TooManyRequestsAfter = serverCapacity is null ? 0 : null,
+            TooManyRequestsCount = serverCapacity is null ? rejectedRequests : int.MaxValue,
+            ContentGetHeadersGate = headersGate.Task,
+            RetryAfter = "1",
+        });
+        using var ms = new MemoryStream();
+        var path = Path.Combine(_dir, "early-rate-limit.bin");
+        await using (var trace = new JsonlDownloadTrace(ms, leaveOpen: true))
+        {
+            var options = new DownloadEngineOptions
+            {
+                Trace = new RateLimitHeadersGateTrace(trace, rejectedRequests, headersGate),
+                MinSplitBytes = size / 8,
+                TailMinSplitBytes = 0,
+                RateLimitBaseDelay = TimeSpan.FromMilliseconds(10),
+                RateLimitMaxDelay = TimeSpan.FromMilliseconds(500),
+                RateLimitReduceCooldown = TimeSpan.FromSeconds(15),
+            };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var result = await new DownloadEngine(options).DownloadAsync(new DownloadRequest
+            {
+                Uri = server.FileUri, Connections = 8, OutputPath = path, HttpVersion = HttpVersionPreference.Http11,
+            }, cancellationToken: timeout.Token);
+            Assert.Equal(rejectedRequests, result.RateLimitCount);
+        }
+
+        Assert.Equal(server.GetExpectedBytes(0, size), await File.ReadAllBytesAsync(path));
+        var events = Parse(Encoding.UTF8.GetString(ms.ToArray()));
+        var firstSuccess = events.FindIndex(e => e.GetProperty("ev").GetString() == "headers"
+            && e.GetProperty("status").GetInt32() == 206);
+        Assert.True(firstSuccess >= 0);
+        Assert.Equal(rejectedRequests, events.Take(firstSuccess).Count(e => e.GetProperty("ev").GetString() == "headers"
+            && e.GetProperty("status").GetInt32() == 429));
+        var reductions = events.Where(e => e.GetProperty("ev").GetString() == "concurrency"
+            && e.GetProperty("dir").GetString() == "down").ToList();
+        Assert.Equal(expectedLimit, reductions.Min(e => e.GetProperty("limit").GetInt32()));
+        if (serverCapacity is not null)
+        {
+            var reduction = Assert.Single(reductions, e => e.GetProperty("limit").GetInt32() == expectedLimit);
+            Assert.Equal("capacity", reduction.GetProperty("reason").GetString());
+            Assert.Equal("rate_limit", reduction.GetProperty("signal").GetString());
+            Assert.Equal(expectedLimit, reduction.GetProperty("observed").GetInt32());
+            Assert.Equal(0, reduction.GetProperty("streaming").GetInt32());
+            Assert.Equal(expectedLimit, reduction.GetProperty("awaiting_headers").GetInt32());
+        }
+    }
+
+    private sealed class RateLimitHeadersGateTrace(IDownloadTrace trace, int remaining, TaskCompletionSource headersGate) : IDownloadTrace
+    {
+        public void Write(string ev, int worker, int segment, int attempt, params ReadOnlySpan<TraceField> fields)
+        {
+            trace.Write(ev, worker, segment, attempt, fields);
+            if (ev != "retry_wait")
+            {
+                return;
+            }
+
+            foreach (var field in fields)
+            {
+                if (field is { Name: "reason", Value: "rate_limit" } && Interlocked.Decrement(ref remaining) == 0)
+                {
+                    headersGate.TrySetResult();
+                }
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(2)]
+    public async Task Rate_limits_reduce_eight_connections_to_observed_capacity(int capacity)
+    {
+        const int size = 16 * 1024 * 1024;
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+        {
+            Size = size,
+            MaxConcurrentRequests = capacity,
+            RetryAfter = "1",
+            RateLimitResponseDelay = TimeSpan.FromMilliseconds(200),
+            BytesPerSecond = 2 * 1024 * 1024,
+            LargeChunks = true,
+        });
+        using var ms = new MemoryStream();
+        var path = Path.Combine(_dir, "rate-limited.bin");
+        await using (var trace = new JsonlDownloadTrace(ms, leaveOpen: true))
+        {
+            var options = new DownloadEngineOptions
+            {
+                Trace = trace, MinSplitBytes = size / 8, TailMinSplitBytes = 0,
+                RateLimitBaseDelay = TimeSpan.FromMilliseconds(10), RateLimitMaxDelay = TimeSpan.FromMilliseconds(500),
+            };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await new DownloadEngine(options).DownloadAsync(new DownloadRequest
+            {
+                Uri = server.FileUri, Connections = 8, OutputPath = path, HttpVersion = HttpVersionPreference.Http11,
+            }, cancellationToken: timeout.Token);
+        }
+
+        Assert.Equal(server.GetExpectedBytes(0, size), await File.ReadAllBytesAsync(path));
+        var events = Parse(Encoding.UTF8.GetString(ms.ToArray()));
+        var reductions = events.Where(e => e.GetProperty("ev").GetString() == "concurrency"
+            && e.GetProperty("dir").GetString() == "down").ToList();
+        Assert.Equal(capacity, reductions.Min(e => e.GetProperty("limit").GetInt32()));
+        var reduction = Assert.Single(reductions, e => e.GetProperty("limit").GetInt32() == capacity);
+        Assert.Equal("capacity", reduction.GetProperty("reason").GetString());
+        Assert.Equal("rate_limit", reduction.GetProperty("signal").GetString());
+        Assert.Equal(capacity, reduction.GetProperty("observed").GetInt32());
+        Assert.Equal(capacity, reduction.GetProperty("limit").GetInt32());
+        Assert.Contains(events, e => e.GetProperty("ev").GetString() == "retry_wait"
+            && e.GetProperty("reason").GetString() == "rate_limit"
+            && e.GetProperty("retry_after_ms").GetDouble() == 1000 && e.GetProperty("delay_ms").GetDouble() == 1000);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(8)]
+    [InlineData(9)]
+    public void Rate_limits_without_a_lower_observation_halve_with_cooldown(int observed)
+    {
+        var controller = new ConcurrencyController(8, new DownloadEngineOptions { TimeProvider = new TestTimestampProvider() });
+
+        Assert.True(controller.OnSignal(false, observed, rateLimited: true).Reduced);
+        Assert.Equal(4, controller.Gate.Limit);
+        Assert.False(controller.OnSignal(false, observed, rateLimited: true).Reduced);
+        Assert.Equal(4, controller.Gate.Limit);
+    }
+
+    [Fact]
+    public void Smaller_rate_limit_observations_bypass_cooldown()
+    {
+        var controller = new ConcurrencyController(8, new DownloadEngineOptions { TimeProvider = new TestTimestampProvider() });
+
+        Assert.True(controller.OnSignal(false, 5, rateLimited: true).Reduced);
+        Assert.Equal(5, controller.Gate.Limit);
+        Assert.False(controller.OnSignal(false, 5, rateLimited: true).Reduced);
+        Assert.True(controller.OnSignal(false, 2, rateLimited: true).Reduced);
+        Assert.Equal(2, controller.Gate.Limit);
+    }
+
+    [Fact]
+    public async Task Unconfirmed_rate_limits_round_up_the_wave_floor_and_reset_it_after_cooldown()
+    {
+        var time = new TestTimestampProvider();
+        using var ms = new MemoryStream();
+        await using (var trace = new JsonlDownloadTrace(ms, leaveOpen: true))
+        {
+            var controller = new ConcurrencyController(9, new DownloadEngineOptions { TimeProvider = time, Trace = trace });
+
+            Assert.True(controller.OnSignal(false, 0, rateLimited: true, awaitingHeaders: 8).Reduced);
+            Assert.Equal(8, controller.Gate.Limit);
+            Assert.True(controller.OnSignal(false, 0, rateLimited: true, awaitingHeaders: 3).Reduced);
+            Assert.Equal(5, controller.Gate.Limit);
+            Assert.False(controller.OnSignal(false, 0, rateLimited: true, awaitingHeaders: 2).Reduced);
+            Assert.False(controller.OnSignal(false, 0, rateLimited: true).Reduced);
+
+            time.Timestamp += time.TimestampFrequency;
+            Assert.True(controller.OnSignal(false, 0, rateLimited: true, awaitingHeaders: 1).Reduced);
+            Assert.Equal(3, controller.Gate.Limit);
+            Assert.True(controller.OnSignal(false, 1, rateLimited: true, awaitingHeaders: 1).Reduced);
+            Assert.Equal(2, controller.Gate.Limit);
+        }
+
+        var reduction = Assert.Single(Parse(Encoding.UTF8.GetString(ms.ToArray())), e =>
+            e.GetProperty("dir").GetString() == "down" && e.GetProperty("limit").GetInt32() == 5);
+        Assert.True(reduction.GetProperty("floored").GetBoolean());
+        Assert.Equal(3, reduction.GetProperty("observed").GetInt32());
     }
 
     [Fact]
     public void Capacity_signals_bypass_halving_cooldown_and_only_lower_the_limit_without_trace()
     {
-        var controller = new ConcurrencyController(8, new DownloadEngineOptions { TimeProvider = new FixedTimestampProvider() });
+        var controller = new ConcurrencyController(8, new DownloadEngineOptions { TimeProvider = new TestTimestampProvider() });
 
         Assert.True(controller.OnSignal(soloAttempt: false).Reduced);
         Assert.Equal(4, controller.Gate.Limit);

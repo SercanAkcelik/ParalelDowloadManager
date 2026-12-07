@@ -130,6 +130,12 @@ public sealed class MockServerOptions
     /// <summary>429 yanıtına eklenecek Retry-After ham değeri (saniye ya da HTTP-date); null = yok.</summary>
     public string? RetryAfter { get; init; }
 
+    /// <summary>429 başlıklarını göndermeden önce bekler, böylece kabul edilen yanıtlar akmaya başlayabilir.</summary>
+    public TimeSpan RateLimitResponseDelay { get; init; }
+
+    /// <summary>İçerik GET başlıklarını bu görev tamamlanana kadar bekletir. Sonda ve 429 yanıtları etkilenmez.</summary>
+    public Task? ContentGetHeadersGate { get; init; }
+
     /// <summary>
     /// Doluysa aynı anda bu sayıdan fazla İÇERİK GET'i SUNULMAZ: fazlası yanıt başlığı bile gönderilmeden (429 yok) istemci vazgeçene
     /// kadar askıda tutulur — sessiz eşzamanlılık sınırı (gerçek dünya: proof.ovh.net). Yalnız fiilen sunulanlar sayılır.

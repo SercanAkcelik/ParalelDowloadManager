@@ -331,11 +331,12 @@ Kullanıcı isteği (2026-12-07). IDM/MDM'deki iki davranış. Kod kopyalanmaz; 
 
 Sıra trace + Codex + danışman görüşüyle uzlaştırıldı. Her adım eşleştirilmiş 1+5 tur; tolerans ≥1 sn %5, <1 sn max(50 ms, %15); gerileme matrisi perconn2m, signed, fast32, big1g, lat150, tiny, max5reject, drop2m.
 
-### 17a — 429'da sınırı gözlenen kapasiteye indir
+### 17a — 429'da sınırı gözlenen kapasiteye indir — ✅ (kısmi kabul)
 - Brief: `docs/briefs/17a.md` (Codex). **Kabul:** gofile5 CLI medyan ≤ 8,8 sn (şu an 9,26; MDM uyg. 8,61); trace'te sınır 5; 429 testleri geçer; gerileme matrisi tolerans içinde.
+- **Sonuç:** Codex, 1 revize (gerçek gofile5'te 429'lar 206'dan önce geliyor → gözlem = akan + başlık bekleyen; onaylanmamış düşüşte taban = dalga başı sınırının yarısı, yani saf kotada eski yarılamadan agresif değil). Trace: 8 → 7 → 6 → 5, `floored: false`. 741/741 test. Eşleştirilmiş 1+5 (`results/17a-20261207-124400`): gofile5 9,28 → **8,95** (hedef 8,8 tutmadı), max5reject 0,34 → 0,26, drop2m 0,39 → 0,29, diğerleri aynı. max2 ilk koşuda 0,35 → 0,99 çıktı; 12 turluk tekrar (`max2check-*`) 0,52 ↔ 0,53, p 0,89 → üstel bekleme gürültüsü. **Kalan fark:** 429 alan worker'lar `Retry-After` sonrası yuva sırasında parçalarını 4–7 sn rehin tutuyor (17b sorunu, 429 yolunda) → gofile5 ≤ 8,8 kabulü 17b'ye taşındı.
 
 ### 17b — Kapasite sinyalinde bekleyen worker parçayı bıraksın
-- Sessiz sınır / 429 kapasite sinyalinde worker üstel bekleme yerine parçayı havuza (`SegmentManager.ReturnToPending`) verip yuva sırasına girer; parça birleştirme yok. **Kabul:** max2 CLI medyan ≤ 0,25 sn, masaüstü max2 ≤ 0,51 sn.
+- Sessiz sınır / 429 kapasite sinyalinde worker üstel bekleme yerine parçayı havuza (`SegmentManager.ReturnToPending`) verip yuva sırasına girer; parça birleştirme yok. Brief: `docs/briefs/17b.md` (Sonnet yazar, Codex inceler). **Kabul:** max2 CLI medyan ≤ 0,25 sn, masaüstü max2 ≤ 0,51 sn, gofile5 CLI ≤ 8,8 sn.
 
 ### 17d — Masaüstü ekleme yolu
 - Önce ölç: güncel `--add` ve NativeHost → pipe (uygulama açık/kapalı). Fark sürüyorsa WPF yüklenmeden pipe'a gönderen hızlı yol.

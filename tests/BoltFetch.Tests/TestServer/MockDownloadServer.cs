@@ -385,6 +385,11 @@ public sealed class MockDownloadServer : IAsyncDisposable
         {
             if (isGet && ShouldRateLimit(concurrent))
             {
+                if (Options.RateLimitResponseDelay > TimeSpan.Zero)
+                {
+                    ctx.Response.OnStarting(() => Task.Delay(Options.RateLimitResponseDelay, ctx.RequestAborted));
+                }
+
                 ctx.Response.StatusCode = 429;
                 if (Options.RetryAfter is { } retryAfter)
                 {
@@ -399,6 +404,11 @@ public sealed class MockDownloadServer : IAsyncDisposable
             {
                 await ServeEntityCoreAsync(ctx);
                 return;
+            }
+
+            if (Options.ContentGetHeadersGate is { } headersGate && ctx.Request.Headers.Range != "bytes=0-0")
+            {
+                await headersGate.WaitAsync(ctx.RequestAborted);
             }
 
             var serving = Interlocked.Increment(ref _serving);

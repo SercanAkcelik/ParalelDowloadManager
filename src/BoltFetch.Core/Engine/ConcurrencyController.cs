@@ -1,8 +1,9 @@
 namespace BoltFetch.Engine;
 
 /// <summary>
-/// Uyarlamalı bağlantı sınırının tek sahibi: hem 429 hem de "sessiz" eşzamanlılık sinyali (ilk bayttan önce stall, başka worker'lar
-/// ilerlerken) bekleme süresi dolduysa sınırı yarıya indirir. Başlık öncesi kapanış sinyali gözlenen kapasiteyi kullanır ve beklemez.
+/// Uyarlamalı bağlantı sınırının tek sahibi. Başlık öncesi kapanış ve geçerli kapasite gözlemi taşıyan 429 sinyalleri
+/// sınırı gözlenen kapasiteye indirir. Yalnız başlık bekleyen isteklere dayanan 429 düşüşleri, dalganın başlangıç sınırının
+/// yarısıyla sınırlıdır. Diğer 429 ve sessiz stall sinyalleri, bekleme süresi dolduysa sınırı yarıya indirir.
 /// Sınır düşünce geri çekilme üssü sıfırlanır;
 /// "tek bağlantıda vazgeç" sayacı yalnız sınır 1 iken BAŞLAYAN ve biten denemelerin sinyallerini sayar (düşürmeden önce uçuşta
 /// olan eşzamanlı denemelerin geç gelen 429'ları tek bağlantı denemesi sayılmaz).
@@ -20,39 +21,61 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
     private int _soloStreak;
     private int _reductions;
     private long _lastSignalTimestamp;
-    private long _lastReduceTimestamp;
-    private bool _hasTriedHalving;
+    private long _cooldownStartTimestamp;
+    private int _cooldownStartLimit;
 
     public ConcurrencyGate Gate { get; } = new(max, initialLimit);
 
     public int Reductions => Volatile.Read(ref _reductions);
 
     /// <param name="soloAttempt">Sinyali veren deneme sınır 1 iken başlamıştı (gerçekten tek bağlantıydı).</param>
-    /// <param name="observedCapacity">Başlık öncesi kapanış anındaki başarılı ve süren yanıt sayısı; diğer sinyallerde null.</param>
-    public SignalResult OnSignal(bool soloAttempt, int? observedCapacity = null)
+    /// <param name="observedCapacity">Başlık öncesi kapanış veya 429 anındaki başarılı ve süren yanıt sayısı.</param>
+    /// <param name="rateLimited">Sinyalin kaynağı HTTP 429.</param>
+    /// <param name="awaitingHeaders">429 anında başlık bekleyen diğer istekler.</param>
+    public SignalResult OnSignal(bool soloAttempt, int? observedCapacity = null, bool rateLimited = false, int awaitingHeaders = 0)
     {
-        var now = _time.GetTimestamp();
         SignalResult result;
-        bool reduced;
+        var streaming = rateLimited ? observedCapacity.GetValueOrDefault() : 0;
+        var unconfirmed = rateLimited && streaming == 0 && awaitingHeaders > 0;
+        var observed = rateLimited ? streaming + awaitingHeaders : observedCapacity;
+        bool reduced, rateLimitCapacity;
+        var floored = false;
         int limit = 0, userLimit = 0;
         lock (_lock)
         {
+            var now = _time.GetTimestamp();
             _lastSignalTimestamp = now;
             _backoffStreak++;
-            if (soloAttempt && Gate.Limit <= 1)
+            var currentLimit = Gate.Limit;
+            if (soloAttempt && currentLimit <= 1)
             {
                 _soloStreak++;
             }
 
-            if (observedCapacity is not null)
+            var cooldownExpired = _cooldownStartLimit == 0
+                || _time.GetElapsedTime(_cooldownStartTimestamp, now) >= options.RateLimitReduceCooldown;
+            rateLimitCapacity = rateLimited && observed > 0 && observed < currentLimit;
+            if (rateLimitCapacity || (cooldownExpired && (rateLimited || observed is null)))
             {
-                reduced = Gate.TryReduce(observedCapacity);
+                if (cooldownExpired)
+                {
+                    _cooldownStartLimit = currentLimit;
+                    _cooldownStartTimestamp = now;
+                }
+
+                var target = rateLimitCapacity ? observed : null;
+                if (rateLimitCapacity && unconfirmed)
+                {
+                    var floor = _cooldownStartLimit - _cooldownStartLimit / 2;
+                    floored = observed < floor;
+                    target = Math.Max(awaitingHeaders, floor);
+                }
+
+                reduced = Gate.TryReduce(target);
             }
-            else if (!_hasTriedHalving || _time.GetElapsedTime(_lastReduceTimestamp, now) >= options.RateLimitReduceCooldown)
+            else if (!rateLimited && observed is not null)
             {
-                _hasTriedHalving = true;
-                _lastReduceTimestamp = now;
-                reduced = Gate.TryReduce();
+                reduced = Gate.TryReduce(observed);
             }
             else
             {
@@ -77,7 +100,22 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
         if (options.Trace is { } trace)
         {
             var direction = reduced ? "down" : "signal_no_change";
-            if (observedCapacity is { } observed)
+            if (rateLimitCapacity && unconfirmed)
+            {
+                trace.Write("concurrency", -1, -1, 0,
+                    ("dir", direction), ("limit", limit), ("user_limit", userLimit), ("reason", "capacity"),
+                    ("observed", observed), ("signal", "rate_limit"), ("streaming", streaming),
+                    ("awaiting_headers", awaitingHeaders), ("floored", floored),
+                    ("backoff_streak", result.BackoffStreak), ("solo_streak", result.SoloStreak), ("solo_attempt", soloAttempt));
+            }
+            else if (rateLimitCapacity && reduced)
+            {
+                trace.Write("concurrency", -1, -1, 0,
+                    ("dir", direction), ("limit", limit), ("user_limit", userLimit), ("reason", "capacity"),
+                    ("observed", observed), ("signal", "rate_limit"),
+                    ("backoff_streak", result.BackoffStreak), ("solo_streak", result.SoloStreak), ("solo_attempt", soloAttempt));
+            }
+            else if (!rateLimited && observed is not null)
             {
                 trace.Write("concurrency", -1, -1, 0,
                     ("dir", direction), ("limit", limit), ("user_limit", userLimit), ("reason", "capacity"), ("observed", observed),
@@ -115,7 +153,7 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
         int limit = 0, userLimit = 0;
         lock (_lock)
         {
-            if ((!_hasTriedHalving && _reductions == 0)
+            if ((_cooldownStartLimit == 0 && _reductions == 0)
                 || _time.GetElapsedTime(_lastSignalTimestamp, now) < options.RateLimitRecoveryInterval)
             {
                 return false;

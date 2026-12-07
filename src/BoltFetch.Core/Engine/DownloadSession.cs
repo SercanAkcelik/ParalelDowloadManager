@@ -31,6 +31,8 @@ internal sealed class DownloadSession(
     private int _slowMarks;
     private int _connectionsUsed;
     private int _rateLimits;
+    private readonly Lock _responseGate = new();
+    private int _awaitingHeaders;
     private int _streamingResponses;
     private long _lastByteTimestamp;
     private long _lastPersistedTimestamp = long.MinValue;
@@ -50,10 +52,10 @@ internal sealed class DownloadSession(
     public int ConcurrencyReductions => Concurrency.Reductions;
 
     /// <summary>429 alındı: sayaçları artırır, eşzamanlılık sinyali verir.</summary>
-    public ConcurrencyController.SignalResult OnRateLimited(bool soloAttempt)
+    public ConcurrencyController.SignalResult OnRateLimited(bool soloAttempt, int streaming, int awaitingHeaders)
     {
         Interlocked.Increment(ref _rateLimits);
-        return Concurrency.OnSignal(soloAttempt);
+        return Concurrency.OnSignal(soloAttempt, streaming, rateLimited: true, awaitingHeaders: awaitingHeaders);
     }
 
     /// <summary>Sessiz eşzamanlılık sınırı (yanıt gelmedi) — 429 ile aynı yol, ama <see cref="RateLimitCount"/>'a girmez.</summary>
@@ -62,9 +64,38 @@ internal sealed class DownloadSession(
 
     public int StreamingResponses => Volatile.Read(ref _streamingResponses);
 
-    public void StartStreamingResponse() => Interlocked.Increment(ref _streamingResponses);
+    public void StartAwaitingHeaders(AttemptState attempt)
+    {
+        lock (_responseGate)
+        {
+            _awaitingHeaders++;
+            attempt.AwaitingHeaders = true;
+        }
+    }
 
-    public void EndStreamingResponse() => Interlocked.Decrement(ref _streamingResponses);
+    public (int Streaming, int AwaitingHeaders) EndAwaitingHeaders(AttemptState attempt, bool streaming = false)
+    {
+        lock (_responseGate)
+        {
+            _awaitingHeaders--;
+            attempt.AwaitingHeaders = false;
+            if (streaming)
+            {
+                Volatile.Write(ref _streamingResponses, _streamingResponses + 1);
+                attempt.HasStreamingResponse = true;
+            }
+
+            return (_streamingResponses, _awaitingHeaders);
+        }
+    }
+
+    public void EndStreamingResponse()
+    {
+        lock (_responseGate)
+        {
+            Volatile.Write(ref _streamingResponses, _streamingResponses - 1);
+        }
+    }
 
     /// <summary>Diske bayt yazıldı: ilerlemesiz sinyal serileri sıfırlanır.</summary>
     public void NoteProgress()
@@ -251,6 +282,7 @@ internal sealed class AttemptState(CancellationTokenSource cts, long startTimest
     public int StalledFlag;
     public int GotBytesFlag;
     public Uri? RequestUri { get; set; }
+    public bool AwaitingHeaders { get; set; }
     public bool HasStreamingResponse { get; set; }
 
     /// <summary>Bu denemede gövdeden en az bir bayt okundu (ilk bayttan önce stall ayrımı için).</summary>

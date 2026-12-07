@@ -1,5 +1,11 @@
 # REVIEW arşivi (kapatılmış bölümler)
 
+# REVIEW — Faz 17a (revize 1) — ✅ Kapatıldı
+
+Kapanış: 1–5 uygulandı (Codex). 741/741 test; gofile5 trace 8 → 7 → 6 → 5. Ölçüm PLAN.md "17a" notunda.
+
+Özet istek: 429 anında gözlem = akan yanıt + başlık bekleyen diğer denemeler (gerçek gofile5'te 429'lar 206'dan önce gelir); yalnız başlık bekleyene dayanan düşüş dalga başı sınırının yarısının altına inmez; akan yanıt varsa tabansız; gözlem 0 ya da ≥ sınır → eski yarılama + cooldown. Trace `streaming`, `awaiting_headers`, `floored`.
+
 # REVIEW — Faz 11b (revize 1) — ✅ Kapatıldı (`ce91e87`)
 
 Kapanış: 1–12 uygulandı. Build `-warnaserror` 0 uyarı, 526/526 test. Ekranda yeniden doğrulandı:

@@ -31,9 +31,11 @@ internal sealed class SilentLimitException(string message, int? observedCapacity
 }
 
 /// <summary>429: sunucu hız sınırı uyguluyor. Normal hata sayacını tüketmez; bağlantı sınırı düşürülür.</summary>
-internal sealed class RateLimitedException(string message, TimeSpan? retryAfter) : Exception(message)
+internal sealed class RateLimitedException(string message, TimeSpan? retryAfter, int streaming, int awaitingHeaders) : Exception(message)
 {
     public TimeSpan? RetryAfter { get; } = retryAfter;
+    public int Streaming { get; } = streaming;
+    public int AwaitingHeaders { get; } = awaitingHeaders;
 }
 
 /// <summary>403/410: imzalı URL süresi dolmuş olabilir; re-probe gerekir (G2).</summary>
@@ -290,7 +292,9 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                 MadeProgress(segment, ref furthest);
                 var rl = ex as RateLimitedException;
                 var observedCapacity = (ex as SilentLimitException)?.ObservedCapacity;
-                var signal = rl is not null ? session.OnRateLimited(_attemptSolo) : session.OnSilentLimit(_attemptSolo, observedCapacity);
+                var signal = rl is not null
+                    ? session.OnRateLimited(_attemptSolo, rl.Streaming, rl.AwaitingHeaders)
+                    : session.OnSilentLimit(_attemptSolo, observedCapacity);
                 if (signal.SoloStreak > options.MaxRateLimitRetries)
                 {
                     throw new BoltFetchException(
@@ -462,7 +466,11 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             }
             finally
             {
-                if (attempt.HasStreamingResponse)
+                if (attempt.AwaitingHeaders)
+                {
+                    session.EndAwaitingHeaders(attempt);
+                }
+                else if (attempt.HasStreamingResponse)
                 {
                     session.EndStreamingResponse();
                 }
@@ -545,6 +553,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             ("url", TraceSanitizer.Url(url.Uri)), ("generation", url.Generation), ("limit", session.Gate.Limit), ("solo", _attemptSolo));
         var sent = _time.GetTimestamp();
 
+        session.StartAwaitingHeaders(attempt);
         using var redirected = await session.Probe.SendFollowingRedirectsAsync(
             session.Request,
             HttpMethod.Get,
@@ -555,17 +564,35 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             session.RangeMode ? session.IfRange : null,
             tr is null ? null : new TraceRequestInfo("segment", activity.Id, segment.Id, _attemptId), attempt).ConfigureAwait(false);
         _gotHeaders = true;
-        session.RecordConnectOverhead(_time.GetElapsedTime(sent));
-
         var response = redirected.Response;
-        tr?.Write(
-            "headers", activity.Id, segment.Id, _attemptId,
-            ("status", (int)response.StatusCode), ("content_length", response.Content.Headers.ContentLength),
-            ("content_range", response.Content.Headers.ContentRange?.ToString()), ("http", response.Version.ToString()),
-            ("retry_after", response.Headers.RetryAfter is not null), ("ttfb_ms", _time.GetElapsedTime(sent).TotalMilliseconds));
-        ValidateResponse(response, start, end, url.Generation);
-        session.StartStreamingResponse();
-        attempt.HasStreamingResponse = true;
+        var rateLimited = response.StatusCode == HttpStatusCode.TooManyRequests;
+        var streaming = false;
+        (int Streaming, int AwaitingHeaders) observation;
+        try
+        {
+            if (!rateLimited)
+            {
+                ValidateResponse(response, start, end, url.Generation);
+                streaming = true;
+            }
+        }
+        finally
+        {
+            observation = session.EndAwaitingHeaders(attempt, streaming);
+            var ttfb = _time.GetElapsedTime(sent);
+            session.RecordConnectOverhead(ttfb);
+            tr?.Write(
+                "headers", activity.Id, segment.Id, _attemptId,
+                ("status", (int)response.StatusCode), ("content_length", response.Content.Headers.ContentLength),
+                ("content_range", response.Content.Headers.ContentRange?.ToString()), ("http", response.Version.ToString()),
+                ("retry_after", response.Headers.RetryAfter is not null), ("ttfb_ms", ttfb.TotalMilliseconds));
+        }
+
+        if (rateLimited)
+        {
+            throw new RateLimitedException(
+                $"Sunucu 429 {response.ReasonPhrase} döndü.", ParseRetryAfter(response), observation.Streaming, observation.AwaitingHeaders);
+        }
 
         var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         await using (stream.ConfigureAwait(false))
@@ -714,11 +741,6 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         {
             throw new BoltFetchException(
                 BoltFetchErrorCode.RemoteFileChanged, "Sunucu aralığı karşılayamadı (416): uzak dosya değişmiş olabilir.", status);
-        }
-
-        if (status == HttpStatusCode.TooManyRequests)
-        {
-            throw new RateLimitedException($"Sunucu 429 {response.ReasonPhrase} döndü.", ParseRetryAfter(response));
         }
 
         if ((int)status >= 500 || status is HttpStatusCode.RequestTimeout)
