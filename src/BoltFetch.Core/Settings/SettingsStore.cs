@@ -161,6 +161,7 @@ public sealed class SettingsStore
             ComputeHash = s.ComputeHash,
             MonitorClipboard = s.MonitorClipboard,
             StartWithWindows = s.StartWithWindows,
+            ShowCompletionDialog = s.ShowCompletionDialog,
         };
         credentialsUnavailable = s.ProxyCredentialsUnavailable;
         if (s.ProxyUser is not null || s.ProxyPassword is not null)
@@ -207,6 +208,7 @@ public sealed class SettingsStore
             ComputeHash = f.ComputeHash,
             MonitorClipboard = f.MonitorClipboard,
             StartWithWindows = f.StartWithWindows,
+            ShowCompletionDialog = f.ShowCompletionDialog,
             ProxyCredentialsUnavailable = f.ProxyCredentialsUnavailable,
         };
 
@@ -309,6 +311,9 @@ internal sealed class SettingsFile
     public bool MonitorClipboard { get; set; }
 
     public bool StartWithWindows { get; set; }
+
+    /// <summary>Biçim sürümü artırılmadan eklendi: eski dosyada yoksa varsayılan true okunur.</summary>
+    public bool ShowCompletionDialog { get; set; } = true;
 
     /// <summary>Korumalı (DPAPI) <see cref="ProxyCredentialPayload"/> (base64); yoksa null.</summary>
     public string? ProtectedProxyCredentials { get; set; }

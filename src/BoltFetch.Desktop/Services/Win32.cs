@@ -18,6 +18,16 @@ internal static unsafe partial class Win32
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool SetForegroundWindow(IntPtr hWnd);
 
+    /// <summary>Kullanıcı bildirim durumu (QUNS_*); 5 = bildirim kabul ediyor. HRESULT döner.</summary>
+    [LibraryImport("shell32.dll")]
+    private static partial int SHQueryUserNotificationState(out int state);
+
+    /// <summary>
+    /// Tam ekran uygulama, sunum ya da "Rahatsız etmeyin" varken false. Sorgu başarısızsa true (pencere açılabilir).
+    /// </summary>
+    internal static bool UserAcceptsNotifications() =>
+        SHQueryUserNotificationState(out var state) != 0 || state == 5; // QUNS_ACCEPTS_NOTIFICATIONS
+
     [LibraryImport("user32.dll", EntryPoint = "LoadIconW")]
     internal static partial IntPtr LoadIcon(IntPtr hInstance, IntPtr iconName);
 

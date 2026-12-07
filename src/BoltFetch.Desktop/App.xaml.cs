@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -33,6 +34,8 @@ public partial class App : Application
     private bool _ready;
     private bool _pumping;
     private TrayIcon? _tray;
+    private CompletionWindow? _completionWindow;
+    private bool _showCompletionDialog = true;
     private ClipboardMonitor? _clipboard;
     private ContextMenu? _trayMenu;
     private MenuItem? _pauseAllItem;
@@ -387,6 +390,18 @@ public partial class App : Application
             }
         };
 
+        // "İndirme tamamlandı" penceresi: ana pencere görünür olsa da açılır; yalnız başarılı bitişte, ayar açıkken ve
+        // tam ekran/"Rahatsız etmeyin" yokken (o durumda balon yeterli).
+        _showCompletionDialog = settings.ShowCompletionDialog;
+        viewModel.SettingsApplied += applied => _showCompletionDialog = applied.ShowCompletionDialog;
+        viewModel.NoticeRaised += notice =>
+        {
+            if (!notice.IsError && notice.Item is { } item && _showCompletionDialog && Win32.UserAcceptsNotifications())
+            {
+                ShowCompletion(item, notice.Stats, viewModel);
+            }
+        };
+
         var clipboard = new ClipboardMonitor(tray, viewModel.HasUrl, Dispatcher);
         _clipboard = clipboard;
         clipboard.UrlCopied += url =>
@@ -402,6 +417,43 @@ public partial class App : Application
         };
         clipboard.SetEnabled(settings.MonitorClipboard);
         viewModel.SettingsApplied += applied => clipboard.SetEnabled(applied.MonitorClipboard);
+    }
+
+    /// <summary>Windows klasöründeki tam yollu explorer.exe (PATH aramasına bırakılmaz); yol tam nitelikli değilse açılmaz.</summary>
+    private static void RevealInExplorer(string path)
+    {
+        var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        if (!Path.IsPathFullyQualified(explorer))
+        {
+            throw new InvalidOperationException("Explorer konumu bulunamadı.");
+        }
+
+        // ArgumentList kullanılmaz: explorer "/select,\"yol\"" biçimini tek argüman olarak bekler.
+        Process.Start(new ProcessStartInfo(explorer) { Arguments = $"/select,\"{path}\"", UseShellExecute = true });
+    }
+
+    private void ShowCompletion(DownloadItem item, TransferStats? stats, MainViewModel viewModel)
+    {
+        if (_completionWindow is { DataContext: CompletionViewModel open })
+        {
+            open.Add(item, stats); // tek pencere: yeni tamamlanma sıraya eklenir
+            return;
+        }
+
+        var vm = new CompletionViewModel(
+            File.Exists,
+            path => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }),
+            RevealInExplorer,
+            viewModel.SetShowCompletionDialog);
+        if (!vm.Add(item, stats))
+        {
+            return;
+        }
+
+        var win = new CompletionWindow(vm);
+        win.Closed += (_, _) => _completionWindow = null;
+        _completionWindow = win;
+        win.Show(); // ShowActivated=false: odak çalmaz
     }
 
     private void BuildTrayMenu(MainWindow window, MainViewModel viewModel)

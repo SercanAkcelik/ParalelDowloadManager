@@ -58,6 +58,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _computeHash = current.ComputeHash;
         _monitorClipboard = current.MonitorClipboard;
         _startWithWindows = current.StartWithWindows;
+        _showCompletionDialog = current.ShowCompletionDialog;
         CredentialsWarning = current.ProxyCredentialsUnavailable
             ? "Proxy kimlik bilgisi kaydedilemedi ya da okunamadı; gerekiyorsa yeniden girin."
             : null;
@@ -128,6 +129,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _startWithWindows;
+
+    [ObservableProperty]
+    private bool _showCompletionDialog;
 
     /// <summary>Tarayıcı entegrasyonu durumu (Kaydet/Kaldır anında uygulanır; ayarlar dosyasına yazılmaz).</summary>
     [ObservableProperty]
@@ -204,6 +208,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         draft.ComputeHash = ComputeHash;
         draft.MonitorClipboard = MonitorClipboard;
         draft.StartWithWindows = StartWithWindows;
+        draft.ShowCompletionDialog = ShowCompletionDialog;
 
         if (draft.Validate() is { Count: > 0 } errors)
         {

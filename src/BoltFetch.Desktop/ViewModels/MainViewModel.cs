@@ -15,7 +15,7 @@ using CommunityToolkit.Mvvm.Input;
 namespace BoltFetch.Desktop.ViewModels;
 
 /// <summary>Tepsi bildirimi için indirme geçişi (iş kuralı değil; yalnız metin ve hedef öğe).</summary>
-public sealed record DownloadNotice(Guid ItemId, bool IsError, string Title, string Text);
+public sealed record DownloadNotice(Guid ItemId, bool IsError, string Title, string Text, DownloadItem? Item = null, TransferStats? Stats = null);
 
 /// <summary>Ana pencere: indirme listesi, komutlar ve durum çubuğu. İş kuralı <see cref="DownloadManager"/>'dadır.</summary>
 public sealed partial class MainViewModel : ObservableObject
@@ -225,6 +225,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 var previous = row.State;
                 row.Update(item);
+                TrackRun(item);
                 NotifyOnTransition(row, previous);
             }
             else if (_manager.Get(item.Id) is not null)
@@ -247,7 +248,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (row.State == DownloadState.Completed)
         {
-            NoticeRaised?.Invoke(new DownloadNotice(row.Id, false, "İndirme tamamlandı", row.Name));
+            NoticeRaised?.Invoke(new DownloadNotice(row.Id, false, "İndirme tamamlandı", row.Name, row.Item, StatsFor(row.Item)));
         }
         else if (row.State == DownloadState.Failed)
         {
@@ -263,6 +264,7 @@ public sealed partial class MainViewModel : ObservableObject
         _latestProgress.TryRemove(id, out _);
         _dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
         {
+            _runs.Remove(id);
             if (_byId.Remove(id, out var row))
             {
                 Items.Remove(row);
@@ -292,7 +294,49 @@ public sealed partial class MainViewModel : ObservableObject
         var row = new DownloadItemViewModel(item);
         _byId[item.Id] = row;
         Items.Add(row);
+        TrackRun(item);
     }
+
+    /// <summary>Bu oturumda gözlenen "çalışıyor" (Starting/Downloading) aralıkları; kalıcı değil.</summary>
+    private sealed class RunTracker
+    {
+        public long? RunStartTimestamp;
+        public TimeSpan Total;
+        public long StartBytes;
+    }
+
+    private readonly Dictionary<Guid, RunTracker> _runs = [];
+
+    /// <summary>Durum geçişinde çalışma aralığını açar/kapatır (UI iş parçacığı). İlk gözlemde başlangıç bayt sayısı alınır.</summary>
+    private void TrackRun(DownloadItem item)
+    {
+        var running = item.State is DownloadState.Starting or DownloadState.Downloading;
+        if (!_runs.TryGetValue(item.Id, out var tracker))
+        {
+            if (!running)
+            {
+                return;
+            }
+
+            tracker = new RunTracker { StartBytes = item.PersistedBytes };
+            _runs[item.Id] = tracker;
+        }
+
+        if (running && tracker.RunStartTimestamp is null)
+        {
+            tracker.RunStartTimestamp = Stopwatch.GetTimestamp();
+        }
+        else if (!running && tracker.RunStartTimestamp is { } started)
+        {
+            tracker.Total += Stopwatch.GetElapsedTime(started);
+            tracker.RunStartTimestamp = null;
+        }
+    }
+
+    private TransferStats? StatsFor(DownloadItem item) =>
+        _runs.TryGetValue(item.Id, out var t) && t.Total > TimeSpan.Zero
+            ? new TransferStats(t.Total, item.TotalBytes is { } total ? Math.Max(0, total - t.StartBytes) : null)
+            : null;
 
     private void UpdateStatusBar()
     {
@@ -658,6 +702,29 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(GlobalLimitEnabled));
         OnPropertyChanged(nameof(GlobalLimitText));
         SyncStartupRegistration(report: true);
+        SettingsApplied?.Invoke(_settings.Clone());
+    }
+
+    /// <summary>"Bir daha gösterme" kutusu: yalnız bu ayarı kaydeder (diğer ayarlar ve Run değeri dokunulmaz).</summary>
+    public void SetShowCompletionDialog(bool value)
+    {
+        if (_settings.ShowCompletionDialog == value)
+        {
+            return;
+        }
+
+        var next = _settings.Clone();
+        next.ShowCompletionDialog = value;
+        try
+        {
+            _settings = _settingsStore.Save(next);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _settings = next.Normalize();
+            _dialogs.ShowMessage("Ayar kaydedilemedi", "Ayar bu oturum için uygulandı ama dosyaya yazılamadı: " + ex.Message);
+        }
+
         SettingsApplied?.Invoke(_settings.Clone());
     }
 

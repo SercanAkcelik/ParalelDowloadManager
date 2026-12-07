@@ -75,6 +75,32 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
   - Nasıl: `BoltFetch.exe --unregister-browser`; tarayıcıyı yeniden başlatıp menüden bir indirme gönderin.
   - Beklenen: Simgede "!" rozeti ve BoltFetch ana bilgisayar uygulamasının bulunamadığını söyleyen mesaj.
 
+## Faz 16a — "İndirme tamamlandı" penceresi
+
+- [ ] **Görünüm ve konum (%100 ve %150 ölçek)**: Pencere çalışma alanının sağ altında, görev çubuğuna taşmadan ve metinleri kesilmeden açılır; görev çubuğunda ayrı düğmesi yoktur.
+  - Nasıl: Ekran ölçeğini %100'e, sonra %150'ye getirin (oturumu yeniden açmak gerekebilir); küçük bir dosya indirin.
+  - Beklenen: Dosya adı, boyut, tam konum, süre ve ortalama hız görünür; Esc ve Kapat pencereyi kapatır.
+
+- [ ] **Odak çalmama**: Başka bir uygulamada yazarken indirme bitince yazma kesilmez.
+  - Nasıl: Not defterinde yazarken bir indirmenin bitmesini bekleyin.
+  - Beklenen: Pencere en üstte açılır ama yazı Not defterinde devam eder.
+
+- [ ] **Aç / Klasörü aç / dosya yok**: Aç dosyayı varsayılan uygulamayla, Klasörü aç Explorer'da dosya seçili açar; dosya silinmişse pencerede uyarı çıkar (hata kutusu yok).
+  - Nasıl: İki düğmeyi deneyin; sonra dosyayı silip yeniden deneyin.
+  - Beklenen: Dosya silinince "Dosya artık yok" uyarısı; kullanıcı tıklamadan hiçbir dosya çalıştırılmaz.
+
+- [ ] **Birden çok tamamlanma**: Pencere açıkken biten yeni indirmeler ikinci pencere açmaz; "1/3" sayacı ve < > düğmeleriyle gezilir.
+  - Nasıl: Aynı anda 3 küçük dosya indirin.
+  - Beklenen: Tek pencere, 3 kayıt; gösterilen kayıt kendiliğinden değişmez.
+
+- [ ] **Rahatsız etmeyin / tam ekran**: Windows "Rahatsız etmeyin" açıkken ya da tam ekran uygulamada pencere açılmaz.
+  - Nasıl: Rahatsız etmeyi açın (ya da bir videoyu tam ekran yapın) ve bir indirme bitirin.
+  - Beklenen: Pencere çıkmaz; tepsi balonu (pencere tepsideyse) davranışı değişmez.
+
+- [ ] **Ayar**: "Bir daha gösterme" kutusu ve Ayarlar > "İndirme bitince pencere göster" aynı ayarı değiştirir ve yeniden başlatınca korunur. Hatalı/iptal edilen indirme pencere açmaz.
+  - Nasıl: Kutuyu işaretleyin, Ayarlar'da durumu görün, uygulamayı yeniden başlatıp indirme bitirin; bir indirmeyi hata ile bitirin.
+  - Beklenen: Ayar kapalı kalır, pencere çıkmaz; hatada pencere çıkmaz, mevcut hata gösterimi sürer.
+
 ## Bilinen gözlemler
 
 - `--add` ve `--start` olmadan çalıştırıldığında URL ekle diyalogu açılır.

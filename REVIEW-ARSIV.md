@@ -216,3 +216,16 @@ Trace `results/tr15c-*`:
 3. Testler: `max2` benzeri mock (2 bağlantı izin, fazlası başlık öncesi kapatılır) → sınır 2'ye iner (yarıya bölme ile 4'te kalmaz); 5 izinli mock → sınır 5'te kalır (4'e inmez); tekil reset → düşüş yok; 429 testleri değişmeden geçer; birleştirme yapıldıysa SHA ve journal-devam testi.
 
 Kabul (Opus ölçecek): `max2` ≤ 400 ms ve istek ≤ 12 (default, equal8); `max5reject`, `drop2m`, `gofile5`, `slow1of3` gerilemez.
+
+# REVIEW — Faz 16a (revize 1)
+
+Kaynak: Codex incelemesi (`docs/briefs/16a-codex-inceleme.md`) + Opus.
+
+1. **Explorer tam yolu:** `explorer.exe` yerine `Path.Combine(Environment.GetFolderPath(SpecialFolder.Windows), "explorer.exe")`. Yol `Path.IsPathFullyQualified` değilse açma (uyarı göster).
+2. **Süre/hız doğruluğu:** `FinishedAt - AddedAt` kuyruk/duraklatma süresini katıyor. `MainViewModel` bu oturumda gözlenen `Running` aralıklarını öğe başına toplasın (bellek içi; kalıcılık yok, `Core/Queue` dokunulmaz). Süre = etkin aktarım süresi; hız = gözlenen ilk `Running` başlangıcındaki bayt sayısından sonra indirilen bayt / etkin süre. Öğe bu oturumda hiç `Running` gözlenmediyse ya da süre < 0,5 sn ise ilgili satırlar gizli. Testleri buna göre güncelle.
+3. **Kuyruk sınırı:** `CompletionViewModel` en fazla 50 kayıt tutar; taşınca en eskisi düşer (sayaç yine doğru). Test ekle.
+4. **Pencere boyutu:** yol uzunsa pencere çalışma alanını aşmasın: `MaxHeight` = çalışma alanı yüksekliğinin yarısı ya da yol satırını en çok 3 satırla sınırla (`MaxHeight`/`TextTrimming`, tam yol ToolTip'te kalır). Çoklu monitör: birincil monitör kabul (IDM de böyle); kontrol listesinde kalsın.
+
+Alınmayanlar (gerekçe): (a) Tıklamada `File.Exists` UI'ı ağ yolunda dondurabilir — yalnız kullanıcı tıklamasında çalışır, kısa bekleme kabul. (b) Bildirim durumu sorgusu başarısızsa pencere açılıyor — açık kalması (fail-open) bilinçli; ayarla kapatılabilir.
+
+Sonuç: revize 1 uygulandı, onaylandı (2026-12-07).

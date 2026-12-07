@@ -59,6 +59,9 @@ public sealed class AppSettings
     /// <summary>HKCU Run değeriyle Windows oturumu açılınca tepside başlat (varsayılan kapalı).</summary>
     public bool StartWithWindows { get; set; }
 
+    /// <summary>İndirme başarıyla bitince küçük "tamamlandı" penceresi göster (varsayılan açık; dosyada alan yoksa da açık okunur).</summary>
+    public bool ShowCompletionDialog { get; set; } = true;
+
     /// <summary>
     /// Proxy kimlik bilgisi kaydedilemedi ya da geri yüklenemedi (koruyucu yok / çözülemedi): kullanıcı yeniden girmeli.
     /// Dosyaya işaret olarak yazılır, yeni kimlik bilgisi girilince temizlenir.

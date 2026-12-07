@@ -12,6 +12,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
@@ -23,6 +24,12 @@
     <ProjectReference Include="..\..\src\BoltFetch.Core\BoltFetch.Core.csproj" />
     <ProjectReference Include="..\..\src\BoltFetch.Cli\BoltFetch.Cli.csproj" />
     <ProjectReference Include="..\..\tools\bench\BenchServer\BenchServer.csproj" />
+  </ItemGroup>
+
+  <!-- Masaüstü ViewModel mantığı WPF'siz; test için kaynak olarak bağlanır (net10.0-windows projesine başvuru gerekmez). -->
+  <ItemGroup>
+    <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\CompletionViewModel.cs" Link="Desktop\CompletionViewModel.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\Services\Formatting.cs" Link="Desktop\Formatting.cs" />
   </ItemGroup>
 
   <ItemGroup>

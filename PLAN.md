@@ -296,7 +296,7 @@ Kademeli ilerlenir; bir adım hedefi tutturursa sonrakine geçilmez.
 ## Faz 16 — Masaüstü: indirme bitti penceresi ve kategori klasörleri (planlandı; Faz 15'ten sonra)
 Kullanıcı isteği (2026-12-07). IDM/MDM'deki iki davranış. Kod kopyalanmaz; davranış sıfırdan tasarlanır.
 
-### 16a — "İndirme tamamlandı" penceresi
+### 16a — "İndirme tamamlandı" penceresi ✅
 - Bir indirme başarıyla bitince küçük, odak çalmayan bir pencere açılır: dosya adı, boyut, konum, süre ve ortalama hız.
   - Düğmeler: **Aç**, **Klasörü aç** (Explorer'da dosya seçili) ve **Kapat**.
   - "Bir daha gösterme" kutusu ayara bağlanır. Ayar: `ShowCompletionDialog`, varsayılan açık.

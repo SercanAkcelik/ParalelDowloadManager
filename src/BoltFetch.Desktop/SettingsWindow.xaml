@@ -161,6 +161,8 @@
                                   Content="Windows ile başlat (oturum açılınca tepside, pencere gösterilmeden)" />
                         <CheckBox Margin="0,2,0,2" IsChecked="{Binding MonitorClipboard}"
                                   Content="Panoya kopyalanan bağlantıları yakala" />
+                        <CheckBox Margin="0,2,0,2" IsChecked="{Binding ShowCompletionDialog}"
+                                  Content="İndirme bitince pencere göster" />
                         <TextBlock Style="{StaticResource Hint}"
                                    Text="Yakalama açıkken yalnız tek bir http/https bağlantısı kopyalanınca eklemek için bildirim çıkar. Pano içeriği saklanmaz." />
                     </StackPanel>
