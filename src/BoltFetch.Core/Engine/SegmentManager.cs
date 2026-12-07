@@ -54,6 +54,10 @@ public sealed class Segment
     internal bool HasBase;
     internal long BaseTimestamp;
     internal long BaseOffset;
+
+    // Devralma doğrulaması (17c rev1): tabandan sonraki ilerleme örneği sayısı ve son ilerlemenin zamanı (duraklamaya karşı).
+    internal int ProgressSamples;
+    internal long LastProgressTimestamp;
 }
 
 /// <summary>Tutarlı (kilit altında alınmış) segment görüntüsü.</summary>
@@ -108,6 +112,25 @@ public sealed class SegmentManager
     internal const long TailRefMinBytes = 256 * 1024;
 
     private static readonly TimeSpan TailMinEta = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>
+    /// Devralma (takeover) bölmesi: kurban hızı bu süredir ölçülüyorsa bilinir sayılır. Ratio çok düşük (<see cref="TakeoverSlowRatio"/>)
+    /// olduğundan kısa pencere yanlış pozitif üretmez; ilk bölmeye kadar bekleme 150 ms yerine 50 ms olur.
+    /// </summary>
+    internal static readonly TimeSpan TakeoverMeasureTime = TimeSpan.FromMilliseconds(50);
+
+    /// <summary>Devralma: kurban hızı / referans hız bu orana eşit ya da altındaysa (ETA'sı en az ~4x) bölme kurbanın ofsetine yakın yapılır.</summary>
+    internal const double TakeoverSlowRatio = 0.25;
+
+    /// <summary>Devralma payı (kurban ofsetinden sonra kurbanda kalan bayt): kurban hızı x 30 ms, [4, 128] KiB arası (uçuştaki bayt / okuma tamponu mertebesi).</summary>
+    internal const long TakeoverMinPadBytes = 4 * 1024;
+
+    /// <summary>Devralma kanıtı için kurbandan alınmış asgari bayt (tabandan itibaren).</summary>
+    internal const long TakeoverMinEvidenceBytes = 4 * 1024;
+
+    internal const long TakeoverMaxPadBytes = 128 * 1024;
+
+    private const double TakeoverPadSeconds = 0.03;
 
     private readonly Lock _gate = new();
     private readonly List<Segment> _segments;
@@ -234,6 +257,56 @@ public sealed class SegmentManager
 
     public bool IsSplittable => _splittable;
 
+    /// <summary>Kısa yeniden bakış penceresi: aktif segmentin hız tabanından bu yana geçen süre bunu aşarsa karar yalnız yavaş değişir (izleyici turu yeter).</summary>
+    internal static readonly TimeSpan TailRecheckWindow = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Boşta worker kısa aralıkla yeniden bakmalı mı: kural açık, referans hız var ve karar zamanla değişebilecek (hız penceresi henüz
+    /// dolmamış ya da ilk baytı beklenen), yeterince büyük bir aktif segment var. Aksi halde olay + izleyici turu yeter.
+    /// </summary>
+    internal bool TailRecheckUseful(double workerReference)
+    {
+        lock (_gate)
+        {
+            if (!_splittable || _tailMinSplitBytes <= 0)
+            {
+                return false;
+            }
+
+            var now = _time.GetTimestamp();
+            var reference = workerReference;
+            foreach (var s in _segments)
+            {
+                if (s.State == SegmentState.Active)
+                {
+                    reference = Math.Max(reference, SegmentSpeedLocked(s, now));
+                }
+            }
+
+            if (!(reference > 0))
+            {
+                return false;
+            }
+
+            foreach (var s in _segments)
+            {
+                if (s.State == SegmentState.Active && s.End - s.ReceivedOffset >= _tailMinSplitBytes
+                    && (!s.HasBase || _time.GetElapsedTime(s.BaseTimestamp, now) < TailRecheckWindow))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>Kuyruk/devralma kuralı açık mı (yapılandırılmış ve bölünebilir). Boştaki worker'lar açıkken hızı zamanla yeniden değerlendirir.</summary>
+    internal bool TailRuleActive
+    {
+        get { lock (_gate) { return _splittable && _tailMinSplitBytes > 0; } }
+    }
+
     private long ThresholdLocked() =>
         Math.Max(_minSplitBytes, (long)Math.Min(_costFactor * _connectionCostBytes, long.MaxValue / 4));
 
@@ -248,9 +321,12 @@ public sealed class SegmentManager
     /// <c>_tailMinSplitBytes</c> kadar küçük kalana dek bölmeyi dener. Kilit altında çağrılır; referans hız yoksa false.
     /// </summary>
     private bool TryPickTailVictimLocked(
-        double workerReference, out int index, out double victimBps, out double referenceBps, out double etaMs)
+        double workerReference, out int index, out double victimBps, out double referenceBps, out double etaMs,
+        out bool takeover, out long splitPoint)
     {
         index = -1;
+        takeover = false;
+        splitPoint = 0;
         victimBps = referenceBps = etaMs = 0;
         var now = _time.GetTimestamp();
         var reference = workerReference;
@@ -286,6 +362,35 @@ public sealed class SegmentManager
                 continue;
             }
 
+            // Devralma: kısa pencereyle ölçülen hız referansın <= 0.25'i ise kalanın neredeyse tamamı yeni worker'a verilir.
+            var vFast = SegmentSpeedLocked(s, now, minMeasure: TakeoverMeasureTime);
+            var takeLimit = Math.Min(TakeoverSlowRatio, _tailSlowRatio) * reference;
+            if (vFast > 0 && vFast <= takeLimit && TakeoverEvidenceLocked(s, takeLimit))
+            {
+                var pad = Math.Clamp((long)(vFast * TakeoverPadSeconds), TakeoverMinPadBytes, TakeoverMaxPadBytes);
+                var point = s.ReceivedOffset + pad;
+                if (point > s.Start && point <= mid)
+                {
+                    var takeEta = remaining / vFast;
+                    var takeCost = overhead + (s.End - point) / reference;
+                    if (takeEta >= 2 * takeCost && takeEta >= TailMinEta.TotalSeconds)
+                    {
+                        if (index < 0 || takeEta > bestEta)
+                        {
+                            index = i;
+                            bestEta = takeEta;
+                            victimBps = vFast;
+                            referenceBps = reference;
+                            etaMs = takeEta * 1000;
+                            takeover = true;
+                            splitPoint = point;
+                        }
+
+                        continue;
+                    }
+                }
+            }
+
             var v = SegmentSpeedLocked(s, now);
             if (!(v > 0) || v > _tailSlowRatio * reference)
             {
@@ -306,10 +411,28 @@ public sealed class SegmentManager
                 victimBps = v;
                 referenceBps = reference;
                 etaMs = eta * 1000;
+                takeover = false;
+                splitPoint = 0;
             }
         }
 
         return index >= 0;
+    }
+
+    /// <summary>
+    /// Devralma kanıtı: en az 2 ilerleme örneği, en az <see cref="TakeoverMinEvidenceBytes"/> bayt ve duraklamadan arınmış hız
+    /// (tabandan SON ilerlemeye kadar) da sınırın altında olmalı; iki okuma arası geçici duraklama tek başına karar vermez.
+    /// </summary>
+    private bool TakeoverEvidenceLocked(Segment s, double limitBps)
+    {
+        var delta = s.ReceivedOffset - s.BaseOffset;
+        if (s.ProgressSamples < 1 || delta < TakeoverMinEvidenceBytes || s.LastProgressTimestamp <= s.BaseTimestamp)
+        {
+            return false;
+        }
+
+        var activeSeconds = _time.GetElapsedTime(s.BaseTimestamp, s.LastProgressTimestamp).TotalSeconds;
+        return activeSeconds > 0 && delta / activeSeconds <= limitBps;
     }
 
     /// <summary>
@@ -322,7 +445,7 @@ public sealed class SegmentManager
     }
 
     /// <summary>Segmentin ilk bayttan beri ölçülen hızı (bayt/sn); ölçüm süresi çok kısaysa ya da bayt yoksa 0 (= bilinmiyor).</summary>
-    private double SegmentSpeedLocked(Segment s, long now, TimeSpan? minElapsed = null, long minBytes = 1)
+    private double SegmentSpeedLocked(Segment s, long now, TimeSpan? minElapsed = null, long minBytes = 1, TimeSpan? minMeasure = null)
     {
         if (!s.HasBase)
         {
@@ -339,7 +462,7 @@ public sealed class SegmentManager
                 elapsed = floor;
             }
         }
-        else if (elapsed < TailMinMeasureTime)
+        else if (elapsed < (minMeasure ?? TailMinMeasureTime))
         {
             return 0;
         }
@@ -422,9 +545,13 @@ public sealed class SegmentManager
             }
 
             var isTail = false;
+            var isTakeover = false;
+            long takeoverPoint = 0;
             double tailVictimBps = 0, tailRefBps = 0, tailEtaMs = 0;
             if (victimIndex < 0 && tail.Enabled && _tailMinSplitBytes > 0
-                && TryPickTailVictimLocked(tail.ReferenceBytesPerSecond, out var tailIndex, out tailVictimBps, out tailRefBps, out tailEtaMs))
+                && TryPickTailVictimLocked(
+                    tail.ReferenceBytesPerSecond, out var tailIndex, out tailVictimBps, out tailRefBps, out tailEtaMs,
+                    out isTakeover, out takeoverPoint))
             {
                 isTail = true;
                 victimIndex = tailIndex;
@@ -445,13 +572,13 @@ public sealed class SegmentManager
             }
 
             var victim = _segments[victimIndex];
-            var mid = victim.ReceivedOffset + best / 2;
+            var mid = isTakeover ? takeoverPoint : victim.ReceivedOffset + best / 2;
             var victimSlow = victim.IsSlow;
             var created = new Segment(_nextId++, mid, victim.End, mid, SegmentState.Active);
             if (wantInfo)
             {
                 info = new SplitTraceInfo(
-                    "split", isTail ? "tail" : null, victim.Id, best, threshold, _connectionCostBytes, victimSlow, created.Id, mid, victim.End,
+                    "split", isTakeover ? "takeover" : isTail ? "tail" : null, victim.Id, best, threshold, _connectionCostBytes, victimSlow, created.Id, mid, victim.End,
                     activeCount, ++_decisionSeq, tailVictimBps, tailRefBps, tailEtaMs);
             }
 
@@ -499,6 +626,12 @@ public sealed class SegmentManager
                 segment.HasBase = true; // kuyruk bölmesi hız tabanı: ilk bayt (yalnız kural açık ve bölünebilirse, bir kez zaman okunur)
                 segment.BaseTimestamp = _time.GetTimestamp();
                 segment.BaseOffset = accepted;
+                segment.LastProgressTimestamp = segment.BaseTimestamp;
+            }
+            else if (_tailMinSplitBytes > 0 && _splittable && segment.HasBase && accepted > segment.ReceivedOffset)
+            {
+                segment.ProgressSamples++;
+                segment.LastProgressTimestamp = _time.GetTimestamp();
             }
 
             segment.ReceivedOffset = accepted;
@@ -567,7 +700,7 @@ public sealed class SegmentManager
 
             segment.ReceivedOffset = segment.Start;
             segment.PersistedOffset = segment.Start;
-            segment.HasBase = false;
+            segment.HasBase = false; segment.ProgressSamples = 0;
         }
     }
 
@@ -577,7 +710,7 @@ public sealed class SegmentManager
         lock (_gate)
         {
             segment.ReceivedOffset = segment.PersistedOffset;
-            segment.HasBase = false; // yeni bağlantı: hız ölçümü baştan
+            segment.HasBase = false; segment.ProgressSamples = 0; // yeni bağlantı: hız ölçümü baştan
         }
     }
 

@@ -346,6 +346,7 @@ Sıra trace + Codex + danışman görüşüyle uzlaştırıldı. Her adım eşle
 
 ### 17c — Yavaş kuyruk devri ve kopmada hızlı yeniden deneme
 - Boşta worker varken yavaş parçanın kalanını hızlı bağlantıya devret/yarıştır; kopmada ilk yeniden deneme beklemesiz. **Kabul:** slow1of3 CLI ≤ 0,4 sn, drop2m ≤ 0,25 sn, fazla aktarım ≤ 1,25.
+- **Sonuç — ✅:** Sonnet, 2 revize (1: Codex — devralma kanıtı ≥ 2 örnek + duraklamasız hız, boşta 25 ms yoklama yalnız karar değişebilecekken, `drop_fast` seri başına bir kez ve stall/Retry-After hariç, deterministik testler; 2: Opus ölçümü — kanıt ve pay alt sınırı 16 → 4 KiB, pay = hız × 30 ms). Devralma eşiği kurban/ref ≤ 0,25, ölçüm penceresi 50 ms; yarıştırma gerekmedi. 767/767 test (rev1 sonrası tam koşuda 17a `Immediate_rate_limits_…` bir kez düştü, tek başına 5/5 geçti; yük altı dalgalanma). Eşleştirilmiş (baseline-16, 5 tur, `results/17c-key2-*`): slow1of3 0,92 → **0,25**, drop2m 0,36 → **0,22**, fazla aktarım 1,00. Gerileme (`results/17c-reg-*`): perconn2m/signed/fast32/lat150/tiny aynı, big1g 1,78 vs 1,70 (p=1,0, IQR 0,55; gürültü), max5reject 0,31, max2 0,30, gofile5 8,70; eşit hızlı senaryolarda `tail`/`takeover` = 0.
 
 ### 17e — Tam matris yeniden ölçüm + RAPOR güncellemesi
 

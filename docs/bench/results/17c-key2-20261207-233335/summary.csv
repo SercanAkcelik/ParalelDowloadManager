@@ -1,0 +1,5 @@
+﻿"config","scenario","client","n","ok","medianE2eMs","q1Ms","q3Ms","iqrMs","minMs","maxMs","medianStartMs","medianTransferMs","medianMbps","medianConnections","medianRequests","medianMaxOpenConn","medianOverfetch","sum429","sum403","sumRejected","sumAborted","sumNag","ratioVsCli","mwU","mwP"
+"default","slow1of3","BoltFetchCli","5","5","253.7","211","257.8","46.8","204.6","258","87","76","132.262","8","18","8","1","0","0","0","0",,"1",,
+"default","slow1of3","BoltFetchCliBase","5","5","920.8","904.3","944.1","39.8","886.7","967.7","92","757","36.442","8","27","8","1","0","0","0","0",,"3.629","0","0.0122"
+"default","drop2m","BoltFetchCli","5","5","219.6","190.5","243.1","52.6","176.8","370.1","90","51","238.763","8","25","8","1","0","0","0","20",,"1",,
+"default","drop2m","BoltFetchCliBase","5","5","363","356.2","415.9","59.7","321.4","442.5","104","167","144.422","8","25","8","1","0","0","0","20",,"1.653","3","0.0601"

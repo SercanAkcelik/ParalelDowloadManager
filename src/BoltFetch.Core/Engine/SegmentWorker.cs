@@ -55,6 +55,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
 {
     private readonly TimeProvider _time = session.Options.TimeProvider;
     private static readonly TimeSpan TailReferenceMaxAge = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan TailRecheckInterval = TimeSpan.FromMilliseconds(25);
 
     private long _attemptPersistedBytes;
     private bool _holdsSlot;
@@ -67,6 +68,9 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
     private TimeSpan _parkDelay;
 
     private bool _gotHeaders;
+    private bool _lastRetryWasFast; // bu kopma serisinde hızlı hak kullanıldı mı (deneme >= FastRetrySeriesReset sürerse seri sıfırlanır)
+    private long _attemptStart;
+    private static readonly TimeSpan FastRetrySeriesReset = TimeSpan.FromSeconds(1);
 
     // Trace durumu: HTTP istek kimliği, segment içi deneme no, başlangıç zamanı ve istenen aralığın (dışlayıcı) sonu.
     private int _attemptId;
@@ -167,6 +171,25 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         session.EnterIdle();
         try
         {
+            if (!session.IsThrottled
+                && session.Manager.TailRecheckUseful(activity.FinishedSegmentSpeed(_time, TailReferenceMaxAge)))
+            {
+                // Kurban hızı zamanla ölçülebilir hale gelir (olay yok): kısa aralıkla yeniden bak (algılama boşluğu: 250 ms izleyici turu yerine ~25 ms).
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var tick = Task.Delay(TailRecheckInterval, _time, cts.Token);
+                try
+                {
+                    await Task.WhenAny(changed, tick).ConfigureAwait(false);
+                }
+                finally
+                {
+                    cts.Cancel();
+                }
+
+                ct.ThrowIfCancellationRequested();
+                return;
+            }
+
             await changed.WaitAsync(ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -215,8 +238,8 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         tr.Write(
             "split", activity.Id, d.NewSegmentId, 0,
             ("decision", d.Decision), ("result", d.Outcome), ("reason", d.Reason), ("victim", d.VictimId), ("victim_remaining", d.VictimRemaining),
-            ("victim_bps", d.Reason == "tail" ? d.VictimBps : null), ("ref_bps", d.RefBps > 0 ? d.RefBps : null),
-            ("eta_ms", d.Reason == "tail" ? d.EtaMs : null),
+            ("victim_bps", d.Reason is "tail" or "takeover" ? d.VictimBps : null), ("ref_bps", d.RefBps > 0 ? d.RefBps : null),
+            ("eta_ms", d.Reason is "tail" or "takeover" ? d.EtaMs : null),
             ("threshold", d.Threshold), ("cost_bytes", d.CostBytes), ("victim_slow", d.VictimSlow),
             ("new_start", d.NewStart), ("new_end", d.NewEnd), ("active_segments", d.ActiveSegments),
             ("idle_workers", session.IdleWorkers), ("limit", session.Gate.Limit));
@@ -293,6 +316,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         var options = session.Options;
         var failures = segment.CarriedFailures; // kapasite sinyaliyle geri verilip yeniden alınmış parçanın sayaçları sürer
         var reProbes = segment.CarriedReProbes;
+        _lastRetryWasFast = false;
         segment.CarriedFailures = 0;
         segment.CarriedReProbes = 0;
         var furthest = segment.PersistedOffset; // sıralı modda önceki denemelerin ulaştığı en ileri ofset
@@ -415,7 +439,8 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                 }
             }
 
-            if (MadeProgress(segment, ref furthest))
+            var progressed = MadeProgress(segment, ref furthest);
+            if (progressed)
             {
                 failures = 0;
             }
@@ -439,14 +464,27 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             }
 
             session.AddRetry();
-            var delay = transient is TransientFailureException { RetryAfter: { } retryAfter }
-                ? retryAfter
-                : TimeSpan.FromTicks(Math.Min(
-                    options.RetryMaxDelay.Ticks,
-                    options.RetryBaseDelay.Ticks * (1L << Math.Min(failures - 1, 20))));
+            // Gövde akarken (bu denemede ilerleme var) kopan bağlantının ilk yeniden denemesi beklemesizdir; ardışık ikinci hızlı deneme
+            // (ilerleme-kopma-ilerleme-kopma döngüsünde sıkı döngü olmasın) ve sonraki hatalar mevcut üstel beklemeyi kullanır.
+            if (_time.GetElapsedTime(_attemptStart) >= FastRetrySeriesReset)
+            {
+                _lastRetryWasFast = false; // deneme uzun süre sağlıklı aktı: yeni kopma serisi
+            }
+
+            var fastRetry = progressed && failures == 1 && !_lastRetryWasFast
+                && transient is not TransientFailureException { RetryAfter: not null }
+                && transient is not TransientFailureException { IsStall: true };
+            _lastRetryWasFast |= fastRetry;
+            var delay = fastRetry
+                ? TimeSpan.Zero
+                : transient is TransientFailureException { RetryAfter: { } retryAfter }
+                    ? retryAfter
+                    : TimeSpan.FromTicks(Math.Min(
+                        options.RetryMaxDelay.Ticks,
+                        options.RetryBaseDelay.Ticks * (1L << Math.Min(failures - 1, 20))));
             session.Trace?.Write(
                 "retry_wait", activity.Id, segment.Id, _attemptId,
-                ("reason", "transient"), ("error", TraceError.From(transient!).Type), ("status", TraceError.From(transient!).Status),
+                ("reason", fastRetry ? "drop_fast" : "transient"), ("error", TraceError.From(transient!).Type), ("status", TraceError.From(transient!).Status),
                 ("socket", TraceError.From(transient!).Socket), ("http_error", TraceError.From(transient!).HttpError),
                 ("delay_ms", delay.TotalMilliseconds), ("retry_after", transient is TransientFailureException { RetryAfter: not null }),
                 ("stall", transient is TransientFailureException { IsStall: true }), ("failures", failures));
@@ -503,6 +541,8 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             _requestEnd = end;
             _attemptTs = Stopwatch.GetTimestamp();
         }
+
+        _attemptStart = _time.GetTimestamp();
 
         using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var attempt = activity.BeginAttempt(attemptCts, _time);

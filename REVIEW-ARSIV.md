@@ -1,5 +1,23 @@
 # REVIEW arşivi (kapatılmış bölümler)
 
+# REVIEW — Faz 17c (revize 1–2) — ✅ Kapatıldı
+
+### Faz 17c — revize 1 (Codex: `docs/briefs/17c-codex-inceleme.md`, Opus onayladı)
+
+1. **Devralma yanlış pozitifi** (`SegmentManager.cs` ~315): 50 ms ve tek bayt farkı yetiyor; eşit hızlı bağlantıda iki okuma arasındaki kısa duraklama hızı %25'in altına düşürebilir. Devralma kararı için kurbanda en az 2 ilerleme örneği / makul bayt (ör. ≥ bir okuma tamponu) şartı ve hız tahmini son okumadan bu yana geçen süreyi de hesaba katsın (yalnız ilk bayttan ortalama değil). Test: eşit hızda, farklı zamanlarda gelen (patlamalı) okumalarla `takeover` oluşmaz.
+2. **Boşta 25 ms yoklama maliyeti** (`SegmentWorker.cs` ~172): referans ya da aday kurban yokken de 40/sn uyanıyor. Kısa uyanmayı yalnız karar değişebilecek pencereyle sınırla (ör. referans hız varken ve henüz ölçüm penceresinde olan / yavaş olabilecek aktif segment varken; değilse eski olay + izleyici turu). Hız sınırı, 17b parkı, iptal davranışı aynen kalsın.
+3. **drop_fast serisi** (`SegmentWorker.cs` ~466): üç ardışık ilerlemeli kopma `0 → bekleme → 0` üretiyor; stall (watchdog, `IsStall`) da `drop_fast` olabiliyor. Hızlı hak bir kopma serisinin yalnız ilk gövde kopmasına verilsin; seri, deneme kopmadan belirgin süre (ör. ≥ 1 sn) aktıktan sonra sıfırlanabilir. Stall ve `Retry-After` hiçbir zaman hızlı değil. `MaxRetries` sayımı aynı. Test: üç ardışık kopmada sıra `drop_fast(0)`, `transient(>0)`, `transient(>0)`.
+4. **Testler** (`SplitConcurrencyTests.cs`): pay ortayı aşarsa devralma yapılmaz; bölme anında uçuştaki okumanın yeni `End`'de kırpılması ve journal'dan devam deterministik sınansın. Uçtan uca yavaşlık istek sırasına değil aralık başlangıcına bağlansın; 3 sn duvar saati sınırı yerine kontrollü zaman ya da trace tabanlı (ör. kurbanın bitişi bölmeden sonra X bayt içinde) kontrol.
+
+Kabul: `dotnet build -c Release` 0 uyarı; tam `dotnet test` özet satırı (dalgalı testleri ayrıca tekrar koş ve raporla).
+
+### Faz 17c — revize 2 (Opus ölçümü)
+
+Eşleştirilmiş ölçüm (5 tur, baseline-16): slow1of3 **0,46 sn** (taban 0,93; hedef ≤ 0,40 ✗), drop2m 0,24 sn ✓, fazla aktarım 1,02 ✓. Trace (slow1of3 tur 3): hızlı iş ~30 ms'de bitiyor, devralma **151 ms**'de, kurban 278 ms'de kapanıyor (persisted 36 KiB @ ~128 KB/s). İki gecikme kaynağı:
+1. Devralma kanıtı `delta >= TakeoverMinPadBytes` (16 KiB) 128 KB/s'de ~125 ms bekletiyor. Kanıt için bayt şartını küçült (ör. ≥ 4 KiB; ≥ 2 örnek ve duraklamasız hız şartı kalsın) — yanlış pozitif testleri geçmeye devam etmeli.
+2. Pay = hız × 100 ms, alt sınır 16 KiB → kurban bölmeden sonra ~125 ms daha indiriyor. Payı ~hız × 30 ms, alt sınır 4 KiB yap (üst sınır 128 KiB kalabilir); kırpma/journal yolu zaten sınanıyor.
+Testleri yeni sabitlere göre güncelle. Kabul: build 0 uyarı, tam test özeti.
+
 # REVIEW — Faz 17d2 (revize 1) — ✅ Kapatıldı
 
 Kapanış: 1–3 uygulandı (Sonnet; inceleme Codex `docs/briefs/17d2-codex-inceleme.md`). 754/754 test. Madde 1 (`Show` ertelemesi) ölçümde pipe → GET'i düşürmedi (~285 ms kaldı); asıl pay pencere/viewmodel kurulumu, PLAN 17d2 notunda. Madde 2: monotonik son tarih, kalan süreyle sınırlı bağlantı/yoklama. Madde 3: pipe görünmesinden ilk gönderime ≤ 75 ms (3 denemenin en iyisi), yarışta iki başlatma kesin, yanıtsız pipe'ta pencere sınırında biter.

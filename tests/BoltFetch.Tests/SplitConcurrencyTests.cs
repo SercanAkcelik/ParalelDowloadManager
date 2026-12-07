@@ -220,6 +220,13 @@ public sealed class SplitConcurrencyTests : IDisposable
     {
         private int _splits;
         private int _tailSplits;
+        private int _takeoverSplits;
+        private long _maxTakeoverKept;
+
+        /// <summary>Takeover bölmelerinde kurbanın payı (bayt); en büyüğü.</summary>
+        public long MaxTakeoverKept => Interlocked.Read(ref _maxTakeoverKept);
+
+        public int TakeoverSplits => Volatile.Read(ref _takeoverSplits);
 
         public int Splits => Volatile.Read(ref _splits);
 
@@ -233,8 +240,22 @@ public sealed class SplitConcurrencyTests : IDisposable
             }
 
             string? result = null, reason = null;
+            long remaining = 0, newStart = 0, newEnd = 0;
             foreach (var f in fields)
             {
+                if (f.Name == "victim_remaining" && f.Value is long vr)
+                {
+                    remaining = vr;
+                }
+                else if (f.Name == "new_start" && f.Value is long ns)
+                {
+                    newStart = ns;
+                }
+                else if (f.Name == "new_end" && f.Value is long ne)
+                {
+                    newEnd = ne;
+                }
+
                 if (f.Name == "result")
                 {
                     result = f.Value as string;
@@ -248,9 +269,21 @@ public sealed class SplitConcurrencyTests : IDisposable
             if (result == "split")
             {
                 Interlocked.Increment(ref _splits);
-                if (reason == "tail")
+                if (reason is "tail" or "takeover")
                 {
                     Interlocked.Increment(ref _tailSplits);
+                }
+
+                if (reason == "takeover")
+                {
+                    Interlocked.Increment(ref _takeoverSplits);
+                    var kept = remaining - (newEnd - newStart); // kurbanın bölmeden sonra kendi indireceği bayt
+                    long seen;
+                    do
+                    {
+                        seen = Interlocked.Read(ref _maxTakeoverKept);
+                    }
+                    while (kept > seen && Interlocked.CompareExchange(ref _maxTakeoverKept, kept, seen) != seen);
                 }
             }
         }
@@ -400,12 +433,12 @@ public sealed class SplitConcurrencyTests : IDisposable
         var (m, _) = Scenario(victimBase: 10_000, victimFinal: 60_000); // v = 50 KB/s, kalan 940_000 (< 1_000_000)
         Assert.True(TryTail(m, 1_000_000, true, out var seg, out var info));
         Assert.Equal("split", info!.Value.Outcome);
-        Assert.Equal("tail", info.Value.Reason);
+        Assert.Equal("takeover", info.Value.Reason);
         Assert.Equal(0, info.Value.VictimId);
         Assert.InRange(info.Value.VictimBps, 49_000, 51_000);
         Assert.Equal(1_000_000, info.Value.RefBps);
         Assert.True(info.Value.EtaMs > 10_000);
-        Assert.Equal(60_000 + 940_000 / 2, seg!.Start); // simetrik yarı
+        Assert.Equal(60_000 + SegmentManager.TakeoverMinPadBytes, seg!.Start); // devralma: kurban ofseti + küçük pay
         Assert.True(seg.End - seg.Start >= 64 * 1024);
         AssertInvariants(m.GetSegments(), 2 * SegLen);
         Assert.Equal(1, m.StealCount);
@@ -416,7 +449,7 @@ public sealed class SplitConcurrencyTests : IDisposable
     {
         var (m, _) = Scenario(10_000, 60_000);
         Assert.True(TryTail(m, 0, true, out var seg, out var info)); // F = hızlı segmentin ölçülen v'si (~900 KB/s)
-        Assert.Equal("tail", info!.Value.Reason);
+        Assert.Equal("takeover", info!.Value.Reason);
         Assert.InRange(info.Value.RefBps, 890_000, 910_000);
         Assert.NotNull(seg);
     }
@@ -572,7 +605,7 @@ public sealed class SplitConcurrencyTests : IDisposable
         time.Advance(TimeSpan.FromMilliseconds(900));
         m.ReportReceived(slow!, SegLen + 10_000 + 128_000);
         Assert.True(TryTail(m, f, true, out var seg, out var info));
-        Assert.Equal("tail", info!.Value.Reason);
+        Assert.Equal("takeover", info!.Value.Reason);
         Assert.Equal(slow!.Id, info.Value.VictimId);
         Assert.NotNull(seg);
     }
@@ -599,7 +632,7 @@ public sealed class SplitConcurrencyTests : IDisposable
         time.Advance(TimeSpan.FromMilliseconds(990));
         m.ReportReceived(slow!, len + 16 * 1024 + 128_000);
         Assert.True(TryTail(m, f, true, out _, out var info));
-        Assert.Equal("tail", info!.Value.Reason);
+        Assert.Equal("takeover", info!.Value.Reason);
         Assert.Equal(slow!.Id, info.Value.VictimId);
 
         // none kararında da referans raporlanır (teşhis).
@@ -676,7 +709,7 @@ public sealed class SplitConcurrencyTests : IDisposable
         activity.NoteFinishedSegmentSpeed(0, time.GetTimestamp());
         var (m, _) = Scenario(10_000, 60_000);
         Assert.True(TryTail(m, activity.FinishedSegmentSpeed(time, maxAge), true, out _, out var info));
-        Assert.Equal("tail", info!.Value.Reason);
+        Assert.Equal("takeover", info!.Value.Reason);
     }
 
     [Fact]
@@ -713,6 +746,160 @@ public sealed class SplitConcurrencyTests : IDisposable
         Assert.Equal(1024 * 1024, m.SplitThreshold);
     }
 
+    // ---- Faz 17c: devralma (takeover) ----
+
+    [Fact]
+    public void Takeover_VerySlowVictim_SplitsJustAfterVictimOffset()
+    {
+        var (m, victim) = Scenario(victimBase: 10_000, victimFinal: 60_000); // v = 50 KB/s, ref ~1 MB/s => oran 0.05
+        Assert.True(TryTail(m, 1_000_000, true, out var seg, out var info));
+        Assert.Equal("takeover", info!.Value.Reason);
+        Assert.Equal(60_000 + SegmentManager.TakeoverMinPadBytes, seg!.Start); // v x 30 ms = 1,5 KB -> taban 4 KiB
+        Assert.Equal(seg.Start, victim.End); // kurban yeni sonuna daraldı
+        Assert.True(info.Value.VictimBps > 0 && info.Value.RefBps > 0 && info.Value.EtaMs > 0);
+        AssertInvariants(m.GetSegments(), 2 * SegLen);
+    }
+
+    [Fact]
+    public void Takeover_PadIsCappedAt128KiB()
+    {
+        // Kurban ~5 MB/s, referans 100 MB/s (oran 0.05): v x 30 ms = 150 KB -> 128 KiB ile sınırlı.
+        var time = new FakeTimeProvider();
+        var m = SegmentManager.CreateInitial(24_000_000, 2, minSplitBytes: 12_000_000, time);
+        m.ConfigureTail(64 * 1024, 0.5);
+        Assert.True(m.TryAcquire(out var victim, out _));
+        Assert.True(m.TryAcquire(out var other, out _));
+        m.ReportReceived(other!, 23_900_000); // neredeyse bitti: 1 MiB geçişinde kurban değil
+        m.ReportReceived(victim!, 1_000);
+        time.Advance(TimeSpan.FromSeconds(1));
+        m.ReportReceived(victim!, 5_001_000);
+        Assert.True(TryTail(m, 100_000_000, true, out var seg, out var info));
+        Assert.Equal("takeover", info!.Value.Reason);
+        Assert.Equal(5_001_000 + SegmentManager.TakeoverMaxPadBytes, seg!.Start);
+    }
+
+    [Fact]
+    public void Takeover_DetectsAfter60ms_ButTailRuleStillNeeds150ms()
+    {
+        // 100 ms (< 150 ms): kurban ~165 KB/s (16_500 bayt), referans 900 KB/s (oran 0.18) -> devralma çalışır (klasik kural 150 ms beklerdi).
+        var (m, _) = Scenario(10_000, 26_500, elapsed: TimeSpan.FromMilliseconds(100));
+        Assert.True(TryTail(m, 900_000, true, out var seg, out var info));
+        Assert.Equal("takeover", info!.Value.Reason);
+        Assert.NotNull(seg);
+
+        // 40 ms: hız henüz bilinmiyor (pencere < 50 ms).
+        var (early, _) = Scenario(10_000, 26_500, elapsed: TimeSpan.FromMilliseconds(40));
+        Assert.False(TryTail(early, 900_000, true, out _, out _));
+    }
+
+    [Fact]
+    public void Takeover_BurstyEqualSpeed_PauseBetweenReads_DoesNotSplit()
+    {
+        // Kurban gerçekte referans hızında (50 KB / 5 ms = 10 MB/s) okuyor; ardından 60 ms okuma gelmiyor (duraklama).
+        // Tabandan şimdiye ortalama düşük görünür ama duraklamasız hız sınırın üstündedir -> devralma yok.
+        var time = new FakeTimeProvider();
+        var m = SegmentManager.CreateInitial(2 * SegLen, 2, minSplitBytes: SegLen, time);
+        m.ConfigureTail(64 * 1024, 0.5);
+        Assert.True(m.TryAcquire(out var victim, out _));
+        Assert.True(m.TryAcquire(out var other, out _));
+        m.ReportReceived(other!, SegLen + 10_000);
+        m.ReportReceived(victim!, 10_000);
+        time.Advance(TimeSpan.FromMilliseconds(5));
+        m.ReportReceived(victim!, 60_000);
+        time.Advance(TimeSpan.FromMilliseconds(60));
+        Assert.False(TryTail(m, 20_000_000, true, out var seg, out var info));
+        Assert.Null(seg);
+        Assert.Equal("none", info!.Value.Outcome);
+    }
+
+    [Fact]
+    public void Takeover_SingleProgressSample_OrTooFewBytes_DoesNotSplit()
+    {
+        // Yalnız taban örneği (ikinci okuma yok): kanıt yetersiz.
+        var time = new FakeTimeProvider();
+        var m = SegmentManager.CreateInitial(2 * SegLen, 2, minSplitBytes: SegLen, time);
+        m.ConfigureTail(64 * 1024, 0.5);
+        Assert.True(m.TryAcquire(out var victim, out _));
+        Assert.True(m.TryAcquire(out var other, out _));
+        m.ReportReceived(other!, SegLen + 10_000);
+        m.ReportReceived(victim!, 10_000);
+        time.Advance(TimeSpan.FromMilliseconds(80));
+        Assert.False(TryTail(m, 20_000_000, true, out _, out _));
+
+        // İkinci örnek var ama toplam (4_000) < 4 KiB: yine yok.
+        m.ReportReceived(victim!, 14_000);
+        Assert.False(TryTail(m, 20_000_000, true, out _, out _));
+    }
+
+    [Fact]
+    public void Takeover_PadBeyondMidpoint_IsNotUsed()
+    {
+        // Kalan 20_000 bayt: orta = +10_000 < pay (v x 30 ms ~ 29 KB) -> devralma yok; klasik kuyruk ETA tabanının altında (kalan çok az) -> bölme yok.
+        var (m, _) = Scenario(10_000, 980_000);
+        m.ConfigureTail(8 * 1024, 0.5);
+        Assert.False(TryTail(m, 100_000_000, true, out var seg, out var info));
+        Assert.Null(seg);
+        Assert.Equal("none", info!.Value.Outcome);
+    }
+
+    [Fact]
+    public void Takeover_InFlightRead_IsClippedAtNewEnd_AndResumeFromJournalIsConsistent()
+    {
+        var (m, victim) = Scenario(10_000, 60_000);
+        Assert.True(TryTail(m, 1_000_000, true, out var seg, out _));
+        var point = seg!.Start;
+        Assert.Equal(point, victim.End);
+
+        // Bölme anında uçuşta olan okuma: yeni End'in ötesine taşan kısım kırpılır; yeni segment o baytları kendisi alır.
+        var accepted = m.ReportReceived(victim, point + 30_000, out var end);
+        Assert.Equal(point, accepted);
+        Assert.Equal(point, end);
+        Assert.Equal(point, victim.ReceivedOffset);
+        m.ReportPersisted(victim, point);
+        m.Complete(victim);
+        AssertInvariants(m.GetSegments(), 2 * SegLen);
+
+        // Kill-resume: journal görüntüsünden yeniden kur; kurban Completed, devralan Pending (baytları baştan alınır), boşluk/çakışma yok.
+        var records = m.GetSegments()
+            .Select(s => new SegmentRecord { Start = s.Start, End = s.End, PersistedOffset = s.PersistedOffset })
+            .ToList();
+        var resumed = SegmentManager.FromSnapshot(records);
+        var segs = resumed.GetSegments();
+        AssertInvariants(segs, 2 * SegLen);
+        Assert.Equal(SegmentState.Completed, segs[0].State);
+        Assert.Equal(point, segs[1].Start);
+        Assert.Equal(segs[1].Start, segs[1].PersistedOffset);
+    }
+
+    [Fact]
+    public void Takeover_EqualSpeeds_AtShortWindow_DoesNotSplit()
+    {
+        var (m, _) = Scenario(10_000, 910_000, elapsed: TimeSpan.FromMilliseconds(60));
+        Assert.False(TryTail(m, 15_000_000, true, out var seg, out var info)); // ref ~15 MB/s (hızlı segment), kurban da aynı hızda
+        Assert.Null(seg);
+        Assert.Equal("none", info!.Value.Outcome);
+    }
+
+    [Fact]
+    public void Takeover_ModeratelySlowVictim_UsesMidTailSplit()
+    {
+        // v = 270 KB/s, ref = 900 KB/s: oran 0.3 (> 0.25, <= 0.5) -> klasik kuyruk bölmesi (orta).
+        var (m, _) = Scenario(10_000, 280_000);
+        Assert.True(TryTail(m, 900_000, true, out var seg, out var info));
+        Assert.Equal("tail", info!.Value.Reason);
+        Assert.Equal(280_000 + (SegLen - 280_000) / 2, seg!.Start);
+    }
+
+    [Fact]
+    public void TailRuleActive_FollowsConfiguration()
+    {
+        var m = SegmentManager.CreateInitial(2 * SegLen, 2, minSplitBytes: SegLen);
+        Assert.False(m.TailRuleActive);
+        m.ConfigureTail(64 * 1024, 0.5);
+        Assert.True(m.TailRuleActive);
+        Assert.False(SegmentManager.CreateSingle(1000).TailRuleActive);
+    }
+
     // ---- Adım 2: uçtan uca ----
 
     [Fact]
@@ -741,6 +928,131 @@ public sealed class SplitConcurrencyTests : IDisposable
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(9), $"kuyruk bölmesi çalışmadı: {sw.Elapsed}");
         Assert.True(result.StealCount > 0);
         Assert.True(spy.TailSplits > 0, "hiç reason=tail bölmesi yok");
+        await using var fs = File.OpenRead(Out());
+        Assert.Equal(server.ExpectedSha256Hex, Convert.ToHexString(await SHA256.HashDataAsync(fs)).ToLowerInvariant());
+    }
+
+    // ---- Faz 17c: uçtan uca ----
+
+    private static DownloadEngineOptions E2eOpts(IDownloadTrace? trace, long minSplit = SegmentManager.DefaultMinSplitBytes) => new()
+    {
+        MinSplitBytes = minSplit,
+        ProgressInterval = TimeSpan.FromMilliseconds(250), // izleyici turu yavaş: boşta worker'ın kendi yeniden bakışı gerekir
+        SnapshotInterval = TimeSpan.FromMilliseconds(200),
+        RetryBaseDelay = TimeSpan.FromMilliseconds(10),
+        Trace = trace,
+    };
+
+    [Fact]
+    public async Task EndToEnd_OneSlowOfThree_TakeoverFinishesQuickly_AndHashIsCorrect()
+    {
+        const long size = 4L * 917_504; // MinSplit 256 KiB ile 4 eşit parça; sonuncu (2_752_512'de başlayan) yavaş
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+        {
+            Size = size,
+            BytesPerSecond = 8 * 1024 * 1024,
+            SlowRangeStarts = new HashSet<long> { 3L * 917_504 }, // yavaşlık istek sırasına değil aralık başına bağlı
+            SlowBytesPerSecond = 128 * 1024,
+        });
+        var spy = new SplitSpy();
+        var options = E2eOpts(spy, minSplit: 256 * 1024);
+
+        var result = await new DownloadEngine(options).DownloadAsync(Req(server)).WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.True(spy.TakeoverSplits > 0, "devralma bölmesi yok");
+        // Zamandan bağımsız kanıt: kurban bölmeden sonra yalnız küçük payını (<= 128 KiB) indirir; kalanı hızlı bağlantıda.
+        Assert.InRange(spy.MaxTakeoverKept, 1, SegmentManager.TakeoverMaxPadBytes);
+        Assert.True(result.StealCount > 0);
+        await using var fs = File.OpenRead(Out());
+        Assert.Equal(server.ExpectedSha256Hex, Convert.ToHexString(await SHA256.HashDataAsync(fs)).ToLowerInvariant());
+    }
+
+    [Fact]
+    public async Task EndToEnd_EqualSpeeds_NoTailOrTakeoverSplit()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+        {
+            Size = 4L * 1024 * 1024,
+            BytesPerSecond = 4 * 1024 * 1024,
+        });
+        var spy = new SplitSpy();
+
+        await new DownloadEngine(E2eOpts(spy)).DownloadAsync(Req(server)).WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(0, spy.TailSplits);
+        await using var fs = File.OpenRead(Out());
+        Assert.Equal(server.ExpectedSha256Hex, Convert.ToHexString(await SHA256.HashDataAsync(fs)).ToLowerInvariant());
+    }
+
+    /// <summary>Yalnız <c>retry_wait</c> olaylarının (neden, bekleme) çiftlerini kaydeder.</summary>
+    private sealed class RetryWaitSpy : IDownloadTrace
+    {
+        private readonly List<(string Reason, double DelayMs)> _waits = [];
+
+        public IReadOnlyList<(string Reason, double DelayMs)> Waits
+        {
+            get { lock (_waits) { return [.. _waits]; } }
+        }
+
+        public void Write(string ev, int worker, int segment, int attempt, params ReadOnlySpan<TraceField> fields)
+        {
+            if (ev != "retry_wait")
+            {
+                return;
+            }
+
+            string reason = "";
+            double delay = -1;
+            foreach (var f in fields)
+            {
+                if (f.Name == "reason")
+                {
+                    reason = f.Value as string ?? "";
+                }
+                else if (f.Name == "delay_ms" && f.Value is not null)
+                {
+                    delay = Convert.ToDouble(f.Value);
+                }
+            }
+
+            lock (_waits)
+            {
+                _waits.Add((reason, delay));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task EndToEnd_MidBodyDrop_FirstRetryIsImmediate_NextConsecutiveWaits()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+        {
+            Size = 4L * 1024 * 1024,
+            DropAfterBytes = 600_000,
+            MaxDrops = 6, // probe GET dahil; worker her kopmadan sonra ilerler
+        });
+        var spy = new RetryWaitSpy();
+        var options = new DownloadEngineOptions
+        {
+            ProgressInterval = TimeSpan.FromMilliseconds(50),
+            SnapshotInterval = TimeSpan.FromMilliseconds(100),
+            RetryBaseDelay = TimeSpan.FromMilliseconds(400),
+            Trace = spy,
+        };
+
+        await new DownloadEngine(options).DownloadAsync(Req(server, 1)).WaitAsync(TimeSpan.FromSeconds(60));
+
+        var waits = spy.Waits.Where(w => w.Reason is "drop_fast" or "transient").ToList();
+        // Seri: ilk gövde kopması beklemesiz, sonraki ardışık kopmalar bekler (0 -> bekleme -> bekleme).
+        Assert.True(waits.Count >= 3, $"yeterli kopma yok: {waits.Count}");
+        Assert.Equal("drop_fast", waits[0].Reason);
+        Assert.Equal(0, waits[0].DelayMs);
+        Assert.Equal("transient", waits[1].Reason);
+        Assert.True(waits[1].DelayMs >= 400);
+        Assert.Equal("transient", waits[2].Reason);
+        Assert.True(waits[2].DelayMs >= 400);
+        Assert.Single(waits, w => w.Reason == "drop_fast");
+
         await using var fs = File.OpenRead(Out());
         Assert.Equal(server.ExpectedSha256Hex, Convert.ToHexString(await SHA256.HashDataAsync(fs)).ToLowerInvariant());
     }
