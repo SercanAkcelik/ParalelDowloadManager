@@ -22,6 +22,8 @@ internal sealed class PersistedItem
 
     public string TargetFolder { get; set; } = string.Empty;
 
+    public bool ApplyCategory { get; set; }
+
     /// <summary>İsteğe bağlı dosya adı (eski kuyruk dosyalarında yok → null).</summary>
     public string? FileName { get; set; }
 

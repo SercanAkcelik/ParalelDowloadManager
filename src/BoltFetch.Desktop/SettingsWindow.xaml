@@ -118,6 +118,37 @@
                     </Grid>
                 </GroupBox>
 
+                <GroupBox Header="İndirme kategorileri">
+                    <StackPanel>
+                        <CheckBox Content="Kategorilere göre klasörle" IsChecked="{Binding CategorizeDownloads}" Margin="0,2,0,6" />
+                        <TextBlock Style="{StaticResource Hint}" Text="Uzantıları nokta kullanmadan virgülle ayırın. Eşleşmeyen dosyalar son klasöre gider." />
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="140" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Klasör adı" />
+                            <TextBlock Grid.Column="1" Text="Uzantılar" />
+                        </Grid>
+                        <ItemsControl ItemsSource="{Binding Categories}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="140" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Margin="0,0,8,0" Padding="2,3" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
+                                                 AutomationProperties.Name="Kategori klasör adı" />
+                                        <TextBox Grid.Column="1" Padding="2,3" Text="{Binding Extensions, UpdateSourceTrigger=PropertyChanged}"
+                                                 AutomationProperties.Name="Kategori uzantıları" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </GroupBox>
+
                 <GroupBox Header="Hemen uygulananlar (çalışan indirmeleri de etkiler)">
                     <Grid>
                         <Grid.ColumnDefinitions>

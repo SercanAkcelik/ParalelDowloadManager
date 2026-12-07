@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using BoltFetch.Engine;
 using BoltFetch.Models;
 using BoltFetch.Queue;
@@ -61,6 +62,10 @@ public sealed class AppSettings
 
     /// <summary>İndirme başarıyla bitince küçük "tamamlandı" penceresi göster (varsayılan açık; dosyada alan yoksa da açık okunur).</summary>
     public bool ShowCompletionDialog { get; set; } = true;
+
+    public bool CategorizeDownloads { get; set; } = true;
+
+    public ImmutableArray<DownloadCategory> Categories { get; set; } = DownloadCategories.Defaults;
 
     /// <summary>
     /// Proxy kimlik bilgisi kaydedilemedi ya da geri yüklenemedi (koruyucu yok / çözülemedi): kullanıcı yeniden girmeli.
@@ -148,6 +153,15 @@ public sealed class AppSettings
             ProxyCredentialsUnavailable = false; // yeni değer girildi
         }
 
+        if (Categories.IsDefaultOrEmpty)
+        {
+            Categories = DownloadCategories.Defaults;
+        }
+        else if (Categories.Any(static c => c.Extensions.IsDefault))
+        {
+            Categories = [.. Categories.Select(static c => c.Extensions.IsDefault ? c with { Extensions = [] } : c)];
+        }
+
         UserAgent = SanitizeUserAgent(UserAgent);
         return this;
     }
@@ -169,6 +183,21 @@ public sealed class AppSettings
         if (!string.IsNullOrWhiteSpace(DefaultFolder) && !Path.IsPathFullyQualified(DefaultFolder.Trim()))
         {
             errors.Add("Varsayılan klasör tam bir yol olmalı (ör. C:\\Users\\...\\Downloads).");
+        }
+
+        if (Categories.IsDefaultOrEmpty)
+        {
+            errors.Add("En az bir indirme kategorisi olmalı.");
+        }
+        else
+        {
+            for (var i = 0; i < Categories.Length; i++)
+            {
+                if (!DownloadCategories.IsValidName(Categories[i].Name))
+                {
+                    errors.Add($"{i + 1}. kategori adı geçerli bir klasör adı olmalı.");
+                }
+            }
         }
 
         return errors;
@@ -205,10 +234,11 @@ public sealed class AppSettings
         }
     }
 
-    /// <summary>Çalışırken uygulanabilen ayarları yöneticiye verir: eşzamanlı indirme, host bütçesi, küresel hız sınırı.</summary>
+    /// <summary>Çalışırken uygulanabilen ayarları yöneticiye verir: eşzamanlı indirme, host bütçesi, küresel hız sınırı ve kategoriler.</summary>
     public void ApplyTo(DownloadManager manager)
     {
         ArgumentNullException.ThrowIfNull(manager);
+        manager.SetDownloadCategories(CategorizeDownloads ? Categories : []);
         manager.SetMaxConcurrentDownloads(MaxConcurrentDownloads);
         manager.SetHostConnectionBudget(HostConnectionBudget);
         manager.SetGlobalSpeedLimit(GlobalSpeedLimitEnabled ? GlobalSpeedLimitBytesPerSecond : null);

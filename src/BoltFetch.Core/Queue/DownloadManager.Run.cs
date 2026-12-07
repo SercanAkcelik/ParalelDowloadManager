@@ -54,6 +54,7 @@ public sealed partial class DownloadManager
         var item = e.Item;
         var secrets = e.Secrets;
         var folder = item.TargetFolder;
+        var categorize = item.FinalPath is null && item.ApplyCategory && !_categories.IsDefaultOrEmpty;
         return new DownloadRequest
         {
             Uri = item.Url,
@@ -63,12 +64,9 @@ public sealed partial class DownloadManager
             KeepHeadersOnRedirect = e.KeepHeadersOnRedirect,
             HttpVersion = e.HttpVersion,
             Connections = run.Granted,
-            OutputPath = item.FinalPath
-                ?? (item.FileName is not null
-                    ? Path.Combine(folder, item.FileName)
-                    : folder.EndsWith(Path.DirectorySeparatorChar) || folder.EndsWith(Path.AltDirectorySeparatorChar)
-                        ? folder
-                        : folder + Path.DirectorySeparatorChar),
+            OutputPath = item.FinalPath ?? (Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar),
+            Categories = categorize ? _categories : default,
+            RequestedFileName = item.FinalPath is null ? item.FileName : null,
             MaxBytesPerSecond = item.MaxBytesPerSecond,
             ExpectedHash = item.ExpectedHash,
             ComputeHash = e.ComputeHash,

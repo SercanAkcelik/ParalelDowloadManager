@@ -1,3 +1,6 @@
+using System.Collections.Immutable;
+using BoltFetch.Settings;
+
 namespace BoltFetch.Models;
 
 /// <summary>İstenen HTTP sürümü tercihi (CLI: --http 1|2|3).</summary>
@@ -53,6 +56,11 @@ public sealed class DownloadRequest
 
     /// <summary>Hedef dosya yolu veya dizini; null ise geçerli dizin + probe'dan gelen ad.</summary>
     public string? OutputPath { get; init; }
+
+    // Kuyruktan gelen yeni öğelerde OutputPath bir dizindir. Ad belirtilmediyse probe sonucu kullanılır.
+    internal ImmutableArray<DownloadCategory> Categories { get; init; }
+
+    internal string? RequestedFileName { get; init; }
 
     /// <summary>Tüm bağlantılar için toplam hız sınırı (bayt/sn); null = sınırsız.</summary>
     public long? MaxBytesPerSecond { get; init; }

@@ -4,6 +4,7 @@ using System.Text.Json;
 using BoltFetch.Engine;
 using BoltFetch.Models;
 using BoltFetch.Queue;
+using BoltFetch.Settings;
 using BoltFetch.Storage;
 using BoltFetch.Tests.TestServer;
 
@@ -115,6 +116,133 @@ public sealed class QueueTests : IDisposable
     private static Task WaitDownloadedAsync(DownloadManager m, Guid id, long minBytes = 1) =>
         WaitUntilAsync(
             () => m.Get(id) is { State: DownloadState.Downloading, FinalPath: not null, PersistedBytes: var b } && b >= minBytes, what: "ilerleme");
+
+    [Fact]
+    public async Task Categories_use_content_disposition_and_preserve_collision_rules_after_queue_reload()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+        {
+            ContentDisposition = "attachment; filename=\"report.PDF\"",
+            RedirectStatusCode = 302,
+            RedirectFileName = "clip.mp4",
+        });
+        var root = Folder("category-reload");
+        var folder = Path.Combine(root, "Documents");
+        Directory.CreateDirectory(folder);
+        var existing = Path.Combine(folder, "report.PDF");
+        await File.WriteAllTextAsync(existing, "keep");
+
+        var manager = NewManager();
+        var id = manager.Add(new AddDownloadRequest
+        {
+            Uri = server.FileUri,
+            TargetFolder = root,
+            ApplyCategory = true,
+            StartImmediately = false,
+        }).Id;
+        await manager.DisposeAsync();
+
+        var restored = NewManager();
+        Assert.True(restored.Get(id)!.ApplyCategory);
+        Assert.Null(restored.Get(id)!.FinalPath);
+        restored.Start();
+        Assert.True(restored.Resume(id));
+
+        await AssertCompletedWithHashAsync(restored, id, server);
+        Assert.Equal(Path.Combine(folder, "report (1).PDF"), restored.Get(id)!.FinalPath);
+        Assert.Equal("keep", await File.ReadAllTextAsync(existing));
+        Assert.False(Directory.Exists(Path.Combine(root, "Video")));
+    }
+
+    [Theory]
+    [InlineData(true, true, "Video")]
+    [InlineData(true, false, "")]
+    [InlineData(false, true, "")]
+    public async Task Category_selection_respects_redirects_settings_and_item_opt_out(
+        bool applyCategory, bool enabled, string category)
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions
+        {
+            RedirectStatusCode = 302,
+            RedirectFileName = "clip.mp4",
+        });
+        var root = Folder("category-policy");
+        var manager = NewManager();
+        new AppSettings { CategorizeDownloads = enabled }.ApplyTo(manager);
+        manager.Start();
+        var id = manager.Add(new AddDownloadRequest
+        {
+            Uri = server.FileUri,
+            TargetFolder = root,
+            ApplyCategory = applyCategory,
+        }).Id;
+
+        await AssertCompletedWithHashAsync(manager, id, server);
+        Assert.Equal(Path.Combine(root, category, "clip.mp4"), manager.Get(id)!.FinalPath);
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData(@"..\escape")]
+    [InlineData("C:")]
+    public async Task Category_target_rejects_unsafe_folder_names(string name)
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions());
+        var root = Folder("category-invalid");
+        var manager = NewManager();
+        new AppSettings { Categories = [new(name, [])] }.ApplyTo(manager);
+        manager.Start();
+        var id = manager.Add(new AddDownloadRequest
+        {
+            Uri = server.FileUri,
+            TargetFolder = root,
+            ApplyCategory = true,
+        }).Id;
+
+        await WaitStateAsync(manager, id, DownloadState.Failed);
+        Assert.Equal(BoltFetchErrorCode.UnsafePath, manager.Get(id)!.ErrorCode);
+        Assert.Null(manager.Get(id)!.FinalPath);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(root));
+        Assert.False(Directory.Exists(Path.Combine(root, "..", "escape")));
+    }
+
+    [Fact]
+    public async Task Category_resume_keeps_persisted_path_after_settings_change()
+    {
+        var options = new MockServerOptions
+        {
+            ContentDisposition = "attachment; filename=\"clip.mp4\"",
+            Size = 2 * 1024 * 1024,
+            BytesPerSecond = 256 * 1024,
+        };
+        await using var server = await MockDownloadServer.StartAsync(options);
+        var root = Folder("category-resume");
+        var manager = NewManager();
+        manager.Start();
+        var id = manager.Add(new AddDownloadRequest
+        {
+            Uri = server.FileUri,
+            TargetFolder = root,
+            ApplyCategory = true,
+            Connections = 1,
+        }).Id;
+        await WaitDownloadedAsync(manager, id);
+        Assert.Equal(PauseResult.Paused, await manager.PauseAsync(id));
+        var firstPath = Path.Combine(root, "Video", "clip.mp4");
+        Assert.Equal(firstPath, manager.Get(id)!.FinalPath);
+        await manager.DisposeAsync();
+
+        var restored = NewManager();
+        new AppSettings { Categories = [new("Filmler", ["mp4"])] }.ApplyTo(restored);
+        options.BytesPerSecond = null;
+        var requestsBeforeResume = server.Requests.Count;
+        restored.Start();
+        Assert.True(restored.Resume(id));
+        await AssertCompletedWithHashAsync(restored, id, server);
+        Assert.Equal(firstPath, restored.Get(id)!.FinalPath);
+        Assert.Contains(server.Requests.Skip(requestsBeforeResume), request => request.GetHeader("If-Range") is not null);
+        Assert.False(Directory.Exists(Path.Combine(root, "Filmler")));
+    }
 
     private static MockServerOptions Throttled(long size, int bps) => new() { Size = size, BytesPerSecond = bps };
 

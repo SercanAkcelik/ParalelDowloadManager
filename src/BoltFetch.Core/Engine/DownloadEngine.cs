@@ -2,6 +2,7 @@ using System.Runtime.ExceptionServices;
 using System.Diagnostics;
 using BoltFetch.Models;
 using BoltFetch.Security;
+using BoltFetch.Settings;
 using BoltFetch.Storage;
 using BoltFetch.Telemetry;
 using BoltFetch.Throttling;
@@ -864,6 +865,14 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
     private static string ResolveBasePath(DownloadRequest request, string fileName)
     {
         var output = request.OutputPath;
+        var name = request.RequestedFileName ?? fileName;
+        if (!request.Categories.IsDefaultOrEmpty)
+        {
+            var category = DownloadCategories.Match(name, request.Categories);
+            var folder = DownloadCategories.ResolveFolder(output!, category);
+            return PathHelper.CombineSafe(folder, name);
+        }
+
         if (string.IsNullOrWhiteSpace(output))
         {
             return PathHelper.CombineSafe(Directory.GetCurrentDirectory(), fileName);
@@ -872,7 +881,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         if (Directory.Exists(output) || output.EndsWith('/') || output.EndsWith('\\'))
         {
             Directory.CreateDirectory(output);
-            return PathHelper.CombineSafe(output, fileName);
+            return PathHelper.CombineSafe(output, name);
         }
 
         var path = Path.GetFullPath(output);

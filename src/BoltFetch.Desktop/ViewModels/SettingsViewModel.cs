@@ -59,6 +59,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         _monitorClipboard = current.MonitorClipboard;
         _startWithWindows = current.StartWithWindows;
         _showCompletionDialog = current.ShowCompletionDialog;
+        _categorizeDownloads = current.CategorizeDownloads;
+        Categories = [.. current.Categories.Select(static category => new CategoryRow
+        {
+            Name = category.Name,
+            Extensions = category.Extensions.IsDefaultOrEmpty ? string.Empty : string.Join(", ", category.Extensions),
+        })];
         CredentialsWarning = current.ProxyCredentialsUnavailable
             ? "Proxy kimlik bilgisi kaydedilemedi ya da okunamadı; gerekiyorsa yeniden girin."
             : null;
@@ -132,6 +138,18 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _showCompletionDialog;
+
+    [ObservableProperty]
+    private bool _categorizeDownloads;
+
+    public IReadOnlyList<CategoryRow> Categories { get; }
+
+    public sealed class CategoryRow
+    {
+        public required string Name { get; set; }
+
+        public required string Extensions { get; set; }
+    }
 
     /// <summary>Tarayıcı entegrasyonu durumu (Kaydet/Kaldır anında uygulanır; ayarlar dosyasına yazılmaz).</summary>
     [ObservableProperty]
@@ -209,6 +227,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         draft.MonitorClipboard = MonitorClipboard;
         draft.StartWithWindows = StartWithWindows;
         draft.ShowCompletionDialog = ShowCompletionDialog;
+        draft.CategorizeDownloads = CategorizeDownloads;
+        draft.Categories =
+        [
+            .. Categories.Select(static row => new DownloadCategory(row.Name,
+                [.. row.Extensions.Split([',', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)])),
+        ];
 
         if (draft.Validate() is { Count: > 0 } errors)
         {

@@ -74,6 +74,18 @@
                 <ProgressBar IsIndeterminate="True" Height="4" Margin="0,4,0,0"
                              Visibility="{Binding IsProbing, Converter={StaticResource BoolToVis}}" />
                 <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding PreviewText}" />
+                <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding CategorySuggestion}"
+                           ToolTip="URL veya girilen ada göre tahmini klasör. Kesin hedef indirme başlarken belirlenir.">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CategorySuggestion}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
                 <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#B45309" Text="{Binding ResumeWarning}">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">

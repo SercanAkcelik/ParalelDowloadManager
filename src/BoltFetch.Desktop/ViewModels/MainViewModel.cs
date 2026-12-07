@@ -58,7 +58,7 @@ public sealed partial class MainViewModel : ObservableObject
         _settingsStore = settingsStore;
         _settings = settings.Settings;
         _settingsLoadWarning = settings.Warning;
-        _settings.ApplyTo(_manager); // eşzamanlı indirme, host bütçesi, küresel hız sınırı (yeni eklenenler için olanlar AddUrl'de kullanılır)
+        _settings.ApplyTo(_manager);
         _timer = new DispatcherTimer(UiTick, DispatcherPriority.Background, OnTick, dispatcher) { IsEnabled = false };
     }
 
@@ -391,11 +391,11 @@ public sealed partial class MainViewModel : ObservableObject
         if (capture is not null && captureOrigin is not null && (capture.Referer is not null || capture.Cookie is not null))
         {
             // Kullanıcı URL'yi başka bir köke (host/şema/port) değiştirdiyse tarayıcıdan gelen referer/cookie o isteğe EKLENMEZ (cookie başka siteye sızmasın).
-            // Tarayıcının dosya adı yalnız tek istekte ve Ekle penceresi ad vermediyse kullanılır.
+            // Kategorili öğelerde hedef adı motor belirler; kullanıcı Ekle penceresinde ayrıca bir ad verebilir.
             requests =
             [
                 .. requests.Select(r => CaptureOptions.IsSameOrigin(r.Uri, captureOrigin)
-                    ? r.WithSecrets(HeadersFor(capture), capture.Cookie, requests.Count == 1 && r.FileName is null ? capture.FileName : null)
+                    ? r.WithSecrets(HeadersFor(capture), capture.Cookie, requests.Count == 1 && r.FileName is null && !r.ApplyCategory ? capture.FileName : null)
                     : r),
             ];
         }
@@ -419,7 +419,8 @@ public sealed partial class MainViewModel : ObservableObject
         var request = new AddDownloadRequest
         {
             Uri = url,
-            FileName = capture?.FileName,
+            FileName = _settings.CategorizeDownloads ? null : capture?.FileName,
+            ApplyCategory = _settings.CategorizeDownloads,
             Headers = HeadersFor(capture),
             Cookie = capture?.Cookie,
             TargetFolder = string.IsNullOrWhiteSpace(_settings.DefaultFolder) ? AddUrlViewModel.DefaultFolder() : _settings.DefaultFolder,

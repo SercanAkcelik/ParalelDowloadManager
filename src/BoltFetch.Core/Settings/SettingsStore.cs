@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -162,6 +163,8 @@ public sealed class SettingsStore
             MonitorClipboard = s.MonitorClipboard,
             StartWithWindows = s.StartWithWindows,
             ShowCompletionDialog = s.ShowCompletionDialog,
+            CategorizeDownloads = s.CategorizeDownloads,
+            Categories = s.Categories,
         };
         credentialsUnavailable = s.ProxyCredentialsUnavailable;
         if (s.ProxyUser is not null || s.ProxyPassword is not null)
@@ -209,6 +212,8 @@ public sealed class SettingsStore
             MonitorClipboard = f.MonitorClipboard,
             StartWithWindows = f.StartWithWindows,
             ShowCompletionDialog = f.ShowCompletionDialog,
+            CategorizeDownloads = f.CategorizeDownloads,
+            Categories = f.Categories ?? DownloadCategories.Defaults,
             ProxyCredentialsUnavailable = f.ProxyCredentialsUnavailable,
         };
 
@@ -314,6 +319,10 @@ internal sealed class SettingsFile
 
     /// <summary>Biçim sürümü artırılmadan eklendi: eski dosyada yoksa varsayılan true okunur.</summary>
     public bool ShowCompletionDialog { get; set; } = true;
+
+    public bool CategorizeDownloads { get; set; } = true;
+
+    public ImmutableArray<DownloadCategory>? Categories { get; set; }
 
     /// <summary>Korumalı (DPAPI) <see cref="ProxyCredentialPayload"/> (base64); yoksa null.</summary>
     public string? ProtectedProxyCredentials { get; set; }

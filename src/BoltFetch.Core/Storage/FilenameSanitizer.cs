@@ -17,7 +17,9 @@ public static class FilenameSanitizer
     };
 
     /// <summary>
-    /// Öncelik: Content-Disposition <c>filename*</c> (RFC 5987) → <c>filename</c> → orijinal istek URL'sinin son segmenti (varsa ve anlamlıysa) → nihai URL'nin son segmenti → "download".
+    /// Content-Disposition <c>filename*</c> (RFC 5987) ve <c>filename</c> önceliklidir.
+    /// Özgün URL'deki ad uzantısızsa ve nihai URL'deki ad uzantılıysa nihai ad kullanılır.
+    /// Diğer durumlarda sırasıyla özgün URL'deki ad, nihai URL'deki ad ve <c>download</c> denenir.
     /// Sonuç her zaman <see cref="Sanitize"/>'dan geçmiştir.
     /// </summary>
     public static string Resolve(string? contentDisposition, Uri uri, Uri? originalUri = null)
@@ -37,7 +39,14 @@ public static class FilenameSanitizer
             }
         }
 
-        return LastSegmentName(originalUri) ?? LastSegmentName(uri) ?? DefaultName;
+        var original = LastSegmentName(originalUri);
+        if (original is not null && Path.HasExtension(original))
+        {
+            return original;
+        }
+
+        var final = LastSegmentName(uri);
+        return final is not null && Path.HasExtension(final) ? final : original ?? final ?? DefaultName;
     }
 
     private static string? LastSegmentName(Uri? uri)

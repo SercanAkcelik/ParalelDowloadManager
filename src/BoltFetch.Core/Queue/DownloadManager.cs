@@ -1,5 +1,7 @@
+using System.Collections.Immutable;
 using BoltFetch.Engine;
 using BoltFetch.Models;
+using BoltFetch.Settings;
 using BoltFetch.Storage;
 using BoltFetch.Throttling;
 
@@ -95,6 +97,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
     private readonly int _ceiling;
     private int _maxConcurrent;
     private int _hostBudget;
+    private ImmutableArray<DownloadCategory> _categories = DownloadCategories.Defaults;
     private bool _started;
     private bool _disposing;
     private readonly Lock _disposeGate = new();
@@ -126,6 +129,14 @@ public sealed partial class DownloadManager : IAsyncDisposable
         _ceiling = Math.Max(1, engineOptions.MaxConnectionsCeiling);
         _engine = new DownloadEngine(engineOptions);
         LoadQueueFile();
+    }
+
+    internal void SetDownloadCategories(ImmutableArray<DownloadCategory> categories)
+    {
+        lock (_lock)
+        {
+            _categories = categories;
+        }
     }
 
     /// <summary>Varsayılan kuyruk dosyası: <c>%LOCALAPPDATA%\BoltFetch\queue.json</c>.</summary>
@@ -236,7 +247,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
             }
 
             fileName = FilenameSanitizer.Sanitize(trimmed);
-            if (Directory.Exists(Path.Combine(Path.GetFullPath(request.TargetFolder), fileName)))
+            if (!request.ApplyCategory && Directory.Exists(Path.Combine(Path.GetFullPath(request.TargetFolder), fileName)))
             {
                 // Motor adı klasör sayıp dosyayı o alt klasöre sunucu adıyla koyardı.
                 throw new ArgumentException("Bu adda bir klasör var; başka bir dosya adı girin.", nameof(request));
@@ -263,6 +274,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 Id = id,
                 Url = cleanUri,
                 TargetFolder = folderFull,
+                ApplyCategory = request.ApplyCategory,
                 FileName = fileName,
                 State = request.StartImmediately ? DownloadState.Queued : DownloadState.Paused,
                 AddedAt = _time.GetUtcNow(),

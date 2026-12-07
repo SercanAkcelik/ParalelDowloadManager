@@ -44,6 +44,9 @@ public sealed class AddDownloadRequest
     /// <summary>Hedef klasör (yoksa oluşturulur).</summary>
     public required string TargetFolder { get; init; }
 
+    /// <summary>İlk hedef seçilirken kategoriye göre alt klasör kullanmaya izin verir.</summary>
+    public bool ApplyCategory { get; init; }
+
     public int Connections { get; init; } = 8;
 
     /// <summary>İsteğe bağlı dosya adı (dizin bileşeni içermez; <see cref="Storage.FilenameSanitizer"/> ile temizlenir). null → ad probe/başlıklardan seçilir.</summary>
@@ -82,6 +85,7 @@ public sealed class AddDownloadRequest
         {
             Uri = Uri,
             TargetFolder = TargetFolder,
+            ApplyCategory = ApplyCategory,
             Connections = Connections,
             FileName = fileName ?? FileName,
             MaxBytesPerSecond = MaxBytesPerSecond,
@@ -109,6 +113,9 @@ public sealed record DownloadItem
     public required Uri Url { get; init; }
 
     public required string TargetFolder { get; init; }
+
+    /// <summary>İlk hedef seçilirken kategoriye göre alt klasör kullanmaya izin verir.</summary>
+    public bool ApplyCategory { get; init; }
 
     /// <summary>Kullanıcının istediği dosya adı (yoksa null; ad motor tarafından seçilir).</summary>
     public string? FileName { get; init; }

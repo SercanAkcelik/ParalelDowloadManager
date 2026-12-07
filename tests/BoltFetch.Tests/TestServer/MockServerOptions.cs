@@ -39,6 +39,9 @@ public sealed class MockServerOptions
     /// <summary>Doluysa /file bu durum koduyla (301/302/303/307/308) yönlendirir; içerik /signed/{token} altında sunulur.</summary>
     public int? RedirectStatusCode { get; init; }
 
+    /// <summary>İmzalı URL'nin son yol bileşeni (varsayılan: token).</summary>
+    public string? RedirectFileName { get; init; }
+
     /// <summary>Toplam redirect cevabı sayısı (/file dahil). 1 = /file doğrudan imzalı URL'ye yönlendirir.</summary>
     public int RedirectHops { get; init; } = 1;
 

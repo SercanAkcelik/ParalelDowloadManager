@@ -304,7 +304,7 @@ public sealed class MockDownloadServer : IAsyncDisposable
         }
         else if (path.StartsWith("/signed/", StringComparison.Ordinal))
         {
-            var token = path["/signed/".Length..];
+            var token = path.Split('/')[2];
             if (!_tokens.TryGetValue(token, out var counter))
             {
                 response.StatusCode = StatusCodes.Status404NotFound;
@@ -327,7 +327,9 @@ public sealed class MockDownloadServer : IAsyncDisposable
     }
 
     private Uri FinalUri(string token) =>
-        new(SecondaryBaseUri ?? BaseUri, $"/signed/{token}");
+        new(SecondaryBaseUri ?? BaseUri, Options.RedirectFileName is { } fileName
+            ? $"/signed/{token}/{Uri.EscapeDataString(fileName)}"
+            : $"/signed/{token}");
 
     private void Redirect(HttpResponse response, Uri target)
     {

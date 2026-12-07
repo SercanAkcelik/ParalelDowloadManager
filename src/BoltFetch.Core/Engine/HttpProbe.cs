@@ -175,7 +175,7 @@ public sealed class HttpProbe(HttpMessageInvoker client)
             weak,
             content.LastModified,
             response.Headers.Date,
-            FilenameSanitizer.Resolve(disposition, redirected.FinalUri, request.Uri),
+            FilenameSanitizer.Resolve(disposition, uri: redirected.FinalUri, originalUri: request.Uri),
             encoding,
             response.Version,
             redirected.HeadersKept);

@@ -5,6 +5,7 @@ using BoltFetch.Models;
 using BoltFetch.Queue;
 using BoltFetch.Security;
 using BoltFetch.Settings;
+using BoltFetch.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -19,17 +20,18 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     private readonly DownloadEngine _engine;
     private readonly IDialogService _dialogs;
     private readonly AppSettings _settings;
+    private readonly string _defaultTargetFolder;
     private CancellationTokenSource? _probeCts;
     private bool _nameEditedByUser;
     private bool _settingNameFromProbe;
-    private Uri? _nameProbeUri;
 
     public AddUrlViewModel(DownloadEngine engine, IDialogService dialogs, AppSettings settings, string? initialUrl = null)
     {
         _engine = engine;
         _dialogs = dialogs;
         _settings = settings;
-        _targetFolder = string.IsNullOrWhiteSpace(settings.DefaultFolder) ? DefaultFolder() : settings.DefaultFolder;
+        _defaultTargetFolder = string.IsNullOrWhiteSpace(settings.DefaultFolder) ? DefaultFolder() : settings.DefaultFolder.Trim();
+        _targetFolder = _defaultTargetFolder;
         if (!string.IsNullOrWhiteSpace(initialUrl))
         {
             UrlText = initialUrl; // OnUrlTextChanged ön izlemeyi başlatır
@@ -66,6 +68,9 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private string? _inputWarning;
+
+    [ObservableProperty]
+    private string? _categorySuggestion;
 
     /// <summary>Pencereyi kapatma isteği (true: ekle).</summary>
     public event Action<bool>? CloseRequested;
@@ -105,13 +110,59 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
             _settingNameFromProbe = true;
             FileName = string.Empty;
             _settingNameFromProbe = false;
-            _nameProbeUri = null;
         }
 
+        UpdateCategorySuggestion();
         _ = RefreshPreviewAsync(valid);
     }
 
-    partial void OnTargetFolderChanged(string value) => UpdateWarnings();
+    partial void OnTargetFolderChanged(string value)
+    {
+        UpdateWarnings();
+        UpdateCategorySuggestion();
+    }
+
+    private bool ShouldApplyCategory()
+    {
+        var folder = TargetFolder.Trim();
+        if (!_settings.CategorizeDownloads || !Path.IsPathFullyQualified(folder))
+        {
+            return false;
+        }
+
+        try
+        {
+            return string.Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(_defaultTargetFolder)),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private void UpdateCategorySuggestion()
+    {
+        CategorySuggestion = null;
+        if (!ShouldApplyCategory() || _settings.Categories.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        var urls = ParseUrls(UrlText).Valid;
+        var folders = urls
+            .Select(url => urls.Count == 1 && _nameEditedByUser
+                ? FilenameSanitizer.Sanitize(FileName)
+                : FilenameSanitizer.Resolve(null, url))
+            .Select(name => DownloadCategories.Match(name, _settings.Categories))
+            .Where(DownloadCategories.IsValidName)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(category => Path.Combine(_defaultTargetFolder, category));
+        var suggestion = string.Join(Environment.NewLine, folders.Select(static folder => $"→ {folder}"));
+        CategorySuggestion = suggestion.Length == 0 ? null : suggestion;
+    }
 
     private void UpdateWarnings()
     {
@@ -134,7 +185,8 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     {
         if (!_settingNameFromProbe)
         {
-            _nameEditedByUser = value.Length > 0;
+            _nameEditedByUser = !string.IsNullOrWhiteSpace(value);
+            UpdateCategorySuggestion();
         }
     }
 
@@ -216,7 +268,6 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
                 _settingNameFromProbe = true;
                 FileName = preview.FileName;
                 _settingNameFromProbe = false;
-                _nameProbeUri = valid[0];
             }
         }
         catch (OperationCanceledException) when (_probeCts != cts)
@@ -266,8 +317,8 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     private void Add()
     {
         var urls = ParseUrls(UrlText).Valid;
-        var single = urls.Count == 1 && FileName.Trim().Length > 0
-            && (_nameEditedByUser || _nameProbeUri?.AbsoluteUri == urls[0].AbsoluteUri);
+        var single = urls.Count == 1 && _nameEditedByUser;
+        var applyCategory = ShouldApplyCategory();
         string? expected = null;
         if (urls.Count == 1 && ExpectedHash.Trim().Length > 0 && HashVerifier.TryParse(ExpectedHash, HashKind.Sha256, out var parsed))
         {
@@ -280,6 +331,7 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
             {
                 Uri = u,
                 TargetFolder = TargetFolder.Trim(),
+                ApplyCategory = applyCategory,
                 FileName = single ? FileName.Trim() : null,
                 StartImmediately = StartImmediately,
                 Connections = _settings.DefaultConnections,
