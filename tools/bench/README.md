@@ -83,3 +83,30 @@ Faz 15 karşılaştırmalarını trace kapalıyken yapın.
 klasörünün tam yoluna, `{scenario}`, `{config}` ve `{round}` ilgili koşu değerlerine dönüşür. Tur numarası 1'den başlar ve ısınmayı içerir.
 `--trace` yolunun üst klasörü gerektiğinde oluşturulur. Trace üretimi için CLI sürümünün bu seçeneği desteklemesi gerekir. `pause` senaryosunda
 indirme ve devam çağrıları aynı tur değerleriyle aynı argümanları alır.
+
+## Faz 17d — Ekleme yollarının gecikmesi
+
+Yayımlanmış masaüstü, NativeHost ve CLI exe'leriyle Windows PowerShell 5.1'de çalıştırın. Başlamadan önce BoltFetch
+masaüstünü ve ölçülecekse MDM'i kapatın. Farklı bir MDM kurulumu için ölçüm komutuna `-MdmDir <klasör>` ekleyin.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\bench\Measure-AddPath.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\bench\Measure-AddPath.ps1 -DryRun
+```
+
+Her yol için varsayılan 20 tekrar ve 2 ısınma turu çalışır. Betik açık masaüstüne `--add URL --start` ve NativeHost
+ile eklemeyi, kapalı masaüstüne `--add` ile eklemeyi, CLI'ı ve varsa MDM'in `/d` çağrısını karşılaştırır.
+16 KiB'lık yerel hedefte ilk GET/HEAD, ekleyen sürecin çıkışı ve NativeHost'ta gönderimden yanıt çerçevesine
+geçen süre kaydedilir. Soğuk tur, uygulama kapalıyken başlar ve normal işletim sistemi önbelleklerini kullanır.
+Bu turdaki süreç çıkışı, betiğin uygulamayı kapatmasını da içerir. Pipe kullanmadan çıkan denemeler süreç ve
+çalışma zamanı yükünü yaklaşık gösterir. Pipe'a bağlanma anı bu ölçümde doğrudan gözlenmez.
+
+`docs\bench\results\addpath-<zaman>\runs.csv` zaman damgalarını ve hata durumlarını, `summary.md` medyan, p90,
+min–maks ve geri yükleme kontrollerini içerir. Özet konsola da yazılır. `-DryRun` yerel HTTP üzerinden CLI'ı ve
+NativeHost çerçeve okuma/yazmasını sınar. Masaüstü ve MDM profillerini açmadan çalışır.
+
+Normal bitişte veya yakalanan hatada profiller geri yüklenir ve dosya hash'leri karşılaştırılır. Betik sert
+sonlandırılırsa önce ölçüm uygulamalarını kapatın. Başlangıçta profil varsa özgün klasör, aynı dizindeki
+`.addpath-<zaman>-<pid>` ekli adla saklanır. Ölçüm profilini kaldırdıktan sonra bu klasöre özgün adını verin.
+Başlangıçta profil yoksa yalnız ölçümde oluşturulan profili kaldırın. Başlangıçtaki `Run\BoltFetch` değeri ve
+kayıt türü, geçici `boltfetch-addpath-*` dizinindeki `desktop-run-before.clixml` dosyasında bulunur.

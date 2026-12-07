@@ -341,6 +341,7 @@ Sıra trace + Codex + danışman görüşüyle uzlaştırıldı. Her adım eşle
 
 ### 17d — Masaüstü ekleme yolu
 - Önce ölç: güncel `--add` ve NativeHost → pipe (uygulama açık/kapalı). Fark sürüyorsa WPF yüklenmeden pipe'a gönderen hızlı yol.
+- **Ölçüm (2026-12-07, `tools/bench/Measure-AddPath.ps1`, Codex; `results/addpath-20261207-151302-*`, 20 tur medyan, komut → ilk HTTP isteği):** NativeHost → pipe (gerçek tarayıcı yolu, uygulama açık) **37 ms**; CLI 49; MDM `/d` 38; masaüstü `--add` uygulama açık **171 ms** (boş ikinci süreç ömrü 158 ms → fark neredeyse tamamen WPF exe'sinin süreç + çalışma zamanı açılışı; pipe + uygulamada işleme ~14 ms); masaüstü `--add` uygulama kapalı (soğuk) **757 ms**. Sonuç: tarayıcı yolu zaten en hızlı; `--add` farkı (~120 ms) yalnız betik/bench yolunda; gerçek kullanıcıda kalan büyük gecikme soğuk açılış. Soğuk NativeHost yolu (tarayıcıdan tık, uygulama kapalı) ölçülmedi.
 
 ### 17c — Yavaş kuyruk devri ve kopmada hızlı yeniden deneme
 - Boşta worker varken yavaş parçanın kalanını hızlı bağlantıya devret/yarıştır; kopmada ilk yeniden deneme beklemesiz. **Kabul:** slow1of3 CLI ≤ 0,4 sn, drop2m ≤ 0,25 sn, fazla aktarım ≤ 1,25.
