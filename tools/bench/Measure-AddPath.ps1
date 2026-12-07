@@ -1,11 +1,13 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [ValidateRange(20,1000)][int]$Rounds = 20,
+    [ValidateRange(1,1000)][int]$Rounds = 15,
     [ValidateRange(2,100)][int]$Warmup = 2,
     [ValidateRange(5,120)][int]$TimeoutSec = 20,
     [string]$MdmDir,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [string]$DesktopDir = 'publish\desktop',
+    [Alias('Paths')][string[]]$SelectedPaths
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,9 +20,11 @@ if (-not ('AddPathServer' -as [type])) {
     Add-Type -Path (Join-Path $PSScriptRoot 'lib\AddPathTiming.cs')
 }
 
+if (-not [IO.Path]::IsPathRooted($DesktopDir)) { $DesktopDir = Join-Path $repo $DesktopDir }
+$DesktopDir = [IO.Path]::GetFullPath($DesktopDir)
 $script:Paths = @{
-    Desktop = Join-Path $repo 'publish\desktop\BoltFetch.exe'
-    Native = Join-Path $repo 'publish\desktop\BoltFetch.NativeHost.exe'
+    Desktop = Join-Path $DesktopDir 'BoltFetch.exe'
+    Native = Join-Path $DesktopDir 'BoltFetch.NativeHost.exe'
     Cli = Join-Path $repo 'publish\cli\boltfetch.exe'
     MdmAppExe = $null
 }
@@ -47,6 +51,9 @@ $rows = New-Object 'System.Collections.Generic.List[object]'
 $notes = New-Object 'System.Collections.Generic.List[string]'
 $proof = New-Object 'System.Collections.Generic.List[string]'
 $stages = New-Object 'System.Collections.Generic.List[object]'
+$coldPaths = @('desktop-cold','native-cold')
+$desktopResidentPaths = @('desktop-no-pipe','desktop-warm','native-warm')
+$nativePaths = @('native-eof','native-warm','native-cold','dry-native-frame')
 $server = $null
 $lease = $null
 $held = $false
@@ -141,6 +148,12 @@ function Restore-AddPathProfile {
     $proof.Add("$($State.Name) profili: klasor varligi ve dosya SHA-256 listesi dogrulandi.")
 }
 
+function Get-AddPathDesktopProcesses {
+    Get-Process -Name BoltFetch -ErrorAction SilentlyContinue | Where-Object {
+        $_.SessionId -eq $session -and $_.Path -eq $script:Paths.Desktop
+    }
+}
+
 function Stop-AddPathProcess {
     param([Diagnostics.Process]$Process, [switch]$Desktop)
     if (-not $Process -or $Process.HasExited) { return }
@@ -171,7 +184,7 @@ function Wait-AddPathReady {
 }
 
 function Set-AddPathTimings {
-    param($Row, $Run)
+    param($Row, $Run, $Probe)
     if ($Run.SpawnTick) { $Row.t_spawn = [AddPathServer]::Milliseconds($Run.SpawnTick) }
     if ($Run.StartedTick) { $Row.t_started = [AddPathServer]::Milliseconds($Run.StartedTick); $Row.startMs = $Row.t_started - $Row.t_spawn }
     if ($Run.ExitTick) { $Row.t_exit = [AddPathServer]::Milliseconds($Run.ExitTick); $Row.exitMs = $Row.t_exit - $Row.t_spawn }
@@ -188,6 +201,25 @@ function Set-AddPathTimings {
             $Row.sendToReplyMs = $Row.t_reply - $Row.t_send
         }
     }
+    if ($Probe) {
+        if ($Probe.DesktopPid) { $Row.desktopPid = $Probe.DesktopPid }
+        if ($Probe.ProcTick) { $Row.t_proc = [AddPathServer]::Milliseconds($Probe.ProcTick) }
+        if ($Probe.PipeTick) { $Row.t_pipe = [AddPathServer]::Milliseconds($Probe.PipeTick) }
+        if ($Probe.WindowTick) { $Row.t_window = [AddPathServer]::Milliseconds($Probe.WindowTick) }
+        elseif ($Row.path -eq 'native-cold') { $Row.windowNote = 'No matching HWND observed; --minimized can start in the tray without creating one.' }
+        else { $Row.windowNote = 'No matching main-window HWND observed before shutdown.' }
+        if ($Probe.ProcPollMaxTicks) { $Row.procPollMaxMs = $Probe.ProcPollMaxTicks * 1000.0 / [Diagnostics.Stopwatch]::Frequency }
+        if ($Probe.PipePollMaxTicks) { $Row.pipePollMaxMs = $Probe.PipePollMaxTicks * 1000.0 / [Diagnostics.Stopwatch]::Frequency }
+        if ($Probe.PipeDetectionGapTicks) { $Row.pipeDetectGapMs = $Probe.PipeDetectionGapTicks * 1000.0 / [Diagnostics.Stopwatch]::Frequency }
+        if ($Probe.ProcTick) { $Row.procMs = $Row.t_proc - $Row.t_spawn }
+        if ($Probe.PipeTick) {
+            $Row.pipeMs = $Row.t_pipe - $Row.t_spawn
+            if ($Probe.ProcTick) { $Row.procToPipeMs = $Row.t_pipe - $Row.t_proc }
+            if ($server.FirstTick) { $Row.pipeToRequestMs = $Row.t_req - $Row.t_pipe }
+            if ($Run.ReplyTick) { $Row.pipeToReplyMs = $Row.t_reply - $Row.t_pipe }
+        }
+        if ($Probe.ProcTick -and $server.FirstTick) { $Row.procToRequestMs = $Row.t_req - $Row.t_proc }
+    }
 }
 
 function Invoke-AddPathTrial {
@@ -196,9 +228,10 @@ function Invoke-AddPathTrial {
     $route = "/$file"
     $url = "http://127.0.0.1:$($server.Port)$route"
     $target = Join-Path $Dir $file
-    $wantRequest = $Path -in @('desktop-warm','desktop-cold','native-warm','cli','mdm')
-    $cold = $Path -eq 'desktop-cold'
-    $native = $Path -in @('native-warm','native-eof','dry-native-frame')
+    $cold = $Path -in $coldPaths
+    $desktopCold = $Path -eq 'desktop-cold'
+    $wantRequest = $cold -or $Path -in @('desktop-warm','native-warm','cli','mdm')
+    $native = $Path -in $nativePaths
     $wantReply = $native -and $Path -ne 'native-eof'
     $expectCode = 0
     $frame = $null
@@ -223,7 +256,10 @@ function Invoke-AddPathTrial {
         path = $Path; round = $Round; warmup = (-not $DryRun -and $Round -le $Warmup); status = 'failed'
         url = $(if ($wantRequest) { $url }); pid = $null; exitCode = $null; method = $null
         t_spawn = $null; t_started = $null; t_exit = $null; t_req = $null; t_send = $null; t_reply = $null
-        startMs = $null; exitMs = $null; requestMs = $null; sendToReplyMs = $null; sendToRequestMs = $null; error = $null
+        startMs = $null; exitMs = $null; requestMs = $null; sendToReplyMs = $null; sendToRequestMs = $null
+        desktopPid = $null; t_proc = $null; t_pipe = $null; t_window = $null; windowNote = $null
+        procMs = $null; pipeMs = $null; procToPipeMs = $null; pipeToRequestMs = $null; procToRequestMs = $null; pipeToReplyMs = $null
+        procPollMaxMs = $null; pipePollMaxMs = $null; pipeDetectGapMs = $null; error = $null
     }
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $exe
@@ -236,7 +272,9 @@ function Invoke-AddPathTrial {
     $info.RedirectStandardError = $info.RedirectStandardOutput
     $run = New-Object AddPathProcess
     $started = $false
+    $probe = $null
     try {
+        if ($cold) { $probe = New-Object AddPathColdProbe($script:Paths.Desktop, $desktopPipe, $session) }
         $run.Start($info)
         $started = $true
         $row.pid = $run.Process.Id
@@ -247,7 +285,7 @@ function Invoke-AddPathTrial {
             $reply = ConvertFrom-Json $run.Reply.Result
             if ($reply.ok -isnot [bool] -or $reply.ok -ne ($expectCode -eq 0)) { throw "NativeHost: $($reply.error)" }
         }
-        if (-not $cold) {
+        if (-not $desktopCold) {
             if (-not $run.Process.WaitForExit([Math]::Max(0, $TimeoutSec * 1000 - [int]$deadline.ElapsedMilliseconds))) {
                 throw 'Ekleyen surec zamaninda cikmadi.'
             }
@@ -258,32 +296,48 @@ function Invoke-AddPathTrial {
         }
         if ($wantRequest) {
             while ($deadline.Elapsed.TotalSeconds -lt $TimeoutSec -and -not (Test-FileReady -Path $target -Size ([AddPathServer]::Size))) {
-                if ($cold -and $run.Process.HasExited) { break }
+                if ($desktopCold -and $run.Process.HasExited) { break }
                 Start-Sleep -Milliseconds 10
             }
             if (-not $server.FirstTick) {
-                $hint = if ($cold -and $run.Process.HasExited) { " Cikis kodu $($run.Process.ExitCode)." }
+                $hint = if ($desktopCold -and $run.Process.HasExited) { " Cikis kodu $($run.Process.ExitCode)." }
                 throw "Ilk GET/HEAD gelmedi.$hint"
             }
             if (-not (Test-FileReady -Path $target -Size ([AddPathServer]::Size))) { throw 'Deneme dosyasi tamamlanmadi.' }
         }
-        if ($cold) {
-            if ($run.Process.HasExited) { throw 'Masaustu kapatma istenmeden cikti.' }
-            Stop-AddPathProcess -Process $run.Process -Desktop
-        }
-        if (-not $run.ExitTick) { $run.Process.WaitForExit() }
-        if (-not $cold -and $run.Process.ExitCode -ne $expectCode) { throw "Cikis kodu $($run.Process.ExitCode)." }
+        if ($desktopCold -and $run.Process.HasExited) { throw 'Masaustu kapatma istenmeden cikti.' }
         $row.status = 'ok'
     } catch { $row.error = $_.Exception.Message }
     finally {
         try {
-            Set-AddPathTimings -Row $row -Run $run
-            if ($started) {
-                if ($run.Process.HasExited) { $row.exitCode = $run.Process.ExitCode }
-                Stop-AddPathProcess -Process $run.Process -Desktop:($Path -like 'desktop-*')
-                $run.Process.Dispose()
+            if ($probe) {
+                $probe.Dispose()
+                if ($row.status -eq 'ok' -and ($probe.Error -or -not ($probe.ProcTick -and $probe.PipeTick))) {
+                    $row.status = 'failed'
+                    $row.error = if ($probe.Error) { $probe.Error } else { 'Soguk turun surec veya pipe damgasi eksik.' }
+                }
             }
+            try {
+                if ($started) {
+                    Stop-AddPathProcess -Process $run.Process -Desktop:($Path -like 'desktop-*')
+                    $run.Process.WaitForExit()
+                    $row.exitCode = $run.Process.ExitCode
+                }
+            } finally {
+                if ($run.Process) { $run.Process.Dispose() }
+                if ($Path -eq 'native-cold' -and $started) {
+                    # The host may have launched the desktop even when its frame or download failed.
+                    foreach ($desktop in @(Get-AddPathDesktopProcesses)) {
+                        try { Stop-AddPathProcess -Process $desktop -Desktop }
+                        finally { $desktop.Dispose() }
+                    }
+                }
+            }
+        } catch {
+            $row.status = 'failed'
+            $row.error = (@($row.error, $_.Exception.Message) | Where-Object { $_ }) -join ' / '
         } finally {
+            Set-AddPathTimings -Row $row -Run $run -Probe $probe
             $rows.Add($row)
             if ($row.status -ne 'ok') { Write-Warning "$Path tur ${Round}: $($row.error)" }
         }
@@ -302,11 +356,13 @@ function Write-AddPathResult {
     if ($rows.Count) {
         $rows | Export-Csv -LiteralPath (Join-Path $outDir 'runs.csv') -NoTypeInformation -Encoding UTF8
     } else {
-        '"path","round","warmup","status","url","pid","exitCode","method","t_spawn","t_started","t_exit","t_req","t_send","t_reply","startMs","exitMs","requestMs","sendToReplyMs","sendToRequestMs","error"' |
+        '"path","round","warmup","status","url","pid","exitCode","method","t_spawn","t_started","t_exit","t_req","t_send","t_reply","startMs","exitMs","requestMs","sendToReplyMs","sendToRequestMs","desktopPid","t_proc","t_pipe","t_window","windowNote","procMs","pipeMs","procToPipeMs","pipeToRequestMs","procToRequestMs","pipeToReplyMs","procPollMaxMs","pipePollMaxMs","pipeDetectGapMs","error"' |
             Set-Content -LiteralPath (Join-Path $outDir 'runs.csv') -Encoding UTF8
     }
     $summary = @(
-        '# Faz 17d - Add path'
+        '# Faz 17d2 - Add path'
+        ''
+        ('Desktop publish directory: `{0}`' -f $DesktopDir)
         ''
         if ($DryRun) { 'Dry run: CLI and native framing checks only. These are not measurement results.' }
         else { "Requested per path: $Rounds measured + $Warmup warm-up. Successful measured rows enter the statistics." }
@@ -324,16 +380,31 @@ function Write-AddPathResult {
             '| {0} | {1} / {2} | {3} |' -f $path, $valid.Count, $attempts.Count, ($cells -join ' | ')
         }
         ''
-        'All timestamps in runs.csv are milliseconds on one Stopwatch clock. t_spawn is just before Process.Start and t_started is its return. Exit and reply are timestamped by the event callback and frame reader. t_req is recorded after the server reads the first matching request headers. Cold means application stopped, with normal OS caches. Cold t_exit includes test-requested shutdown and can have a nonzero exit code when the app needs to be terminated.'
+        'All timestamps in runs.csv are milliseconds on one Stopwatch clock. t_spawn is just before Process.Start and t_started is its return. Exit and reply are timestamped by the event callback and frame reader. t_req is recorded after the server reads the first matching request headers. Cold means application stopped, with normal OS caches. On desktop-cold, t_exit includes test-requested desktop shutdown and may have a nonzero exit code. On native-cold, t_exit and pid refer to NativeHost, and desktopPid identifies the desktop.'
         ''
+        if (@($pathOrder | Where-Object { $_ -in $coldPaths }).Count) {
+            '## Cold startup'
+            ''
+            '| Path | Start to process | Start to pipe | Start to first GET/HEAD | Process to pipe | Pipe to GET/HEAD | Process to GET/HEAD | Pipe to reply |'
+            '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
+            foreach ($path in $pathOrder) {
+                if ($path -notin $coldPaths) { continue }
+                $valid = @($rows | Where-Object { $_.path -eq $path -and $_.status -eq 'ok' -and -not $_.warmup })
+                $cells = foreach ($metric in @('procMs','pipeMs','requestMs','procToPipeMs','pipeToRequestMs','procToRequestMs','pipeToReplyMs')) {
+                    Format-AddPathStats @($valid | ForEach-Object { $_.$metric } | Where-Object { $null -ne $_ })
+                }
+                '| {0} | {1} |' -f $path, ($cells -join ' | ')
+            }
+            ''
+            'Cold timestamps record the first observation. The probe waits 1 ms between pipe queries and 2 ms between desktop queries. procPollMaxMs and pipePollMaxMs capture the largest actual gaps, including scheduling and query time. pipeDetectGapMs is the interval from the final absent reading to the first present one. A process snapshot can precede its reported timestamp by the time taken to enumerate it. Pipe presence is queried with WaitNamedPipe. Window detection looks for the BoltFetch WPF main-window title, including hidden HWNDs. windowNote explains absent observations.'
+            $latePolls = @($rows | Where-Object { $_.pipePollMaxMs -gt 5 }).Count
+            $lateDetections = @($rows | Where-Object { $_.pipeDetectGapMs -gt 5 }).Count
+            if ($latePolls) { "Pipe sampling exceeded 5 ms in $latePolls trial(s), including $lateDetections at first detection." }
+            'On native-cold, Pipe to reply includes the wait for a NativeHost retry (250 ms delay between attempts), connection, dispatch and response. Deltas are calculated per trial before aggregation. Close observations can appear out of order.'
+            ''
+        }
         if (-not $DryRun) {
-            '## Startup proxies and differences'
-            ''
-            'Desktop --minimized against the running instance exits before pipe delivery. NativeHost with empty stdin exits before delivery. Their lifetimes approximate process/runtime overhead. Differences below are signed differences of medians, with overlapping stages and exit/dispatch overhead. They do not pinpoint when the pipe connects or isolate UI processing.'
-            ''
-            '| Comparison | Difference (ms) |'
-            '| --- | ---: |'
-            foreach ($comparison in @(
+            $comparisonRows = foreach ($comparison in @(
                 @{ Label = 'Desktop warm exit minus desktop no-pipe exit'; A = 'desktop-warm'; B = 'desktop-no-pipe'; Metric = 'exitMs' }
                 @{ Label = 'Desktop warm first request minus desktop no-pipe exit'; A = 'desktop-warm'; B = 'desktop-no-pipe'; Metric = 'requestMs'; Baseline = 'exitMs' }
                 @{ Label = 'NativeHost first request minus NativeHost EOF exit'; A = 'native-warm'; B = 'native-eof'; Metric = 'requestMs'; Baseline = 'exitMs' }
@@ -343,6 +414,7 @@ function Write-AddPathResult {
                 @{ Label = 'NativeHost first request minus CLI first request'; A = 'native-warm'; B = 'cli'; Metric = 'requestMs' }
                 @{ Label = 'Desktop warm exit minus MDM second-process exit'; A = 'desktop-warm'; B = 'mdm'; Metric = 'exitMs' }
             )) {
+                if ($comparison.A -notin $pathOrder -or $comparison.B -notin $pathOrder) { continue }
                 $baselineMetric = $comparison.Metric
                 if ($comparison.Baseline) { $baselineMetric = $comparison.Baseline }
                 $a = @($rows | Where-Object { $_.path -eq $comparison.A -and $_.status -eq 'ok' -and -not $_.warmup } |
@@ -353,7 +425,16 @@ function Write-AddPathResult {
                 if ($a.Count -and $b.Count) { $difference = '{0:F2}' -f ((Get-Median $a) - (Get-Median $b)) }
                 '| {0} | {1} |' -f $comparison.Label, $difference
             }
-            ''
+            if ($comparisonRows) {
+                '## Startup proxies and differences'
+                ''
+                'Desktop --minimized against the running instance exits before pipe delivery. NativeHost with empty stdin exits before delivery. Their lifetimes approximate process/runtime overhead. Differences below are signed differences of medians, with overlapping stages and exit/dispatch overhead.'
+                ''
+                '| Comparison | Difference (ms) |'
+                '| --- | ---: |'
+                $comparisonRows
+                ''
+            }
         }
         '## Cleanup'
         ''
@@ -372,10 +453,20 @@ function Write-AddPathResult {
     Write-Host "`nSonuc: $outDir"
 }
 
-$pathOrder = @('desktop-no-pipe','desktop-warm','native-eof','native-warm','desktop-cold','cli')
-if ($script:Paths.MdmAppExe) { $pathOrder += 'mdm' }
-elseif (-not $DryRun) { $notes.Add('MDM bulunamadi. Ozel kurulum yolu icin -MdmDir kullanin.') }
+$pathOrder = @('desktop-no-pipe','desktop-warm','native-eof','native-warm','desktop-cold','native-cold','cli','mdm')
 if ($DryRun) { $pathOrder = @('cli','native-eof','dry-native-frame') }
+if ($PSBoundParameters.ContainsKey('SelectedPaths')) {
+    $requested = @($SelectedPaths -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Select-Object -Unique)
+    $invalid = @($requested | Where-Object { $_ -notin $pathOrder })
+    if (-not $requested.Count -or $invalid.Count) {
+        throw "Gecersiz -Paths listesi. Desteklenen yollar: $($pathOrder -join ', ')."
+    }
+    $pathOrder = $requested
+} elseif (-not $DryRun -and -not $script:Paths.MdmAppExe) {
+    $pathOrder = @($pathOrder | Where-Object { $_ -ne 'mdm' })
+    $notes.Add('MDM bulunamadi. Ozel kurulum yolu icin -MdmDir kullanin.')
+}
+$needsDesktop = @($pathOrder | Where-Object { $_ -in $desktopResidentPaths -or $_ -in $coldPaths }).Count -gt 0
 $runPath = 'Software\Microsoft\Windows\CurrentVersion\Run'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $session = (Get-Process -Id $PID).SessionId
@@ -383,8 +474,18 @@ $desktopPipe = "\\.\pipe\BoltFetch.Desktop.$sid.$session"
 $null = [IO.Directory]::CreateDirectory($outDir)
 
 try {
-    $required = @($script:Paths.Cli, $script:Paths.Native)
-    if (-not $DryRun) { $required += $script:Paths.Desktop }
+    $required = @(
+        if ($needsDesktop) { $script:Paths.Desktop }
+        if (@($pathOrder | Where-Object { $_ -in $nativePaths }).Count) { $script:Paths.Native }
+        if ('cli' -in $pathOrder) { $script:Paths.Cli }
+        if ('mdm' -in $pathOrder) {
+            if (-not $script:Paths.MdmAppExe) { throw 'MDM exe bulunamadi (-MdmDir).' }
+            $script:Paths.MdmAppExe
+        }
+    )
+    if ('native-cold' -in $pathOrder -and -not (Test-Path -LiteralPath $script:Paths.Native -PathType Leaf)) {
+        throw "native-cold icin BoltFetch.NativeHost.exe, BoltFetch.exe ile ayni DesktopDir klasorunde bulunmali: $DesktopDir"
+    }
     foreach ($exe in $required) {
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Yayinlanmis exe bulunamadi: $exe" }
     }
@@ -395,22 +496,24 @@ try {
         $lease = New-Object Threading.Mutex($false, "Local\BoltFetch.MeasureAddPath.$sid")
         try { $held = $lease.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
         if (-not $held) { throw 'Baska bir Faz 17d olcumu calisiyor.' }
-        if ((Test-DesktopRunning) -or (Get-DesktopProcesses).Count) { throw 'Once BoltFetch masaustunu kapatin.' }
+        if ($needsDesktop -and ((Test-DesktopRunning) -or @(Get-AddPathDesktopProcesses).Count)) { throw 'Once BoltFetch masaustunu kapatin.' }
         $runBefore = Get-RegistrySnapshot -Path $runPath -OnlyName BoltFetch
         $nativeBefore = ConvertTo-AddPathSnapshot @(Get-NativeRegistration)
         $runBefore | Export-Clixml -LiteralPath (Join-Path $script:TempRoot 'desktop-run-before.clixml')
-        Enter-AddPathProfile -DataDir (Get-DesktopDataDir) -Name Desktop
+        if ($needsDesktop) { Enter-AddPathProfile -DataDir (Get-DesktopDataDir) -Name Desktop }
     }
 
+    $coldRoundSeen = $false
     foreach ($path in $pathOrder) {
         $dir = Join-Path $script:TempRoot $path
         $null = [IO.Directory]::CreateDirectory($dir)
         $resident = $null
-        $desktopResident = $path -in @('desktop-no-pipe','desktop-warm','native-warm')
+        $desktopResident = $path -in $desktopResidentPaths
+        $cold = $path -in $coldPaths
         Write-Host "Olcum: $path"
         try {
-            if ($desktopResident -or $path -eq 'desktop-cold') {
-                if ((Test-DesktopRunning) -or (Get-DesktopProcesses).Count) { throw 'Masaustu halen calisiyor.' }
+            if ($desktopResident -or $cold) {
+                if ((Test-DesktopRunning) -or @(Get-AddPathDesktopProcesses).Count) { throw 'Masaustu halen calisiyor.' }
                 Write-DesktopSettings -Conns 8 -DownloadDir $dir
                 $settingsPath = Join-Path (Get-DesktopDataDir) 'settings.json'
                 $settings = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
@@ -431,8 +534,10 @@ try {
             $consecutiveFailures = 0
             for ($round = 1; $round -le $total; $round++) {
                 if ($resident -and $resident.HasExited) { throw 'Yerlesik uygulama erken cikti.' }
-                if ($path -eq 'desktop-cold') {
-                    if ((Test-DesktopRunning) -or (Get-DesktopProcesses).Count) { throw 'Soguk tur oncesi masaustu kapali degil.' }
+                if ($cold) {
+                    if ($coldRoundSeen) { Start-Sleep -Seconds 1 }
+                    $coldRoundSeen = $true
+                    if ((Test-DesktopRunning) -or @(Get-AddPathDesktopProcesses).Count) { throw 'Soguk tur oncesi masaustu kapali degil.' }
                     foreach ($name in @('queue.json', 'queue.json.tmp')) {
                         $queue = Join-Path (Get-DesktopDataDir) $name
                         if (Test-Path -LiteralPath $queue) { Remove-Item -LiteralPath $queue -Force }
@@ -465,7 +570,7 @@ finally {
         if ($server) { $server.Dispose() }
         foreach ($state in $stages) {
             try {
-                if ($state.Active -and $state.Name -eq 'Desktop' -and ((Test-DesktopRunning) -or (Get-DesktopProcesses).Count)) {
+                if ($state.Active -and $state.Name -eq 'Desktop' -and ((Test-DesktopRunning) -or @(Get-AddPathDesktopProcesses).Count)) {
                     throw "Masaustu calisiyor. Profil yedegi: $($state.Backup)"
                 }
                 if ($state.Active -and $state.Name -eq 'MDM' -and (Get-MdmAppProcesses).Count) {

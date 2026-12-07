@@ -1,12 +1,15 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 
 internal static class AddPathClock
 {
@@ -138,6 +141,199 @@ public sealed class AddPathServer : IDisposable
         listener.Stop();
         worker.Join(2500);
     }
+}
+
+public sealed class AddPathColdProbe : IDisposable
+{
+    private const int PipePollIntervalMs = 1;
+    private const int DesktopPollIntervalMs = 2;
+    private const int FileNotFound = 2;
+    private const int PipeBusy = 231;
+    private const int WaitTimeout = 121;
+    private const uint HighResolutionTimer = 0x00000002;
+    private const uint TimerModifyAndSynchronize = 0x00100002;
+
+    private readonly string desktopExe;
+    private readonly string pipeName;
+    private readonly int sessionId;
+    private readonly Thread pipeWorker;
+    private readonly Thread desktopWorker;
+    private readonly CountdownEvent ready = new CountdownEvent(2);
+    private long lastProcPoll;
+    private long lastPipePoll;
+    private string error;
+    private volatile bool stopping;
+
+    // Read the observations after Dispose joins the worker.
+    public int DesktopPid { get; private set; }
+    public long ProcTick { get; private set; }
+    public long PipeTick { get; private set; }
+    public long WindowTick { get; private set; }
+    public long ProcPollMaxTicks { get; private set; }
+    public long PipePollMaxTicks { get; private set; }
+    public long PipeDetectionGapTicks { get; private set; }
+    public string Error { get { return error; } }
+
+    public AddPathColdProbe(string desktopExe, string pipeName, int sessionId)
+    {
+        this.desktopExe = desktopExe;
+        this.pipeName = pipeName;
+        this.sessionId = sessionId;
+        // Keep process enumeration and window lookup off the pipe polling thread.
+        pipeWorker = StartProbe("pipe", PipePollIntervalMs, SamplePipe, () => PipeTick != 0, () => PipeTick != 0);
+        desktopWorker = StartProbe("desktop", DesktopPollIntervalMs, SampleDesktop, () => ProcTick != 0, () => WindowTick != 0);
+        ready.Wait();
+        if (error == null) return;
+        Dispose();
+        throw new InvalidOperationException(error);
+    }
+
+    private Thread StartProbe(string name, int intervalMs, Action sample, Func<bool> observed, Func<bool> complete)
+    {
+        var worker = new Thread(() =>
+        {
+            bool signalled = false;
+            try
+            {
+                using (var timer = CreateWaitableTimerEx(IntPtr.Zero, null, HighResolutionTimer, TimerModifyAndSynchronize))
+                {
+                    if (timer.IsInvalid)
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not create the cold probe timer.");
+                    WaitForPoll(timer, intervalMs);
+                    sample();
+                    if (observed())
+                        throw new InvalidOperationException("Already present before the cold trial.");
+                    signalled = true;
+                    ready.Signal();
+                    while (!stopping && !complete())
+                    {
+                        WaitForPoll(timer, intervalMs);
+                        if (!stopping) sample();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Interlocked.CompareExchange(ref error, name + ": " + ex.Message, null);
+            }
+            finally
+            {
+                if (!signalled) ready.Signal();
+            }
+        }) { IsBackground = true, Name = "AddPath cold " + name };
+        worker.Start();
+        return worker;
+    }
+
+    private static void WaitForPoll(SafeWaitHandle timer, int intervalMs)
+    {
+        long dueTime = -intervalMs * 10000L; // Relative time in 100 ns units.
+        if (!SetWaitableTimer(timer, ref dueTime, 0, IntPtr.Zero, IntPtr.Zero, false)
+            || WaitForSingleObject(timer, 1000) != 0)
+            throw new InvalidOperationException("Cold probe timer did not fire.");
+    }
+
+    private void SamplePipe()
+    {
+        // WaitNamedPipe does not connect. A busy pipe still counts as present.
+        bool listening = WaitNamedPipe(pipeName, 1);
+        int probeError = listening ? 0 : Marshal.GetLastWin32Error();
+        long tick = Stopwatch.GetTimestamp();
+        long gap = lastPipePoll == 0 ? 0 : tick - lastPipePoll;
+        PipePollMaxTicks = Math.Max(PipePollMaxTicks, gap);
+        if (listening || probeError == WaitTimeout || probeError == PipeBusy)
+        {
+            PipeDetectionGapTicks = gap;
+            PipeTick = tick;
+        }
+        else if (probeError != FileNotFound) throw new Win32Exception(probeError, "Could not probe " + pipeName);
+        lastPipePoll = tick;
+    }
+
+    private void SampleDesktop()
+    {
+        if (ProcTick == 0)
+        {
+            Process[] candidates = Process.GetProcessesByName("BoltFetch");
+            long tick = Stopwatch.GetTimestamp();
+            if (lastProcPoll != 0) ProcPollMaxTicks = Math.Max(ProcPollMaxTicks, tick - lastProcPoll);
+            lastProcPoll = tick;
+            try
+            {
+                foreach (Process candidate in candidates)
+                {
+                    try
+                    {
+                        if (candidate.SessionId != sessionId) continue;
+                        ProcessModule module = candidate.MainModule;
+                        if (module == null || !String.Equals(module.FileName, desktopExe, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        DesktopPid = candidate.Id;
+                        ProcTick = tick;
+                        break;
+                    }
+                    catch (InvalidOperationException) { } // Process exited during enumeration.
+                    catch (Win32Exception) { } // Exited or inaccessible process.
+                }
+            }
+            finally
+            {
+                foreach (Process candidate in candidates) candidate.Dispose();
+            }
+        }
+
+        if (DesktopPid != 0 && WindowTick == 0)
+        {
+            var text = new StringBuilder(128);
+            EnumWindows(delegate (IntPtr hwnd, IntPtr unused)
+            {
+                uint pid;
+                GetWindowThreadProcessId(hwnd, out pid);
+                if (pid != DesktopPid) return true;
+                GetWindowText(hwnd, text, text.Capacity);
+                if (!String.Equals(text.ToString(), "BoltFetch", StringComparison.Ordinal)) return true;
+                GetClassName(hwnd, text, text.Capacity);
+                if (!text.ToString().StartsWith("HwndWrapper", StringComparison.Ordinal)) return true;
+                WindowTick = Stopwatch.GetTimestamp();
+                return false;
+            }, IntPtr.Zero);
+        }
+    }
+
+    public void Dispose()
+    {
+        stopping = true;
+        pipeWorker.Join();
+        desktopWorker.Join();
+        ready.Dispose();
+    }
+
+    private delegate bool EnumWindowCallback(IntPtr hwnd, IntPtr parameter);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool WaitNamedPipe(string name, uint timeout);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeWaitHandle CreateWaitableTimerEx(IntPtr attributes, string name, uint flags, uint access);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool SetWaitableTimer(SafeWaitHandle handle, ref long dueTime, int period,
+        IntPtr callback, IntPtr argument, bool resume);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint WaitForSingleObject(SafeWaitHandle handle, uint timeout);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowCallback callback, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int capacity);
 }
 
 public sealed class AddPathProcess
