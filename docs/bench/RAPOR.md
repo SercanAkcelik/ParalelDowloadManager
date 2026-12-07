@@ -262,3 +262,36 @@ Bu bölümden **hüküm çıkarılmadı**. Sonuçlar yalnız kayıt amaçlı.
 - **Masaüstü `tiny`** 0,35 sn: `--add` yardımcı sürecinin açılışı (bkz. Faz dışı not, PLAN).
 - **Başarı:** 70 istemci×senaryodan 68'i 5/5; IDM `big1g` ve `signed`'da 4/5 (IDM'in beklenmeyen boş diyalog penceresi, bench turu başarısız saydı).
 - **Temizlik doğrulaması:** BoltFetch verisi, MDM, Run anahtarı ve süreçler birebir aynı. IDM kayıt defterinde 2 değer ve `%APPDATA%\IDM`'de 2 dosya (`defextmap.dat`, `urlexclist.dat`, boyut aynı) farklı: ikisi de bench IDM'i `/onboot` ile yeniden başlattığı 03:48'de yazılmış; IDM bu koşuya tarayıcıdan `-Embedding` olarak açık girmişti ve temiz açılışta kendi dosyalarını yeniden yazdı. İçerik kanıtı yok (yedek, geri yükleme doğrulandıktan sonra silindi).
+
+## Ek: Faz 17 sonrası (2026-12-08)
+
+**Koşu:** `results/final17e-20261208-015815` — 5 istemci aynı koşuda, `default`, 1 ısınma + 5 tur, loopback (Faz 15 ekiyle aynı protokol). Değer: uçtan uca medyan (sn). "Önce" = Faz 15 eki (`final15e-20261207-030046`), farklı oturum.
+
+**Faz 17'de değişenler:** 17a 429'da sınır gözlenen kapasiteye (akan + başlık bekleyen) iner; 17b kapasite sinyalinde worker parçayı havuza bırakır; 17d2 soğuk açılışta ilk istek öne çekildi (NativeHost hemen başlatır, pencere gösterilmeden motor başlar, ReadyToRun); 17c yavaş bağlantının kalanını hızlı bağlantı devralır (bölme noktası kurbanın ofseti + küçük pay), gövde ortası kopmada ilk yeniden deneme beklemesiz.
+
+### Sonuçlar ve sıralama (sn, medyan)
+| senaryo | CLI (önce → sonra) | Masaüstü (önce → sonra) | IDM | MDM CLI | MDM uyg. | en hızlı | CLI / Masaüstü sırası |
+|---|---|---|---|---|---|---|---|
+| perconn2m | 6,64 → **6,68** | 6,90 → **6,77** | 7,65 | 6,66 | 6,63 | MDM uyg. | 3 / 4 |
+| lat150 | 3,68 → **3,67** | 3,94 → **3,80** | 5,00 | 4,05 | 3,97 | CLI | 1 / 2 |
+| signed | 6,68 → **6,64** | 6,89 → **6,73** | 7,69 | 6,66 | 10,51 | CLI | 1 / 3 |
+| fast32 | 6,89 → **6,93** | 7,08 → **6,94** | 8,51 | 6,98 | 10,80 | CLI | 1 / 2 |
+| gofile5 | 9,26 → **8,59** | 9,51 → **8,71** | 9,09 | 8,85 | 8,62 | CLI | 1 / 3 |
+| line100 | 8,49 → **8,49** | 8,71 → **8,57** | 8,82 | 8,52 | 8,48 | MDM uyg. | 2 / 4 |
+| big1g | 2,51 → **2,53** | 2,81 → **1,78** | 5,63 | 1,97 | 2,08 | Masaüstü | 4 / 1 |
+| slow1of3 | 0,87 → **0,22** | 1,12 → **0,30** | 3,32 | 0,28 | 0,24 | CLI | 1 / 4 |
+| max2 | 0,51 → **0,24** | 0,80 → **0,37** | 0,56 | 0,26 | 0,23 | MDM uyg. | 2 / 4 |
+| max5reject | 0,39 → **0,28** | 0,57 → **0,37** | 0,61 | 0,23 | 0,19 | MDM uyg. | 3 / 4 |
+| drop2m | 0,31 → **0,17** | 0,52 → **0,26** | 0,61 | 0,18 | 0,17 | CLI = MDM uyg. | 1 / 4 |
+| tiny | 0,07 → **0,09** | 0,35 → **0,23** | 0,35 | 0,11 | 0,06 | MDM uyg. | 2 / 4 |
+| norange | 26,29 → **26,29** | 26,53 → **26,39** | 26,53 | 26,28 | 26,26 | MDM uyg. | 3 / 4 |
+| pause | 7,66 → **7,79** | — | — | 7,94 | — | CLI | 1/2 |
+
+### Özet
+- **IDM** her senaryoda iki BoltFetch istemcisinin de gerisinde (en büyük farklar: slow1of3 3,32 vs 0,22; big1g 5,63 vs 1,78–2,53; lat150 5,00 vs 3,67).
+- **MDM'e karşı:** CLI 7 senaryoda birinci (lat150, signed, fast32, gofile5, slow1of3, drop2m=, pause). Faz 15'te MDM'in önde olduğu slow1of3, max2, drop2m kapandı (CLI 0,22 / 0,24 / 0,17 vs MDM 0,24–0,28 / 0,23–0,26 / 0,17–0,18).
+- **Hâlâ geride:** `max5reject` (CLI 0,28, masaüstü 0,37 vs MDM uyg. 0,19 — sunucunun 5 üstü bağlantıyı reddetmesine uyum), `tiny` (CLI 0,09 vs MDM uyg. 0,06; işlem açılışı). `perconn2m`, `line100`, `norange` farkları ≤ %1 (gürültü düzeyi).
+- **Masaüstü** kısa senaryolarda CLI'dan ~0,08–0,13 sn geride (slow1of3 0,30, max2 0,37, drop2m 0,26, tiny 0,23): `--add` devri + uygulama içi akış sabit gecikmesi. Uzun senaryolarda CLI ile aynı; big1g'de birinci (disk gürültüsü ±%40).
+- **17c fazla aktarım:** slow1of3 CLI 1,03, masaüstü 1,00; drop2m CLI 1,01 → hedef ≤ 1,25 **tuttu** (MDM 1,08–1,17).
+- **Başarı:** 67 istemci×senaryonun 64'ü 5/5; IDM perconn2m, norange, max5reject'te 4/5 (IDM'in beklenmeyen boş diyalog penceresi). BoltFetch ve MDM tümü 5/5.
+- **Temizlik doğrulaması:** BoltFetch verisi, MDM, Run anahtarı, süreçler, IDM indirme verisi aynı. IDM kayıt defterinde 3 değer (`radxcnt`, `Status`, varsayılan sayaç) ve `%APPDATA%\IDM`'de `defextmap.dat`/`urlexclist.dat` farklı — Faz 15 ekindekiyle aynı desen: IDM'in `/onboot` yeniden açılışında kendi sayaç/listelerini yeniden yazması.

@@ -327,7 +327,7 @@ Kullanıcı isteği (2026-12-07). IDM/MDM'deki iki davranış. Kod kopyalanmaz; 
   - Ayar kalıcılığı test edilir.
   - Masaüstünde Ekle penceresi önerilen klasörü gösterir.
 
-## Faz 17 — Kalan motor farkları (analiz: `docs/bench/ANALIZ-FAZ15-SONRASI.md`)
+## Faz 17 — Kalan motor farkları (analiz: `docs/bench/ANALIZ-FAZ15-SONRASI.md`) — ✅ Tamamlandı (2026-12-08)
 
 Sıra trace + Codex + danışman görüşüyle uzlaştırıldı. Her adım eşleştirilmiş 1+5 tur; tolerans ≥1 sn %5, <1 sn max(50 ms, %15); gerileme matrisi perconn2m, signed, fast32, big1g, lat150, tiny, max5reject, drop2m.
 
@@ -348,7 +348,8 @@ Sıra trace + Codex + danışman görüşüyle uzlaştırıldı. Her adım eşle
 - Boşta worker varken yavaş parçanın kalanını hızlı bağlantıya devret/yarıştır; kopmada ilk yeniden deneme beklemesiz. **Kabul:** slow1of3 CLI ≤ 0,4 sn, drop2m ≤ 0,25 sn, fazla aktarım ≤ 1,25.
 - **Sonuç — ✅:** Sonnet, 2 revize (1: Codex — devralma kanıtı ≥ 2 örnek + duraklamasız hız, boşta 25 ms yoklama yalnız karar değişebilecekken, `drop_fast` seri başına bir kez ve stall/Retry-After hariç, deterministik testler; 2: Opus ölçümü — kanıt ve pay alt sınırı 16 → 4 KiB, pay = hız × 30 ms). Devralma eşiği kurban/ref ≤ 0,25, ölçüm penceresi 50 ms; yarıştırma gerekmedi. 767/767 test (rev1 sonrası tam koşuda 17a `Immediate_rate_limits_…` bir kez düştü, tek başına 5/5 geçti; yük altı dalgalanma). Eşleştirilmiş (baseline-16, 5 tur, `results/17c-key2-*`): slow1of3 0,92 → **0,25**, drop2m 0,36 → **0,22**, fazla aktarım 1,00. Gerileme (`results/17c-reg-*`): perconn2m/signed/fast32/lat150/tiny aynı, big1g 1,78 vs 1,70 (p=1,0, IQR 0,55; gürültü), max5reject 0,31, max2 0,30, gofile5 8,70; eşit hızlı senaryolarda `tail`/`takeover` = 0.
 
-### 17e — Tam matris yeniden ölçüm + RAPOR güncellemesi
+### 17e — Tam matris yeniden ölçüm + RAPOR güncellemesi — ✅
+- `results/final17e-20261208-015815` (5 istemci, default, 1+5), RAPOR.md "Ek: Faz 17 sonrası". IDM her senaryoda geride. CLI 7 senaryoda birinci; slow1of3 0,22, max2 0,24, drop2m 0,17 ile MDM yakalandı. Hâlâ geride: max5reject (CLI 0,28 / masaüstü 0,37 vs MDM uyg. 0,19), tiny (0,09 vs 0,06), masaüstü kısa senaryolarda CLI'dan ~0,1 sn geride (`--add` devri). 17c fazla aktarım 1,00–1,03 (≤ 1,25 ✓). Temizlik: yalnız IDM'in kendi sayaç/liste dosyaları farklı (Faz 15 ekiyle aynı desen). Push yapılmadı.
 
 ## Açık konular / notlar
 - Spectre.Console'un trim/AOT uyarıları Faz 6'da kontrol edilecek; sorun çıkarsa yalnız CLI projesinde bastırma veya sade renderer'a düşüş.
