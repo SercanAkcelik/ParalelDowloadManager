@@ -165,3 +165,12 @@ Aynı ham veriler üzerinden GPT'ye de bir rapor hazırlatıldı. GPT'nin iddial
 - **"Açık ara" yerine ölçülebilir başarı ölçütü.** 5. bölümün sonundaki hedef cümlesi buna göre değiştirildi.
 
 **İkinci tur — alınmayan:** Yok. Bu turdaki bütün maddeler ham veriyle ya da kodla doğrulandı.
+
+
+## Faz 15d karar tablosu (2026-12-07)
+| seçenek | kanıt | karar |
+|---|---|---|
+| Masaüstü varsayılanı 4 kalsın | Faz 14: 6 senaryoda CLI'nin ~2 katı; IDM'in gerisinde | reddedildi |
+| Varsayılan 8 (host bütçesi 8 iken) | Faz 15e: perconn2m/signed/fast32 ~7 sn, lat150 3,9 sn — IDM'in önünde; `max2` 0,51 → 0,80 geriledi | **kabul** (`a013d13`); eski varsayılan 4 bir kez 8'e taşınır |
+| Aynı sunucuya ikinci indirme | 8 + bütçe 8 ile ikinci indirme hiç başlayamıyordu | **adil paylaşım** (`aeb4993`): budget/(n+1), fazla worker kalan aralığını geri verir; birim testleri (ikinci ≤ 1 sn başlar, 4+4, biri bitince 8, SHA, journal) |
+| Bench ile iki-indirme ölçümü | düzenek tek indirme ölçüyor | yapılmadı; davranış birim testleriyle doğrulandı |

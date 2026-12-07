@@ -208,3 +208,57 @@ Bu bölümden **hüküm çıkarılmadı**. Sonuçlar yalnız kayıt amaçlı.
 - **Ortam yükü:** makinede ölçüm dışı yük vardı (bkz. "Ortam yükü").
 - **Kapsam:** MDM uygulaması yalnız `default`'ta ölçüldü. `pause` senaryosu yalnız CLI'lerle koşuldu.
 - **Temizlik:** her koşudan sonra IDM kayıt defteri ve kuyruğu, `%APPDATA%\IDM`, MDM verisi, BoltFetch `%LOCALAPPDATA%` ve Run anahtarı test öncesiyle **aynı** çıktı (`cleanup-verify.txt`). Ayrıca elle alınan yedekle `CstmHdrs` ve dat dosyaları doğrulandı.
+
+
+---
+
+## Ek: Faz 15 sonrası (2026-12-07)
+
+**Koşu:** `results/final15e-20261207-030046` — BoltFetch CLI, BoltFetch masaüstü, IDM, MDM CLI, MDM uygulaması aynı koşuda; `default` (herkes kendi varsayılanı; masaüstü artık **8** bağlantı), 1 ısınma + 5 tur, loopback, internet yok (Hetzner bu sırada IP'yi 429 ile kısıtlıyordu; bkz. `FAZ15C.md`). Değer: uçtan uca medyan (sn). "Önce" sütunu Faz 14 (`results/full-20261206-115126`, IDM için `results/idm-20261206-165054`) — farklı oturum, yaklaşık karşılaştırma.
+
+**Faz 15'te değişenler:** 15a `--trace` teşhis kaydı; 15b dinamik bölmede kuyruk kuralı (yavaş bağlantının kalan parçası 64 KiB'a kadar bölünür); 15c başlık öncesi tekrarlanan kapanışta sınır gözlenen kapasiteye iner; 15d masaüstü varsayılan 4 → 8 + aynı sunucuda adil paylaşım.
+
+### Önce → sonra (sn, medyan)
+| senaryo | CLI | Masaüstü | IDM | MDM CLI | MDM uyg. |
+|---|---|---|---|---|---|
+| perconn2m | 6,67 → **6,64** | 13,45 → **6,90** | 7,78 → **7,77** | 6,64 → **6,64** | 6,62 → **6,62** |
+| lat150 | 3,66 → **3,68** | 7,21 → **3,94** | 4,86 → **5,01** | 4,00 → **3,98** | 3,93 → **3,97** |
+| signed | 6,71 → **6,68** | 13,90 → **6,89** | 7,81 → **7,80** | 6,78 → **6,63** | 6,71 → **6,60** |
+| fast32 | 6,90 → **6,89** | 13,83 → **7,08** | 8,10 → **8,33** | 6,87 → **6,88** | 10,77 → **10,78** |
+| gofile5 | 9,25 → **9,26** | 10,84 → **9,51** | 9,07 → **9,06** | 8,86 → **8,94** | 8,79 → **8,61** |
+| line100 | 8,57 → **8,49** | 9,15 → **8,71** | 8,77 → **8,84** | 8,60 → **8,55** | 8,56 → **8,48** |
+| big1g | 1,55 → **2,51** | 1,22 → **2,81** | 5,14 → **4,69** | 1,26 → **2,74** | 1,26 → **3,17** |
+| slow1of3 | 8,29 → **0,87** | 8,59 → **1,12** | 3,63 → **3,87** | 0,26 → **0,24** | 0,22 → **0,23** |
+| max2 | 0,84 → **0,51** | 0,51 → **0,80** | 0,54 → **0,51** | 0,32 → **0,23** | 0,23 → **0,17** |
+| max5reject | 0,65 → **0,39** | 1,13 → **0,57** | 0,55 → **0,61** | 0,57 → **0,23** | 0,52 → **0,22** |
+| drop2m | 0,28 → **0,31** | 0,54 → **0,52** | 0,54 → **0,58** | 0,18 → **0,20** | 0,15 → **0,18** |
+| tiny | 0,08 → **0,07** | 0,38 → **0,35** | 0,31 → **0,36** | 0,09 → **0,11** | 0,06 → **0,08** |
+| norange | 26,29 → **26,29** | 26,58 → **26,53** | 26,44 → **26,48** | 26,30 → **26,31** | 26,27 → **26,22** |
+| pause | 7,87 → **7,66** | — | — | 8,00 → **7,86** | — |
+
+### Sıralama (Faz 15 sonrası, 5 istemci)
+| senaryo | en hızlı (sn) | CLI sırası | Masaüstü sırası |
+|---|---|---|---|
+| perconn2m | MDM uyg. (6,62) | 3/5 | 4/5 |
+| lat150 | CLI (3,68) | 1/5 | 2/5 |
+| signed | MDM uyg. (6,60) | 3/5 | 4/5 |
+| fast32 | MDM CLI (6,88) | 2/5 | 3/5 |
+| gofile5 | MDM uyg. (8,61) | 4/5 | 5/5 |
+| line100 | MDM uyg. (8,48) | 2/5 | 4/5 |
+| big1g | CLI (2,51) | 1/5 | 3/5 |
+| slow1of3 | MDM uyg. (0,23) | 3/5 | 4/5 |
+| max2 | MDM uyg. (0,17) | 3/5 | 5/5 |
+| max5reject | MDM uyg. (0,22) | 3/5 | 4/5 |
+| drop2m | MDM uyg. (0,18) | 3/5 | 4/5 |
+| tiny | CLI (0,07) | 1/5 | 4/5 |
+| norange | MDM uyg. (26,22) | 2/5 | 5/5 |
+| pause | CLI (7,66) | 1/2 | —/2 |
+
+### Özet
+- **Masaüstü** en büyük kazancı aldı: `perconn2m` 13,45 → 6,90, `signed` 13,90 → 6,89, `fast32` 13,83 → 7,08, `lat150` 7,21 → 3,94, `max5reject` 1,13 → 0,57, `slow1of3` 8,59 → 1,12 sn. Artık bu senaryoların hepsinde **IDM'den hızlı** (IDM 7,77 / 7,80 / 8,33 / 5,01 / 0,61 / 3,87).
+- **CLI:** `slow1of3` 8,29 → 0,87 (IDM'in ~4,5× önünde), `max2` 0,84 → 0,51, `max5reject` 0,65 → 0,39. Diğerleri aynı.
+- **MDM hâlâ önde:** `slow1of3` (0,23), `max2` (0,17–0,23), `max5reject` (0,22), `drop2m` (0,18–0,20). Kalan fark: yavaş parçayı ikinci bağlantıyla yarıştırma (15b adım 4, uygulanmadı) ve parça başına ayrı istek (15c istek hedefi tutmadı).
+- **Gerileme:** masaüstü `max2` 0,51 → 0,80 (4 yerine 8 bağlantı açınca daha çok ret; 15c sınırı düşürse de 4'te başlamak daha ucuzdu). `big1g` tüm istemcilerde yavaşladı (MDM de 1,26 → 2,74): disk durumu; A/A ile ±%40 gürültü (Faz 15a/15b).
+- **Masaüstü `tiny`** 0,35 sn: `--add` yardımcı sürecinin açılışı (bkz. Faz dışı not, PLAN).
+- **Başarı:** 70 istemci×senaryodan 68'i 5/5; IDM `big1g` ve `signed`'da 4/5 (IDM'in beklenmeyen boş diyalog penceresi, bench turu başarısız saydı).
+- **Temizlik doğrulaması:** BoltFetch verisi, MDM, Run anahtarı ve süreçler birebir aynı. IDM kayıt defterinde 2 değer ve `%APPDATA%\IDM`'de 2 dosya (`defextmap.dat`, `urlexclist.dat`, boyut aynı) farklı: ikisi de bench IDM'i `/onboot` ile yeniden başlattığı 03:48'de yazılmış; IDM bu koşuya tarayıcıdan `-Embedding` olarak açık girmişti ve temiz açılışta kendi dosyalarını yeniden yazdı. İçerik kanıtı yok (yedek, geri yükleme doğrulandıktan sonra silindi).

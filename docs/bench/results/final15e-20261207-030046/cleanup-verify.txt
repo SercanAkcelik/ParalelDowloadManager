@@ -1,0 +1,18 @@
+﻿Temizlik dogrulamasi: FARK VAR Zaman: 2026-12-07T03:48:17 
+bf-data	AYNI	3 satir
+idm-reg	FARKLI	4 satir farki
+  sonra c419cec0527e
+  sonra 7b5ae8b62d3e
+  once 4445b6c83842
+  once 263d6b44ab78
+idm-appdata	FARKLI	4 satir farki
+  sonra 7712256e3f92
+  sonra 631dd71e0a3f
+  once 53198c85d15f
+  once 05bd74fb650e
+idm-dwnldata	AYNI	11 satir
+run-key	AYNI	10 satir
+mdm-data	AYNI	1 satir
+mdm-reg	AYNI	1 satir
+procs	AYNI	5 satir
+tmp-bench-icerik	AYNI	0 satir

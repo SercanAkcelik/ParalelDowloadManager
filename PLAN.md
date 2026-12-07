@@ -207,7 +207,7 @@ Kararlar (2026-12-06, Opus):
 
 ---
 
-## Faz 15 — Motor: yavaş bağlantı kuyruğu ve bağlantı sınırı (planlandı)
+## Faz 15 — Motor: yavaş bağlantı kuyruğu ve bağlantı sınırı ✅ (15c kısmen)
 Dayanak: `docs/bench/DEGERLENDIRME.md`. Plan, Opus taslağı (`docs/bench/FAZ15-TASLAK.md`) ve Codex incelemesiyle birlikte hazırlandı.
 
 **Başarı ölçütü:** MDM CLI'ye karşı belirgin geride kalınan `slow1of3` ve `max2`'de farkı azaltmak; IDM'e karşı kazanımları korumak.
@@ -280,13 +280,13 @@ Kademeli ilerlenir; bir adım hedefi tutturursa sonrakine geçilmez.
   - `drop2m`, `max5reject` ve `gofile5`'te gerileme yok.
   - Hetzner `-c 8` 429 sorunu ayrı bir el denemesiyle kontrol edilir.
 
-### 15d — Masaüstü varsayılanı (motor adımlarından sonra)
+### 15d — Masaüstü varsayılanı (motor adımlarından sonra) ✅ (A `a013d13`, B `aeb4993`, bench `a55fab4`; karar tablosu `DEGERLENDIRME.md`)
 - 4 ve 8 bağlantı aynı oturumda dönüşümlü koşulur.
 - İkinci indirme, birincisi başladıktan sonra aynı sunucuya eklenir. Raporlanır: ikincinin ilk bayta kadar bekleme süresi, iki işin toplam bitiş süresi ve 429 sayısı.
 - 8'e geçmek ile host bütçesinde adil paylaşım iki **ayrı** değişiklik; ayrı commit'lerle yapılır.
 - **Kabul:** karar tablosu `DEGERLENDIRME.md`'de; değişiklik yapıldıysa testleri yazıldı.
 
-### 15e — Yeniden ölçüm ve rapor eki
+### 15e — Yeniden ölçüm ve rapor eki ✅ (`RAPOR.md` "Faz 15 sonrası" eki)
 - Bütün matris (hedef senaryolar + gerileme matrisi) koşulur: BoltFetch CLI, masaüstü, MDM CLI ve IDM aynı koşuda.
 - `RAPOR.md`'ye "Faz 15 sonrası" eki eklenir: önce/sonra tablosu.
 - IDM ve MDM ayar koruma ve geri yükleme kuralları aynen geçerli.
@@ -399,3 +399,4 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - **Kaldığı yer (2026-12-06):** Faz 15 planlandı (Opus taslağı + Codex incelemesi). **Sıradaki: 15a** (trace + teşhis, davranış değişmez) → `uygulayici`, paralelde 15a2 → Codex. İş bölümü tablosu Faz 15 başlığında. Push yapılmadı.
 - **Kaldığı yer (2026-12-06):** Faz 15a ✅ + 15a2 ✅. Teşhis: slow1of3 kuyruğu 1 MiB bölme eşiği + watchdog `SlowRuleMinWorkers` (2 worker kalınca devre dışı) → 15b adım 2 doğru hedef; max2'de 39–43 gönderimin 12–16'sı başlık öncesi kapanıyor, eşzamanlılık hiç düşmüyor, `-c 2` %67 hızlı → 15c doğru hedef. `big1g` disk gürültüsü ±%40 (A/A), 15b'de izlenecek. Taban exe `publish/baseline-15a/` (15a öncesi). **Sıradaki: 15b** (Sonnet yazar, Codex + Opus inceler). Push yapılmadı.
 - **Kaldığı yer (2026-12-07):** Faz 15b ✅ — yalnız adım 1 (testler) + adım 2 (dinamik bölmede kuyruk kuralı, 64 KiB) uygulandı; adım 3/4 gerekmedi. `slow1of3` CLI medyanı 8,34 → 0,87 sn (default), 8,34 → 0,90 sn (equal8); gerileme matrisi tolerans içinde (`big1g` A/A ile gürültü), fazladan indirme ≤ +0,9 puan; eşit hızlı senaryolarda trace `tail`=0. 676 test. 5 revize turu (Codex 2 inceleme). Ayrıntı `docs/bench/FAZ15B.md`, `REVIEW-ARSIV.md`. Taban exe `publish/baseline-15b/` (15a sürümü). **Sıradaki: 15c** (`max2`, Codex yazar, Opus inceler). Push yapılmadı.
+- **Kaldığı yer (2026-12-07):** Faz 15 tamam ✅ (15c kısmen: `max2` ~2× ama istek hedefi tutmadı). 15e: masaüstü perconn2m/signed/fast32 13,5–13,9 → 6,9–7,1 sn, lat150 7,2 → 3,9, slow1of3 8,6 → 1,1 — IDM'in önünde; MDM slow1of3/max2/max5reject/drop2m'de hâlâ önde. Masaüstü max2 0,51 → 0,80 geriledi (8 bağlantı). **Sıradaki:** `--add` açılış denemesi (ReadyToRun / sıkıştırmasız tek dosya), sonra Faz 16a (Sonnet) ve 16b (Codex); brief'ler `docs/briefs/16a.md`, `16b.md`. Push yapılmadı.
