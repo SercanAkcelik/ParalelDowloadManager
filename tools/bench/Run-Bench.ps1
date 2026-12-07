@@ -3,7 +3,7 @@
   Faz 14b: BoltFetch / IDM / MDM karsilastirmali hiz testi. Sunucuyu baslatir, olcer, sonuc yazar, temizler.
 .DESCRIPTION
   Istemciler: BoltFetchCli, BoltFetchDesktop, IDM, MdmCli, MdmApp. Konfigler: default (herkes kendi varsayilani:
-  CLI 8, masaustu 4, IDM 8, MDM 8) ve equal8 (herkes 8; MdmApp baglanti sayisi ayarlanamadigi icin yalniz default).
+  CLI 8, masaustu 8 (Faz 15d; once 4), IDM 8, MDM 8) ve equal8 (herkes 8; MdmApp baglanti sayisi ayarlanamadigi icin yalniz default).
   Cikti: <OutDir>\[<Label>-]<zaman>\ runs.csv, summary.csv, summary.md, machine.json, bench.log, (-VerifyCleanup) cleanup-verify.txt.
   Windows PowerShell 5.1 uyumludur. Fare/klavye simulasyonu yoktur (yalniz surec baslatma + WM_CLOSE).
 .PARAMETER Rounds       Olculen tur sayisi (varsayilan 7).
@@ -65,9 +65,9 @@ if ($BaselineCliPath) {
 
 # Konfig -> istemci basina baglanti sayisi (0 = istemci varsayilani, -1 = ayarlanamaz -> bu konfigde atlanir)
 $ConfigSpec = @{
-    default  = @{ BoltFetchCli = 0; BoltFetchDesktop = 4; IDM = 0; MdmCli = 0; MdmApp = 0 }
+    default  = @{ BoltFetchCli = 0; BoltFetchDesktop = 8; IDM = 0; MdmCli = 0; MdmApp = 0 }
     equal8   = @{ BoltFetchCli = 8; BoltFetchDesktop = 8; IDM = 0; MdmCli = 8; MdmApp = -1 }
-    internet = @{ BoltFetchCli = 0; BoltFetchDesktop = 4; IDM = 0; MdmCli = 0; MdmApp = 0 }
+    internet = @{ BoltFetchCli = 0; BoltFetchDesktop = 8; IDM = 0; MdmCli = 0; MdmApp = 0 }
 }
 foreach ($spec in $ConfigSpec.Values) { $spec['BoltFetchCliBase'] = $spec['BoltFetchCli'] }
 foreach ($c in $Configs) { if (-not $ConfigSpec.ContainsKey($c) -or $c -eq 'internet') { throw "Bilinmeyen konfig: $c (gecerli: default, equal8)" } }
@@ -108,7 +108,7 @@ $script:Notes = @()
 $script:Stopped = $false
 $script:InternetSkipped = [ordered]@{}
 $script:MdmResume = $false
-$script:DesktopConns = 4
+$script:DesktopConns = 8
 $script:DesktopHandle = $null
 
 $csvColumns = @('config', 'scenario', 'client', 'round', 'warmup', 'ok', 'reason', 'e2eMs', 'startMs', 'transferMs', 'mbps',

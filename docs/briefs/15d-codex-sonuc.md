@@ -1,0 +1,7 @@
+**A — Varsayılan 8 bağlantı.** `AppSettings.cs`, `SettingsStore.cs` ve `Phase10Tests.cs` değişti. Yeni sürüm biçim 1’i okuyor ve eski 4 değerini bir kez atomik olarak 8’e ve biçim 2’ye taşıyor. Diğer seçimler korunuyor ve geçerli aralığa kırpılıyor. Eski uygulama biçim 2 dosyasını yedekleyip varsayılanlara döner.
+
+**B — Aynı sunucuda adil paylaşım.** `DownloadManager.cs`, `ConcurrencyGate.cs`, `DownloadControl.cs`, `DownloadEngine.cs`, `SegmentManager.cs`, `SegmentWorker.cs`, `QueueTests.cs` ve `MockDownloadServer.cs` değişti. Bütçe dolduğunda çalışan indirmeler yer açıyor. Fazla işçiler yazılmış ofseti koruyup kalan aralığı kuyruğa geri veriyor. 429 ve sessiz sınır düşüşlerinde çalışan istekler kesilmiyor.
+
+**Doğrulama.** Derleme 0 uyarı ve 0 hatayla tamamlandı. Tam test koşusunda 671 test geçti. Bunlara ikinci indirmenin bir saniye içinde veri yazması, 4+4 paylaşım, ilk indirme bitince ikinciye 8 bağlantı verilmesi, farklı sunucuların bağımsızlığı, SHA-256 ve journal’dan devam dahil. Journal testi süreç kaybını canlı kayıtları geri yükleyerek canlandırdı. 14 HTTP/2 testi ve 1 HTTPS proxy testi sandbox’ta PFX yükleme hatasıyla başarısız oldu.
+
+Satır sonları korundu ve `git diff --stat` kontrol edildi. Commit atılmadı, benchmark çalıştırılmadı.

@@ -338,7 +338,7 @@ function Write-DesktopSettings {
     $budget = [Math]::Max(8, $Conns)
     $json = @"
 {
-  "FormatVersion": 1,
+  "FormatVersion": 2,
   "DefaultFolder": "$folderJson",
   "DefaultConnections": $Conns,
   "MaxConcurrentDownloads": 3,
