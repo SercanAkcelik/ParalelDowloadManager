@@ -286,6 +286,18 @@ public enum PipeSendResult
 [SupportedOSPlatform("windows")]
 public static class SingleInstancePipeClient
 {
+    /// <summary>Adlandırılmış pipe var mı: bağlanmadan, bir sunucu örneğini tüketmeden (WaitNamedPipe; meşgul de "var" sayılır).</summary>
+    public static bool PipeExists(string pipeName)
+    {
+        const int ErrorFileNotFound = 2;
+        if (NativeMethods.WaitNamedPipe(@"\\.\pipe\" + pipeName, 1))
+        {
+            return true;
+        }
+
+        return Marshal.GetLastPInvokeError() != ErrorFileNotFound;
+    }
+
     /// <param name="onConnected">Bağlanınca sunucu süreç kimliğiyle çağrılır (ör. AllowSetForegroundWindow).</param>
     public static async Task<PipeSendResult> SendAsync(
         string pipeName, CommandLineRequest request, TimeSpan connectTimeout, Action<int>? onConnected = null, CancellationToken cancellationToken = default)
@@ -339,4 +351,8 @@ internal static partial class NativeMethods
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "WaitNamedPipeW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool WaitNamedPipe(string name, uint timeoutMilliseconds);
 }

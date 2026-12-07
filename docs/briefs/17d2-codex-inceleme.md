@@ -1,0 +1,7 @@
+**REVISE**
+
+1. [App.xaml.cs:155](/C:/dev/BoltFetch/src/BoltFetch.Desktop/App.xaml.cs:155) — Erken `Pump()`, IPC isteklerini göremiyor. Bunlar `Dispatcher.BeginInvoke` ile kuyruğa alınıyor ve normal açılışta `OnStartup` içindeki `Show()` sonrasına kalıyor. Açılışta kabul edilen `Start=true` isteklerini ilk `Show()` öncesi işleyin. `Start=false` için `Loaded` koşulunu, görünür diyalog sahibini ve `_outstanding` dengesini koruyun.
+2. [NativeHostSession.cs:107](/C:/dev/BoltFetch/src/BoltFetch.Core/NativeMessaging/NativeHostSession.cs:107) — Son tarih gönderimden sonra denetleniyor. Son deneme 10 saniye dolduktan sonra başlayabilir ve bağlantıya ek olarak 5 saniye yanıt bekleyebilir. Monotonik saat kullanın ve yoklama, bekleme, bağlantı ve yanıtı kalan süreyle sınırlayın.
+3. [Phase17d2Tests.cs:80](/C:/dev/BoltFetch/tests/BoltFetch.Tests/Phase17d2Tests.cs:80) ve [Phase17d2Tests.cs:132](/C:/dev/BoltFetch/tests/BoltFetch.Tests/Phase17d2Tests.cs:132) — 500 ms tolerans eski 250 ms yoklamayı da geçiriyor. Pipe’ın görünmesinden ilk gönderime kadar geçen süreyi doğrulayın. Yarış senaryosunda iki başlatmayı kesinleştirin ve gerçek mutex/pipe yolunda tek masaüstü örneğinin iki isteği de aldığını doğrulayın.
+
+ReadyToRun ayarı brief’e uygun. Test ve benchmark çalıştırmadım.

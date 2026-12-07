@@ -15,6 +15,8 @@ internal sealed class PipeHostBackend(string baseDirectory) : INativeHostBackend
     public Task<PipeSendResult> SendAsync(CommandLineRequest request, TimeSpan connectTimeout, CancellationToken cancellationToken) =>
         SingleInstancePipeClient.SendAsync(SingleInstancePipe.DefaultPipeName(), request, connectTimeout, null, cancellationToken);
 
+    public bool PipeExists() => SingleInstancePipeClient.PipeExists(SingleInstancePipe.DefaultPipeName());
+
     public bool TryLaunchApp()
     {
         var exe = Path.Combine(baseDirectory, AppExeName);

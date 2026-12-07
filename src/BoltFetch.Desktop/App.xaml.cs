@@ -32,6 +32,7 @@ public partial class App : Application
     private MainViewModel? _viewModel;
     private DispatcherTimer? _retryTimer;
     private bool _ready;
+    private bool _shown; // ana pencere gösterildi (Loaded) ya da hiç gösterilmeyecek (tepsi): Ekle penceresi (Start=false) ancak bundan sonra açılır
     private bool _pumping;
     private TrayIcon? _tray;
     private CompletionWindow? _completionWindow;
@@ -122,10 +123,11 @@ public partial class App : Application
         _viewModel = viewModel;
         var window = new MainWindow(viewModel);
         MainWindow = window;
-        // Initialize (Loaded'da) tamamlandıktan sonra çalışır: bekleyen ve ilk argümandan gelen istekler işlenir.
+        // Start=true istekleri pencere çizilmeden işlenir (aşağıda); Loaded yalnız Ekle penceresi (Start=false) isteklerini serbest bırakır.
         window.Loaded += (_, _) =>
         {
             _ready = true;
+            _shown = true;
             Pump();
         };
         window.UrlsDropped += urls => QueueLocalAdd(new PendingAdd(urls, false));
@@ -140,21 +142,29 @@ public partial class App : Application
         // (kullanıcıya yalnız ayar kaydında gösterilir).
         viewModel.SyncStartupRegistration(report: false);
 
-        if (request.Minimized && _tray is { IsAdded: true })
-        {
-            // Pencere hiç gösterilmez: Loaded gelmez → başlatma ve istek sırası elle çalıştırılır.
-            window.InitializeWithoutShowing();
-            _ready = true;
-            Pump();
-        }
-        else if (request.Minimized)
+        // Kuyruk yükleme ve Start=true istekleri pencere gösterilmeden önce çalışır (HTTP isteği ilk çizimi beklemez).
+        var hiddenToTray = request.Minimized && _tray is { IsAdded: true };
+        if (request.Minimized && !hiddenToTray)
         {
             window.WindowState = WindowState.Minimized; // simge yok: görev çubuğunda küçültülmüş kalır (kaybolmaz)
-            window.Show();
         }
-        else
+
+        window.InitializeWithoutShowing();
+        _ready = true;
+        _shown = hiddenToTray; // pencere hiç gösterilmeyecek: Loaded gelmez; diğer kiplerde Loaded sonrası Ekle penceresi açılır
+        Pump();
+        if (!hiddenToTray)
         {
-            window.Show();
+            // Show() (pencere oluşturma + ilk çizim) Background önceliğiyle ertelenir: açılışta pipe'tan gelen ve Normal
+            // önceliğiyle kuyruğa alınmış Enqueue çağrıları (Start=true → motor başlar) önce çalışır. Tepsi kipinde pencere hiç
+            // gösterilmediği için istekler zaten beklemez.
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                if (_viewModel is { IsClosing: false })
+                {
+                    window.Show();
+                }
+            });
         }
     }
 
@@ -274,14 +284,26 @@ public partial class App : Application
             return;
         }
 
-        BringToFront();
         if (request is { Kind: CommandKind.Add, Url: { } url })
         {
             _pending.Enqueue(new PendingAdd([url], request.Start, request.Capture)); // sayaç Pump'ta kuyruktan çıkarılınca düşer
-            Pump();
+            if (request.Start)
+            {
+                Pump(); // indirme önce başlar; pencereyi Pump öne getirir
+                if (_pending.Count > 0)
+                {
+                    BringToFront(); // bekleyen (diyalog açık) istek: pencere yine de öne gelsin
+                }
+            }
+            else
+            {
+                BringToFront();
+                Pump();
+            }
         }
         else
         {
+            BringToFront();
             Interlocked.Decrement(ref _outstanding);
         }
     }
@@ -312,6 +334,11 @@ public partial class App : Application
                     return;
                 }
 
+                if (!_shown && !_pending.Peek().Start)
+                {
+                    return; // Ekle penceresi ana pencere gösterilene kadar bekler; Loaded Pump'ı yeniden çağırır
+                }
+
                 var request = _pending.Dequeue();
                 Interlocked.Decrement(ref _outstanding);
                 if (request.Urls.Count == 0)
@@ -319,15 +346,20 @@ public partial class App : Application
                     continue;
                 }
 
-                BringToFront(); // gizliyse (tepside) pencere önce geri gelir; Ekle penceresi görünmeyen sahibe bağlanmaz
                 if (request.Start)
                 {
+                    // Önce indirme başlar, pencere ardından öne gelir (gösterim/çizim isteği geciktirmez).
                     foreach (var url in request.Urls)
                     {
                         _viewModel.AddAndStart(url, request.Capture);
                     }
+
+                    BringToFront();
+                    continue;
                 }
-                else if (request.Urls.Count == 1)
+
+                BringToFront(); // gizliyse (tepside) pencere önce geri gelir; Ekle penceresi görünmeyen sahibe bağlanmaz
+                if (request.Urls.Count == 1)
                 {
                     _viewModel.OpenAddDialogFor(request.Urls[0], request.Capture);
                 }

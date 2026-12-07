@@ -1,5 +1,9 @@
 # REVIEW arşivi (kapatılmış bölümler)
 
+# REVIEW — Faz 17d2 (revize 1) — ✅ Kapatıldı
+
+Kapanış: 1–3 uygulandı (Sonnet; inceleme Codex `docs/briefs/17d2-codex-inceleme.md`). 754/754 test. Madde 1 (`Show` ertelemesi) ölçümde pipe → GET'i düşürmedi (~285 ms kaldı); asıl pay pencere/viewmodel kurulumu, PLAN 17d2 notunda. Madde 2: monotonik son tarih, kalan süreyle sınırlı bağlantı/yoklama. Madde 3: pipe görünmesinden ilk gönderime ≤ 75 ms (3 denemenin en iyisi), yarışta iki başlatma kesin, yanıtsız pipe'ta pencere sınırında biter.
+
 # REVIEW — Faz 17b (revize 1) — ✅ Kapatıldı
 
 Kapanış: 1–7 uygulandı (Sonnet; inceleme Codex `docs/briefs/17b-codex-inceleme.md` + Opus). 747/747 test. Madde 1'in (sayaç taşıma) deterministik testi mock eksikliğinden yazılamadı; kod incelemesiyle doğrulandı. Özet istek: `failures`/`reProbes` parçayla taşınır; `segment_return` `ReturnToPending`'den önce; devir testleri olay sırasına bağlı; erken uyanma, tek bağlantı 429, kısmi devir (`range.start == persisted`) ve park sırasında iptal testleri; park eden worker `IdleWorkers`'a girmez.

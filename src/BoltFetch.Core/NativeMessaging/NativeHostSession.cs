@@ -10,6 +10,9 @@ public interface INativeHostBackend
 
     /// <summary><c>BoltFetch.exe --minimized</c> başlatır (cookie/referer komut satırına yazılmaz). Başlatılamadıysa false.</summary>
     bool TryLaunchApp();
+
+    /// <summary>Adlandırılmış pipe şu an var mı (hızlı, bağlanmadan denetim). Varsayılan: var kabul edilir (eski davranış).</summary>
+    bool PipeExists() => true;
 }
 
 /// <summary>
@@ -23,7 +26,7 @@ public sealed class NativeHostSession(INativeHostBackend backend)
     /// <summary>Uygulama kapalıyken başlatıldıktan sonra pipe'a bağlanmak için toplam bekleme.</summary>
     public TimeSpan LaunchRetryWindow { get; init; } = TimeSpan.FromSeconds(10);
 
-    public TimeSpan RetryInterval { get; init; } = TimeSpan.FromMilliseconds(250);
+    public TimeSpan RetryInterval { get; init; } = TimeSpan.FromMilliseconds(20);
 
     /// <returns>Çıkış kodu: 0 = kabul edildi (ya da stdin temiz kapandı), 1 = hata yanıtı yazıldı.</returns>
     public async Task<int> RunAsync(string[] args, Stream input, Stream output, CancellationToken cancellationToken = default)
@@ -79,15 +82,20 @@ public sealed class NativeHostSession(INativeHostBackend backend)
     private async Task<(bool Ok, string? Error)> DeliverAsync(NativeHostRequest request, CancellationToken cancellationToken)
     {
         var message = new CommandLineRequest(CommandKind.Add, request.Url, request.Start, Capture: request.Capture);
-        var result = await backend.SendAsync(message, ConnectTimeout, cancellationToken).ConfigureAwait(false);
-        switch (result)
+        // Pipe hiç yoksa uygulama kapalıdır: bağlantı zaman aşımını (500 ms) beklemeden doğrudan başlat.
+        // Pipe var ama meşgulse eski yol (bağlantı zaman aşımı) korunur.
+        if (backend.PipeExists())
         {
-            case PipeSendResult.Accepted:
-                return (true, null);
-            case PipeSendResult.Rejected:
-                return (false, "BoltFetch isteği reddetti.");
-            case PipeSendResult.Error:
-                return (false, "BoltFetch'e ulaşılamadı.");
+            var result = await backend.SendAsync(message, ConnectTimeout, cancellationToken).ConfigureAwait(false);
+            switch (result)
+            {
+                case PipeSendResult.Accepted:
+                    return (true, null);
+                case PipeSendResult.Rejected:
+                    return (false, "BoltFetch isteği reddetti.");
+                case PipeSendResult.Error:
+                    return (false, "BoltFetch'e ulaşılamadı.");
+            }
         }
 
         // NotListening: uygulama kapalı → başlat, sonra sınırlı süre pipe'a yeniden bağlan.
@@ -96,23 +104,38 @@ public sealed class NativeHostSession(INativeHostBackend backend)
             return (false, "BoltFetch başlatılamadı.");
         }
 
-        var deadline = DateTime.UtcNow + LaunchRetryWindow;
+        var clock = System.Diagnostics.Stopwatch.StartNew(); // monotonik: duvar saati ayarından etkilenmez
         while (true)
         {
-            await Task.Delay(RetryInterval, cancellationToken).ConfigureAwait(false);
-            result = await backend.SendAsync(message, ConnectTimeout, cancellationToken).ConfigureAwait(false);
-            switch (result)
-            {
-                case PipeSendResult.Accepted:
-                    return (true, null);
-                case PipeSendResult.Rejected:
-                    return (false, "BoltFetch isteği reddetti.");
-            }
-
-            if (DateTime.UtcNow >= deadline)
+            // Pipe ortaya çıkana kadar kısa aralıkla yokla (bağlantıyı yalnız pipe varken dene).
+            var remaining = LaunchRetryWindow - clock.Elapsed;
+            if (remaining <= TimeSpan.Zero)
             {
                 return (false, "BoltFetch başlatıldı ama zamanında yanıt vermedi.");
             }
+
+            if (backend.PipeExists())
+            {
+                // Bağlantı + yanıt kalan süreyle sınırlı (aşılırsa Error döner ve döngü süre dolumunu görür).
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                attempt.CancelAfter(remaining);
+                var result = await backend.SendAsync(message, remaining < ConnectTimeout ? remaining : ConnectTimeout, attempt.Token).ConfigureAwait(false);
+                switch (result)
+                {
+                    case PipeSendResult.Accepted:
+                        return (true, null);
+                    case PipeSendResult.Rejected:
+                        return (false, "BoltFetch isteği reddetti.");
+                }
+
+                remaining = LaunchRetryWindow - clock.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    return (false, "BoltFetch başlatıldı ama zamanında yanıt vermedi.");
+                }
+            }
+
+            await Task.Delay(RetryInterval < remaining ? RetryInterval : remaining, cancellationToken).ConfigureAwait(false);
         }
     }
 
