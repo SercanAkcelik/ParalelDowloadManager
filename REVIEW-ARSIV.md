@@ -1,5 +1,9 @@
 # REVIEW arşivi (kapatılmış bölümler)
 
+# REVIEW — Faz 17b (revize 1) — ✅ Kapatıldı
+
+Kapanış: 1–7 uygulandı (Sonnet; inceleme Codex `docs/briefs/17b-codex-inceleme.md` + Opus). 747/747 test. Madde 1'in (sayaç taşıma) deterministik testi mock eksikliğinden yazılamadı; kod incelemesiyle doğrulandı. Özet istek: `failures`/`reProbes` parçayla taşınır; `segment_return` `ReturnToPending`'den önce; devir testleri olay sırasına bağlı; erken uyanma, tek bağlantı 429, kısmi devir (`range.start == persisted`) ve park sırasında iptal testleri; park eden worker `IdleWorkers`'a girmez.
+
 # REVIEW — Faz 17a (revize 1) — ✅ Kapatıldı
 
 Kapanış: 1–5 uygulandı (Codex). 741/741 test; gofile5 trace 8 → 7 → 6 → 5. Ölçüm PLAN.md "17a" notunda.

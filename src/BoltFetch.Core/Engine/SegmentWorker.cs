@@ -61,6 +61,11 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
     private bool _yieldingSlot;
     private bool _attemptSolo;
 
+    // Kapasite sinyalinde (başka bağlantılar var) parça havuza geri verilir; bekleme parçasız ve yuvasız yapılır.
+    // _yieldingSlot'tan ayrı tutulur (o, sınır düşüşünde yuva iadesi içindir).
+    private bool _segmentReturned;
+    private TimeSpan _parkDelay;
+
     private bool _gotHeaders;
 
     // Trace durumu: HTTP istek kimliği, segment içi deneme no, başlangıç zamanı ve istenen aralığın (dışlayıcı) sonu.
@@ -111,8 +116,13 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                     activity.Segment = segment;
                     try
                     {
+                        _segmentReturned = false;
                         await RunSegmentAsync(segment!, ct).ConfigureAwait(false);
-                        if (_yieldingSlot)
+                        if (_segmentReturned)
+                        {
+                            // Parça RunSegmentAsync içinde zaten havuza verildi (kapasite sinyali); bekleme yuva bırakıldıktan sonra.
+                        }
+                        else if (_yieldingSlot)
                         {
                             session.Manager.ReturnToPending(segment!);
                         }
@@ -134,6 +144,13 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             finally
             {
                 LeaveSlot();
+            }
+
+            if (_segmentReturned)
+            {
+                _segmentReturned = false;
+                await ParkWithoutSegmentAsync(_parkDelay, ct).ConfigureAwait(false);
+                continue;
             }
 
             if (!acquired)
@@ -159,6 +176,38 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         finally
         {
             session.LeaveIdle();
+        }
+    }
+
+    /// <summary>
+    /// Parçasız ve yuvasız bekleme (kapasite sinyali sonrası). İş bitince (başkaları her şeyi indirince) ya da iptalde erken uyanır;
+    /// iptal temiz çıkar (döngü koşulu çıkışı sağlar).
+    /// </summary>
+    // Not: park eden worker bilinçli olarak IdleWorkers'a (EnterIdle) girmez; boşta bekleyen değil, süreli geri çekilmedir ve
+    // bölme kararlarında "boşta worker" sayılması kapasiteyi yanlış okutur.
+    private async Task ParkWithoutSegmentAsync(TimeSpan delay, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var delayTask = Task.Delay(delay, _time, cts.Token);
+        try
+        {
+            while (!delayTask.IsCompleted)
+            {
+                var changed = session.WorkChanged; // iş denetiminden ÖNCE
+                if (!session.Manager.HasOutstandingWork)
+                {
+                    cts.Cancel();
+                    break;
+                }
+
+                await Task.WhenAny(delayTask, changed).ConfigureAwait(false);
+            }
+
+            await delayTask.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // İptal ya da iş bitti: ana döngü çıkışı belirler.
         }
     }
 
@@ -242,8 +291,10 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
     private async Task RunSegmentAsync(Segment segment, CancellationToken ct)
     {
         var options = session.Options;
-        var failures = 0;
-        var reProbes = 0;
+        var failures = segment.CarriedFailures; // kapasite sinyaliyle geri verilip yeniden alınmış parçanın sayaçları sürer
+        var reProbes = segment.CarriedReProbes;
+        segment.CarriedFailures = 0;
+        segment.CarriedReProbes = 0;
         var furthest = segment.PersistedOffset; // sıralı modda önceki denemelerin ulaştığı en ileri ofset
         if (session.Trace is not null)
         {
@@ -317,12 +368,31 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                 var backoff = TimeSpan.FromTicks(Math.Min(
                     maxDelay.Ticks, baseDelay.Ticks * (1L << Math.Clamp(signal.BackoffStreak - 1, 0, 20))));
                 var wait = rl?.RetryAfter is { } serverWait && serverWait > backoff ? serverWait : backoff; // Retry-After: 0 sıkı döngü yapmaz
+                var releaseSegment = session.RangeMode
+                    && (rl is not null ? rl.Streaming + rl.AwaitingHeaders > 0 : observedCapacity > 0);
                 session.Trace?.Write(
                     "retry_wait", activity.Id, segment.Id, _attemptId,
                     ("reason", rl is not null ? "rate_limit" : "silent_limit"), ("delay_ms", wait.TotalMilliseconds),
                     ("before_response_headers", !_gotHeaders),
                     ("retry_after", rl?.RetryAfter is not null), ("retry_after_ms", rl?.RetryAfter?.TotalMilliseconds),
-                    ("backoff_streak", signal.BackoffStreak), ("solo_streak", signal.SoloStreak), ("reduced", signal.Reduced));
+                    ("backoff_streak", signal.BackoffStreak), ("solo_streak", signal.SoloStreak), ("reduced", signal.Reduced),
+                    ("released", releaseSegment));
+                if (releaseSegment)
+                {
+                    // Başka bağlantılar var (kapasite gözlendi): parçayı bırak, bekleme parçasız ve yuvasız yapılsın.
+                    // Olay ve sayaçlar ReturnToPending'den ÖNCE: sonrasında başka worker parçayı alıp ofseti ilerletebilir.
+                    session.Trace?.Write(
+                        "segment_return", activity.Id, segment.Id, _attemptId,
+                        ("persisted", segment.PersistedOffset), ("reason", rl is not null ? "rate_limit" : "silent_limit"),
+                        ("delay_ms", wait.TotalMilliseconds));
+                    segment.CarriedFailures = failures; // ilerlemesiz hata sayaçları yeni sahibine devredilir
+                    segment.CarriedReProbes = reProbes;
+                    session.Manager.ReturnToPending(segment);
+                    _segmentReturned = true;
+                    _parkDelay = wait;
+                    return;
+                }
+
                 await WaitReleasingSlotAsync(wait, ct).ConfigureAwait(false);
                 continue; // hata sayacı (failures) tüketilmez
             }

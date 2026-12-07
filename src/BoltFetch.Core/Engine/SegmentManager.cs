@@ -46,6 +46,11 @@ public sealed class Segment
 
     // Kuyruk bölmesi için hız tabanı: ilk bayt gelişi (zaman damgası + o andaki ofset). Bağlantı kurma süresi hıza girmesin diye
     // etkinleşmeden değil ilk bayttan ölçülür. Yeni deneme başında (RewindToPersisted/Reset) sıfırlanır. Yalnız manager kilidi altında.
+    // Kapasite sinyaliyle havuza geri verilen parçanın ilerlemesiz hata sayaçları (17b): yeni sahibi sıfırdan başlamasın.
+    // Yalnız parçanın o anki sahibi okur/yazar; el değiştirme manager kilidi (ReturnToPending/TryAcquire) üzerinden olur.
+    internal int CarriedFailures;
+    internal int CarriedReProbes;
+
     internal bool HasBase;
     internal long BaseTimestamp;
     internal long BaseOffset;
