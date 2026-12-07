@@ -327,6 +327,24 @@ Kullanıcı isteği (2026-12-07). IDM/MDM'deki iki davranış. Kod kopyalanmaz; 
   - Ayar kalıcılığı test edilir.
   - Masaüstünde Ekle penceresi önerilen klasörü gösterir.
 
+## Faz 17 — Kalan motor farkları (analiz: `docs/bench/ANALIZ-FAZ15-SONRASI.md`)
+
+Sıra trace + Codex + danışman görüşüyle uzlaştırıldı. Her adım eşleştirilmiş 1+5 tur; tolerans ≥1 sn %5, <1 sn max(50 ms, %15); gerileme matrisi perconn2m, signed, fast32, big1g, lat150, tiny, max5reject, drop2m.
+
+### 17a — 429'da sınırı gözlenen kapasiteye indir
+- Brief: `docs/briefs/17a.md` (Codex). **Kabul:** gofile5 CLI medyan ≤ 8,8 sn (şu an 9,26; MDM uyg. 8,61); trace'te sınır 5; 429 testleri geçer; gerileme matrisi tolerans içinde.
+
+### 17b — Kapasite sinyalinde bekleyen worker parçayı bıraksın
+- Sessiz sınır / 429 kapasite sinyalinde worker üstel bekleme yerine parçayı havuza (`SegmentManager.ReturnToPending`) verip yuva sırasına girer; parça birleştirme yok. **Kabul:** max2 CLI medyan ≤ 0,25 sn, masaüstü max2 ≤ 0,51 sn.
+
+### 17d — Masaüstü ekleme yolu
+- Önce ölç: güncel `--add` ve NativeHost → pipe (uygulama açık/kapalı). Fark sürüyorsa WPF yüklenmeden pipe'a gönderen hızlı yol.
+
+### 17c — Yavaş kuyruk devri ve kopmada hızlı yeniden deneme
+- Boşta worker varken yavaş parçanın kalanını hızlı bağlantıya devret/yarıştır; kopmada ilk yeniden deneme beklemesiz. **Kabul:** slow1of3 CLI ≤ 0,4 sn, drop2m ≤ 0,25 sn, fazla aktarım ≤ 1,25.
+
+### 17e — Tam matris yeniden ölçüm + RAPOR güncellemesi
+
 ## Açık konular / notlar
 - Spectre.Console'un trim/AOT uyarıları Faz 6'da kontrol edilecek; sorun çıkarsa yalnız CLI projesinde bastırma veya sade renderer'a düşüş.
 - Yayımlamadan önce "BoltFetch" adının GitHub/NuGet uygunluğu kontrol edilecek.
