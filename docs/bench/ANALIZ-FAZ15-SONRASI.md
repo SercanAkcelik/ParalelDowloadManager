@@ -78,3 +78,22 @@ Bench üç süre yazar: **start** (süreç başlatma → ilk bayt), **transfer**
 | 17e | Yeniden ölçüm: `final` matrisi + masaüstü `start` doğrulaması | — | — | — |
 
 Kabul ölçütü önerisi: her adım eşleştirilmiş 1+5 tur, tolerans kuralı (≥1 sn: %5; <1 sn: max(50 ms, %15)); gerileme matrisi (perconn2m, signed, fast32, big1g, lat150, tiny) tolerans içinde.
+
+## 4. Trace doğrulaması (2026-12-07 11:37, güncel CLI, `results/20261207-113659/trace`)
+
+Danışma: Codex görüşü `ANALIZ-codex-gorus.md`; Opus danışmanı. Çelişkide trace kazanır.
+
+- **B4 doğrulandı ve sanılandan ciddi — kayıp dosya boyuyla büyüyor.** `gofile5`: 3 adet 429 ilk 25 ms'de (8 − 5 = 3, hepsi ilk patlamada) → sınır 8 → **4** (`concurrency dir=down limit=4`), indirmenin geri kalanında hiç 5'e çıkmıyor (geri artış için 30 sn sessizlik gerekiyor; tüm `slot_wait` olayları `limit=4`). Sunucunun gerçek kapasitesi 5. İlk açık 5 akış bitince indirme 4 akışla sürüyor. Büyük dosyada (1 GB) bu, indirmenin çoğunda **%20 hız kaybı** demek. Sabit maliyet değil.
+- **B2 kökü bulundu — bekleyen worker parçayı rehin tutuyor.** `max2`: sınır doğru şekilde hemen 2'ye iniyor (15c çalışıyor). Ama ret alan 4 worker'ın bekleme süreleri üstel artıyor: 100 / 100 / 200 / 400 / **800 ms**. Bu sürede parçaları (seg 4–7) kimseye verilmiyor. 2 yuva **boşta** iken seg 6 428 ms'de, seg 7 **830 ms'de** başlıyor ve indirme 853 ms'de bitiyor. Yani transfer süresinin ~%85'i boş beklemede geçiyor. Kapasite sinyalinde parça havuza geri verilip worker yuva sırasına girerse beklenen süre ~120–150 ms.
+- **B3 iki parçalı.** `slow1of3`: (1) hızlı işin tamamı 24 ms'de bitiyor, ilk kuyruk bölmesi **267 ms'de** (33 → 267 ms arası algılama boşluğu, hız örneği penceresi). (2) Bölme sonrası 283 ms'de her şey bitmiş ama 2 yavaş bağlantı kendi kalan ~100 KB'ını 128 KB/s ile **766 ms'ye kadar** indiriyor (64 KiB taban + yavaş tarafın kendi payı). Taban küçültmek çözmez. Kalan işi hızlı bağlantıya devretmek ya da yarıştırmak gerekir. MDM'in %10–20 fazla aktarımı da bunu gösteriyor.
+- **B5:** kopmada 100 ms sabit retry beklemesi (Codex, 15c izi).
+
+## 5. Uzlaştırılmış Faz 17 sırası
+
+| sıra | adım | neden önce | risk |
+|---|---|---|---|
+| 1 | **17a** — 429'da sınırı yarıya değil, o an akan başarılı bağlantı sayısına indir (15c kapasite deseni). `Retry-After` korunur. | Trace ile kanıtlı, kayıp dosya boyuyla büyüyor, en yaygın gerçek senaryo (dosya paylaşım siteleri) | düşük |
+| 2 | **17b** — Kapasite sinyalinde (sessiz sınır / 429) worker üstel bekleme yerine parçayı havuza geri verip yuva sırasına girer. Parça birleştirme yok. | Trace ile kanıtlı, max2 ~850 → ~150 ms beklenir; masaüstü max2 gerilemesini de kapatır (kabul: masaüstü max2 ≤ 0,51 sn) | düşük–orta |
+| 3 | **17d** — Masaüstü: önce gerçek yolları ölç (`--add` güncel exe ile, NativeHost → pipe). Fark sürüyorsa WPF yüklenmeden pipe'a gönderen hızlı yol. | Kullanıcı önceliği masaüstü; ölçüm olmadan iş yapılmaz | düşük |
+| 4 | **17c** — Yavaş kuyruk: boşta worker varken yavaş parçanın kalanını hızlı bağlantıya devret / yarıştır; kopmada ilk yeniden deneme beklemesiz. | slow1of3 ve drop2m; en riskli (çift yazma, journal) | orta |
+| 5 | **17e** — Tam matris yeniden ölçüm (5 istemci) + RAPOR güncellemesi | — | — |
