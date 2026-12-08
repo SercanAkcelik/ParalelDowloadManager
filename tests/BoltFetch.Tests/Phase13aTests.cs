@@ -530,7 +530,7 @@ public sealed class Phase13aTests
     }
 
     [Fact]
-    public void Register_WritesManifest_AndBothKeys()
+    public void Register_WritesChromiumManifest_AndKeys()
     {
         var (reg, store, dir, host) = NewRegistration();
         try
@@ -539,7 +539,6 @@ public sealed class Phase13aTests
             Assert.Null(reg.Register());
             Assert.Equal(BrowserRegistrationState.Registered, reg.GetState());
 
-            Assert.Equal(2, store.Keys.Count);
             Assert.Equal(reg.ManifestPath, store.Keys[@"Software\Google\Chrome\NativeMessagingHosts\com.boltfetch.host"]);
             Assert.Equal(reg.ManifestPath, store.Keys[@"Software\Microsoft\Edge\NativeMessagingHosts\com.boltfetch.host"]);
             Assert.EndsWith(Path.Combine("native-host", "com.boltfetch.host.json"), reg.ManifestPath);

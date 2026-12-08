@@ -1,6 +1,8 @@
-// Ortak sabitler ve ayarlar (servis çalışanı importScripts ile, açılır pencere <script> ile yükler).
+// Ortak sabitler ve ayarlar.
 // Cookie, referer ve URL değerleri hiçbir yerde loglanmaz.
 "use strict";
+
+var extensionApi = globalThis.browser || globalThis.chrome;
 
 var BOLTFETCH_HOST = "com.boltfetch.host";
 var REFRESH_WINDOW_MS = 2 * 60 * 1000;
@@ -14,7 +16,7 @@ var DEFAULT_SETTINGS = {
 };
 
 function loadSettings() {
-  return chrome.storage.local.get(DEFAULT_SETTINGS).then(function (s) {
+  return extensionApi.storage.local.get(DEFAULT_SETTINGS).then(function (s) {
     return Object.assign({}, DEFAULT_SETTINGS, s);
   });
 }

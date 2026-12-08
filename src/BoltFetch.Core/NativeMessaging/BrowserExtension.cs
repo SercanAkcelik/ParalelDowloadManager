@@ -14,11 +14,35 @@ public static class BrowserExtension
     /// <summary>Chrome/Edge uzantı kimliği (32 karakter, a–p).</summary>
     public const string Id = "ifbafkhbhlfifffhpiihnnfaocgadlfc";
 
+    /// <summary>Firefox uzantı kimliği.</summary>
+    public const string FirefoxId = "boltfetch@boltfetch.app";
+
     /// <summary>Native messaging ana makine adı.</summary>
     public const string HostName = "com.boltfetch.host";
 
     /// <summary>Sondaki <c>/</c> şart: hem manifest <c>allowed_origins</c> hem host'un ilk argümanı bu biçimdedir.</summary>
     public static string Origin => $"chrome-extension://{Id}/";
+
+    /// <summary>Chromium kökenini veya Firefox'un mutlak manifest yolu ve uzantı kimliğini denetler.</summary>
+    public static bool IsAllowedCaller(string[] args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        if (args.Length == 0)
+        {
+            return false;
+        }
+
+        if (args[0] == Origin)
+        {
+            return true;
+        }
+
+        return args.Length >= 2
+            && args[1] == FirefoxId
+            && Path.IsPathFullyQualified(args[0])
+            && args[0].IndexOfAny(Path.GetInvalidPathChars()) < 0
+            && !string.IsNullOrWhiteSpace(Path.GetFileName(args[0]));
+    }
 
     /// <summary>Kimlik = SHA-256(DER) ilk 16 baytı; her yarım bayt (0–15) 'a'–'p' harfine çevrilir.</summary>
     public static string ComputeId(ReadOnlySpan<byte> publicKeyDer)

@@ -22,7 +22,7 @@ public sealed class BrowserIntegration(BrowserRegistration registration)
 
     public string StatusText => State switch
     {
-        BrowserRegistrationState.Registered => "Kayıtlı (Chrome ve Edge)",
+        BrowserRegistrationState.Registered => "Kayıtlı (Chrome, Edge ve Firefox)",
         BrowserRegistrationState.NeedsRepair => "Kısmen kayıtlı ya da eski yol — yeniden Kaydet",
         _ => "Kayıtlı değil",
     };

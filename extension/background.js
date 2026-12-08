@@ -1,7 +1,9 @@
-// BoltFetch MV3 servis çalışanı. Cookie/referer/URL değerleri loglanmaz; hatada yalnız genel mesaj.
+// BoltFetch MV3 arka plan betiği. Cookie/referer/URL değerleri loglanmaz.
 "use strict";
 
-importScripts("settings.js");
+if (typeof importScripts === "function") {
+  importScripts("settings.js");
+}
 
 var MENU_ID = "boltfetch-download";
 var SEND_TIMEOUT_MS = 20000;
@@ -11,25 +13,25 @@ var MAX_URL_LENGTH = 8 * 1024;
 var MAX_FILENAME_LENGTH = 255;
 var refreshStateQueue = Promise.resolve();
 
-// Tek kullanımlık modu okuma ve tüketme aynı servis çalışanında sıraya alınır.
+// Tek kullanımlık modu okuma ve tüketme arka plan betiğinde sıraya alınır.
 function withRefreshState(action) {
   var result = refreshStateQueue.then(async function () {
-    var stored = await chrome.storage.session.get("refreshUntil");
+    var stored = await extensionApi.storage.session.get("refreshUntil");
     return action(stored.refreshUntil > Date.now() ? stored.refreshUntil : 0);
   });
   refreshStateQueue = result.catch(function () {});
   return result;
 }
 
-chrome.runtime.onMessage.addListener(function (message, sender, respond) {
-  if (sender.url !== chrome.runtime.getURL("popup.html")
+extensionApi.runtime.onMessage.addListener(function (message, sender, respond) {
+  if (sender.url !== extensionApi.runtime.getURL("popup.html")
       || (message?.kind !== "refreshStatus" && message?.kind !== "setRefresh")) {
     return;
   }
   withRefreshState(async function (until) {
     if (message.kind === "setRefresh") {
       until = message.enabled === true ? Date.now() + REFRESH_WINDOW_MS : 0;
-      await chrome.storage.session.set({ refreshUntil: until });
+      await extensionApi.storage.session.set({ refreshUntil: until });
     }
     return until;
   }).then(function (until) { respond({ until: until }); }, function () { respond({ error: true }); });
@@ -49,21 +51,21 @@ function isHttpUrl(text) {
 }
 
 function showError(message) {
-  chrome.action.setBadgeBackgroundColor({ color: "#C62828" });
-  chrome.action.setBadgeText({ text: "!" });
-  chrome.action.setTitle({ title: "BoltFetch: " + message });
-  chrome.storage.local.set({ lastError: message });
+  extensionApi.action.setBadgeBackgroundColor({ color: "#C62828" });
+  extensionApi.action.setBadgeText({ text: "!" });
+  extensionApi.action.setTitle({ title: "BoltFetch: " + message });
+  extensionApi.storage.local.set({ lastError: message });
 }
 
 function clearError() {
-  chrome.action.setBadgeText({ text: "" });
-  chrome.action.setTitle({ title: "BoltFetch" });
-  chrome.storage.local.remove("lastError");
+  extensionApi.action.setBadgeText({ text: "" });
+  extensionApi.action.setTitle({ title: "BoltFetch" });
+  extensionApi.storage.local.remove("lastError");
 }
 
 function describeError(err) {
   var raw = err && err.message ? String(err.message) : "";
-  if (/not found/i.test(raw)) {
+  if (/not found|no such native application/i.test(raw)) {
     return "BoltFetch ana bilgisayar uygulaması bulunamadı. BoltFetch'te Ayarlar > Tarayıcı entegrasyonu > Kaydet'i kullanın.";
   }
   if (/forbidden|not allowed/i.test(raw)) {
@@ -83,7 +85,7 @@ function sendToHost(message) {
   });
   var call = new Promise(function (resolve) {
     try {
-      chrome.runtime.sendNativeMessage(BOLTFETCH_HOST, message).then(function (resp) {
+      extensionApi.runtime.sendNativeMessage(BOLTFETCH_HOST, message).then(function (resp) {
         if (resp && resp.ok === true) {
           resolve({ ok: true });
         } else {
@@ -120,7 +122,7 @@ async function buildCredentials(settings, url, referer) {
   }
   var granted = false;
   try {
-    granted = await chrome.permissions.contains({ origins: [origin] });
+    granted = await extensionApi.permissions.contains({ origins: [origin] });
   } catch (e) {
     granted = false;
   }
@@ -128,7 +130,7 @@ async function buildCredentials(settings, url, referer) {
     return result;
   }
   try {
-    var cookies = await chrome.cookies.getAll({ url: url });
+    var cookies = await extensionApi.cookies.getAll({ url: url });
     var header = cookies.map(function (c) { return c.name + "=" + c.value; }).join("; ");
     if (isPlainCookieHeader(header)) {
       result.cookie = header;
@@ -171,8 +173,9 @@ async function sendDownload(url, referer, fileName, settings, refresh, size) {
 // ---- Bağlam menüsü ----
 
 function createMenu() {
+  // Geri çağırmalı removeAll, Chrome 110'da da çalışır.
   chrome.contextMenus.removeAll(function () {
-    chrome.contextMenus.create({
+    extensionApi.contextMenus.create({
       id: MENU_ID,
       title: "BoltFetch ile indir",
       contexts: ["link", "image", "video", "audio"]
@@ -180,10 +183,10 @@ function createMenu() {
   });
 }
 
-chrome.runtime.onInstalled.addListener(createMenu);
-chrome.runtime.onStartup.addListener(createMenu);
+extensionApi.runtime.onInstalled.addListener(createMenu);
+extensionApi.runtime.onStartup.addListener(createMenu);
 
-chrome.contextMenus.onClicked.addListener(async function (info) {
+extensionApi.contextMenus.onClicked.addListener(async function (info) {
   if (info.menuItemId !== MENU_ID) {
     return;
   }
@@ -195,7 +198,7 @@ chrome.contextMenus.onClicked.addListener(async function (info) {
   try {
     var refresh = await withRefreshState(async function (until) {
       if (!until) { return false; }
-      await chrome.storage.session.remove("refreshUntil");
+      await extensionApi.storage.session.remove("refreshUntil");
       return true;
     });
     var settings = await loadSettings();
@@ -247,7 +250,7 @@ function shouldCapture(item, settings) {
   return true;
 }
 
-chrome.downloads.onCreated.addListener(async function (item) {
+extensionApi.downloads.onCreated.addListener(async function (item) {
   try {
     if (item.byExtensionId || item.state !== "in_progress" || !isHttpUrl(item.url)) {
       return;
@@ -258,15 +261,15 @@ chrome.downloads.onCreated.addListener(async function (item) {
         return null;
       }
       try {
-        await chrome.downloads.pause(item.id);
+        await extensionApi.downloads.pause(item.id);
       } catch (e) {
         return null; // duraklatılamadı: modu sonraki indirme için sakla
       }
       if (until) {
         try {
-          await chrome.storage.session.remove("refreshUntil");
+          await extensionApi.storage.session.remove("refreshUntil");
         } catch (e) {
-          await chrome.downloads.resume(item.id);
+          await extensionApi.downloads.resume(item.id);
           throw e;
         }
       }
@@ -279,7 +282,7 @@ chrome.downloads.onCreated.addListener(async function (item) {
     try {
       var current = item;
       try {
-        var matches = await chrome.downloads.search({ id: item.id });
+        var matches = await extensionApi.downloads.search({ id: item.id });
         current = matches[0] || item;
       } catch (e) {
         // İlk indirme kaydındaki bilgileri kullan.
@@ -293,15 +296,15 @@ chrome.downloads.onCreated.addListener(async function (item) {
     if (result.ok) {
       clearError();
       try {
-        await chrome.downloads.cancel(item.id);
-        await chrome.downloads.erase({ id: item.id });
+        await extensionApi.downloads.cancel(item.id);
+        await extensionApi.downloads.erase({ id: item.id });
       } catch (e) {
         // tarayıcı kaydı temizlenemedi; BoltFetch zaten aldı
       }
     } else {
       showError(result.error);
       try {
-        await chrome.downloads.resume(item.id);
+        await extensionApi.downloads.resume(item.id);
       } catch (e) {
         // devam ettirilemedi
       }

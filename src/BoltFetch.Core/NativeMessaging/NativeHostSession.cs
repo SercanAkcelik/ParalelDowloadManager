@@ -16,7 +16,7 @@ public interface INativeHostBackend
 }
 
 /// <summary>
-/// Tek mesajlık host oturumu: ilk argümanın uzantı origin'i olduğunu doğrular, bir mesaj okur, ilk örneğe iletir, tek yanıt yazar.
+/// Tek mesajlık host oturumu: çağıran uzantıyı doğrular, bir mesaj okur, ilk örneğe iletir, tek yanıt yazar.
 /// Hata metinlerine alan değerleri (cookie/referer/URL) girmez; log yoktur.
 /// </summary>
 public sealed class NativeHostSession(INativeHostBackend backend)
@@ -31,8 +31,7 @@ public sealed class NativeHostSession(INativeHostBackend backend)
     /// <returns>Çıkış kodu: 0 = kabul edildi (ya da stdin temiz kapandı), 1 = hata yanıtı yazıldı.</returns>
     public async Task<int> RunAsync(string[] args, Stream input, Stream output, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(args);
-        if (args.Length == 0 || !string.Equals(args[0], BrowserExtension.Origin, StringComparison.Ordinal))
+        if (!BrowserExtension.IsAllowedCaller(args))
         {
             await TryRespondAsync(output, ok: false, "Bu uzantıya izin verilmiyor.", cancellationToken).ConfigureAwait(false);
             return 1;

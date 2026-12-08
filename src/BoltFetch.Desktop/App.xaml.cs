@@ -175,7 +175,7 @@ public partial class App : Application
         if (!silent)
         {
             MessageBox.Show(
-                error ?? (register ? "Tarayıcı entegrasyonu kaydedildi (Chrome ve Edge)." : "Tarayıcı entegrasyonu kaldırıldı."),
+                error ?? (register ? "Tarayıcı entegrasyonu kaydedildi (Chrome, Edge ve Firefox)." : "Tarayıcı entegrasyonu kaldırıldı."),
                 "BoltFetch", MessageBoxButton.OK, error is null ? MessageBoxImage.Information : MessageBoxImage.Error);
         }
 

@@ -1,4 +1,4 @@
-// Açılır pencere: ayarlar chrome.storage.local'da. Hiçbir değer loglanmaz.
+// Açılır pencere ayarları. Hiçbir değer loglanmaz.
 "use strict";
 
 var ALL_SITES = { origins: ["http://*/*", "https://*/*"] };
@@ -6,7 +6,7 @@ var ALL_SITES = { origins: ["http://*/*", "https://*/*"] };
 function el(id) { return document.getElementById(id); }
 
 function save(patch) {
-  return chrome.storage.local.set(patch);
+  return extensionApi.storage.local.set(patch);
 }
 
 function initRefresh() {
@@ -25,7 +25,7 @@ function initRefresh() {
   }
   async function sync(message) {
     try {
-      var result = await chrome.runtime.sendMessage(message || { kind: "refreshStatus" });
+      var result = await extensionApi.runtime.sendMessage(message || { kind: "refreshStatus" });
       if (!result || result.error) { throw new Error(); }
       render(result.until);
     } catch (e) {
@@ -38,7 +38,7 @@ function initRefresh() {
     box.disabled = true;
     sync({ kind: "setRefresh", enabled: box.checked });
   });
-  chrome.storage.onChanged.addListener(function (changes, area) {
+  extensionApi.storage.onChanged.addListener(function (changes, area) {
     if (area === "session" && changes.refreshUntil) { sync(); }
   });
   sync();
@@ -54,17 +54,17 @@ async function init() {
 
   // İzin kullanıcı tarafından tarayıcıdan geri alınmış olabilir.
   var granted = false;
-  try { granted = await chrome.permissions.contains(ALL_SITES); } catch (e) { granted = false; }
+  try { granted = await extensionApi.permissions.contains(ALL_SITES); } catch (e) { granted = false; }
   el("sendCookies").checked = s.sendCookies && granted;
   if (s.sendCookies && !granted) { await save({ sendCookies: false }); }
 
-  var stored = await chrome.storage.local.get("lastError");
+  var stored = await extensionApi.storage.local.get("lastError");
   if (stored.lastError) {
     el("error").textContent = stored.lastError;
     el("error").hidden = false;
   }
-  chrome.action.setBadgeText({ text: "" });
-  chrome.action.setTitle({ title: "BoltFetch" });
+  extensionApi.action.setBadgeText({ text: "" });
+  extensionApi.action.setTitle({ title: "BoltFetch" });
 
   el("autoCapture").addEventListener("change", function () { save({ autoCapture: el("autoCapture").checked }); });
   el("autoStart").addEventListener("change", function () { save({ autoStart: el("autoStart").checked }); });
@@ -76,10 +76,10 @@ async function init() {
   });
 
   // permissions.request kullanıcı hareketinin (tıklama) içinde, ilk await'ten önce çağrılmalı.
-  el("sendCookies").addEventListener("change", function () {
+  el("sendCookies").addEventListener("click", function () {
     var box = el("sendCookies");
     if (box.checked) {
-      chrome.permissions.request(ALL_SITES).then(function (ok) {
+      extensionApi.permissions.request(ALL_SITES).then(function (ok) {
         box.checked = !!ok;
         return save({ sendCookies: !!ok });
       }, function () {
@@ -88,7 +88,7 @@ async function init() {
       });
     } else {
       save({ sendCookies: false }).then(function () {
-        return chrome.permissions.remove(ALL_SITES);
+        return extensionApi.permissions.remove(ALL_SITES);
       }).catch(function () { /* izin zaten yok */ });
     }
   });
