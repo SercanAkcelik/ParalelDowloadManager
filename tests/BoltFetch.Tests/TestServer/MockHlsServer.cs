@@ -82,6 +82,20 @@ internal sealed class MockHlsServer : IAsyncDisposable
             request.Headers.ToDictionary(header => header.Key,
                 header => header.Value.Select(value => value ?? string.Empty).ToArray(), StringComparer.OrdinalIgnoreCase)));
 
+        if (path == "/master-stream")
+        {
+            // Uzantısız ama HLS içerik türü (içerik türüyle algılama testi).
+            response.ContentType = "application/vnd.apple.mpegurl";
+            await response.WriteAsync(CreatePlaylist("master"));
+            return;
+        }
+
+        if (path.StartsWith("/status", StringComparison.Ordinal) && path.EndsWith(".m3u8", StringComparison.Ordinal))
+        {
+            response.StatusCode = int.Parse(path[7..^5], CultureInfo.InvariantCulture); // /status404.m3u8 → liste isteği 404
+            return;
+        }
+
         if (path.EndsWith(".m3u8", StringComparison.Ordinal))
         {
             response.ContentType = "application/vnd.apple.mpegurl";
@@ -140,6 +154,12 @@ internal sealed class MockHlsServer : IAsyncDisposable
                 response.Headers.RetryAfter = "1";
             }
 
+            return;
+        }
+
+        if (profile.StartsWith("http", StringComparison.Ordinal))
+        {
+            response.StatusCode = int.Parse(profile[4..], CultureInfo.InvariantCulture); // http401/http403/http404/http429: her segment isteği bu durumu döner
             return;
         }
 
@@ -252,6 +272,7 @@ internal sealed class MockHlsServer : IAsyncDisposable
             else
             {
                 var resource = profile is "aes" or "explicit" or "cdn" or "encrypted-map" or "retry" or "retry429" or "redirect" or "same-redirect"
+                    or "http401" or "http403" or "http404" or "http429"
                     ? profile : "plain";
                 var address = $"{resource}/{index}?rev={revision}";
                 text.AppendLine(profile == "cdn" ? new Uri(CdnUri, address).AbsoluteUri : address);

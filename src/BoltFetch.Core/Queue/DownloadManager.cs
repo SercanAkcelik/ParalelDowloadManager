@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using BoltFetch.Engine;
+using BoltFetch.Media;
 using BoltFetch.Models;
 using BoltFetch.Settings;
 using BoltFetch.Storage;
@@ -45,6 +46,12 @@ public sealed partial class DownloadManager : IAsyncDisposable
         /// <summary>Görev duraklatma (iptal) nedeniyle döndü; sonradan yeniden kuyruğa alınmış olsa bile.</summary>
         public bool StoppedByPause { get; set; }
 
+        /// <summary>HLS: işçi sayısı çalışırken değişmez; zamanlayıcı bu çalışmanın bağlantı payını azaltıp başkasına vermez.</summary>
+        public bool FixedShare { get; init; }
+
+        /// <summary>HLS: çalışırken hızı değişebilen öğe kovası (<see cref="SetMaxSpeed"/> buna ulaşır).</summary>
+        public SharedTokenBucket? HlsBucket { get; set; }
+
         public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -71,6 +78,9 @@ public sealed partial class DownloadManager : IAsyncDisposable
         public bool ForceResume { get; set; }
 
         public Run? Run { get; set; }
+
+        /// <summary><see cref="RemoveWithResultAsync"/> başladı: öğe artık başlatılmaz/devam ettirilmez/adres değiştirilmez.</summary>
+        public bool Removing { get; set; }
 
         /// <summary><see cref="ChangeUrlAsync"/> sürüyor: zamanlayıcı öğeyi başlatmaz, ikinci değiştirme reddedilir.</summary>
         public bool ChangingUrl { get; set; }
@@ -228,6 +238,16 @@ public sealed partial class DownloadManager : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(request.Uri);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.TargetFolder);
         ArgumentOutOfRangeException.ThrowIfLessThan(request.Connections, 1);
+        if (!Enum.IsDefined(request.Media))
+        {
+            throw new ArgumentException("Bilinmeyen indirme türü.", nameof(request));
+        }
+
+        if (request.MaxHeight is <= 0)
+        {
+            throw new ArgumentException("Yükseklik sınırı pozitif olmalı; sınırsız için null verin.", nameof(request));
+        }
+
         if (CheckUrl(request.Uri) is { } urlError)
         {
             throw new ArgumentException(urlError, nameof(request));
@@ -278,6 +298,9 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 Connections = request.Connections,
                 MaxBytesPerSecond = request.MaxBytesPerSecond,
                 ExpectedHash = request.ExpectedHash,
+                Media = request.Media,
+                MaxHeight = request.Media == MediaKind.Hls ? request.MaxHeight : null,
+                CanResume = request.Media == MediaKind.Hls ? true : null, // segment durumundan devam
             },
             Proxy = request.Proxy,
             UserAgent = request.UserAgent,
@@ -295,7 +318,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
             ObjectDisposedException.ThrowIf(_disposing, this);
             foreach (var other in _entries)
             {
-                if (other.Item.State is not (DownloadState.Completed or DownloadState.Cancelled)
+                if (!other.Removing && other.Item.State is not (DownloadState.Completed or DownloadState.Cancelled)
                     && string.Equals(other.Item.Url.AbsoluteUri, cleanUri.AbsoluteUri, StringComparison.Ordinal)
                     && string.Equals(other.Item.TargetFolder, folderFull, StringComparison.OrdinalIgnoreCase))
                 {
@@ -418,7 +441,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(_disposing, this);
             var e = Find(id);
-            ok = e is { Item: { State: DownloadState.Failed, CredentialsRequired: false } };
+            ok = e is { Removing: false, Item: { State: DownloadState.Failed, CredentialsRequired: false } };
             if (ok)
             {
                 SetItem(e!, e!.Item with { State = DownloadState.Queued, ErrorCode = null, ErrorMessage = null, HttpStatus = null, FinishedAt = null }, p);
@@ -490,6 +513,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 return new RemoveResult(false, []);
             }
 
+            e.Removing = true; // devam/yeniden dene/zamanlayıcı bu öğeyi artık başlatmaz (iki kilit arasındaki yarış)
             if (e.Run is { } r)
             {
                 run = r;
@@ -542,7 +566,9 @@ public sealed partial class DownloadManager : IAsyncDisposable
             return new RemoveResult(true, [], ExistingCandidates(finalPath, completed), SharedPathReason);
         }
 
-        var (failed, skipped) = DeleteItemFiles(finalPath, removed.Url, completed);
+        var (failed, skipped) = removed.Media == MediaKind.Hls
+            ? DeleteHlsItemFiles(finalPath, removed.Url, removed.Id, completed)
+            : DeleteItemFiles(finalPath, removed.Url, completed);
         return new RemoveResult(true, failed, skipped, skipped.Count > 0 ? OtherDownloadReason : null);
     }
 
@@ -586,7 +612,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
             if (ok)
             {
                 var item = e!.Item with { Connections = connections };
-                if (e.Run is { Intent: StopIntent.None } run)
+                if (e.Run is { Intent: StopIntent.None, FixedShare: false } run)
                 {
                     var allowed = Math.Max(1, Math.Min(Math.Min(connections, _ceiling), _hostBudget - UsedBudgetLocked(run.HostKey, except: run)));
                     run.Granted = allowed;
@@ -625,6 +651,10 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 {
                     var control = run.Control;
                     p.Actions.Add(() => control.SetMaxSpeed(bytesPerSecond));
+                    if (run.HlsBucket is { } bucket)
+                    {
+                        p.Actions.Add(() => bucket.SetRate(bytesPerSecond));
+                    }
                 }
             }
         }
@@ -818,6 +848,11 @@ public sealed partial class DownloadManager : IAsyncDisposable
 
     private bool TryResumeLocked(Entry e, Pending p)
     {
+        if (e.Removing)
+        {
+            return false;
+        }
+
         switch (e.Item.State)
         {
             case DownloadState.Paused when !e.Item.CredentialsRequired:
@@ -933,7 +968,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 break;
             }
 
-            if (e.Item.State != DownloadState.Queued || e.Run is not null || e.Item.CredentialsRequired || e.ChangingUrl)
+            if (e.Item.State != DownloadState.Queued || e.Run is not null || e.Item.CredentialsRequired || e.ChangingUrl || e.Removing)
             {
                 continue;
             }
@@ -963,7 +998,10 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 control.SetMaxSpeed(speed);
             }
 
-            var run = new Run { Cts = new CancellationTokenSource(), Control = control, HostKey = hostKey, Granted = granted };
+            var run = new Run
+            {
+                Cts = new CancellationTokenSource(), Control = control, HostKey = hostKey, Granted = granted, FixedShare = e.Item.Media == MediaKind.Hls,
+            };
             e.Run = run;
             control.TargetSelected += info => OnTargetSelected(e, run, info);
             SetItem(e, e.Item with { State = DownloadState.Starting, GrantedConnections = granted }, p);
@@ -974,7 +1012,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
         // Bütçesi daralıp az bağlantıyla başlamış öğeler, bütçe boşalınca istedikleri sayıya yükseltilir.
         foreach (var e in _entries)
         {
-            if (e.Run is not { Intent: StopIntent.None } run || e.Item.State is not (DownloadState.Starting or DownloadState.Downloading))
+            if (e.Run is not { Intent: StopIntent.None, FixedShare: false } run || e.Item.State is not (DownloadState.Starting or DownloadState.Downloading))
             {
                 continue;
             }
@@ -1000,7 +1038,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
         foreach (var e in hostRuns)
         {
             var run = e.Run!;
-            if (run.Granted > fairShare)
+            if (run.Granted > fairShare && !run.FixedShare)
             {
                 reclaimed += run.Granted - fairShare;
                 SetGrantedLocked(e, run, fairShare, p);

@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using BoltFetch.Media;
 using BoltFetch.Models;
 
 namespace BoltFetch.Queue;
@@ -72,6 +73,12 @@ internal sealed class PersistedItem
     public bool ComputeHash { get; set; }
 
     public bool ForceResume { get; set; }
+
+    /// <summary>İndirme türü (eski kuyruk dosyalarında yok → <see cref="MediaKind.File"/>).</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<MediaKind>))]
+    public MediaKind Media { get; set; }
+
+    public int? MaxHeight { get; set; }
 
     [JsonConverter(typeof(JsonStringEnumConverter<ProxyMode>))]
     public ProxyMode ProxyMode { get; set; }

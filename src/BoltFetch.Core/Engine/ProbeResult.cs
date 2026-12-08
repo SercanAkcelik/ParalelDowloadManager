@@ -9,6 +9,7 @@ namespace BoltFetch.Engine;
 /// <param name="FileName">Sanitize edilmiş dosya adı.</param>
 /// <param name="ContentEncoding">Content-Encoding değeri; yoksa null.</param>
 /// <param name="HttpVersion">Probe yanıtının HTTP sürümü.</param>
+/// <param name="ContentType">Yanıtın medya türü (parametresiz, ör. <c>application/vnd.apple.mpegurl</c>); yoksa null. Yalnız bilgi amaçlı.</param>
 /// <param name="FinalHeadersKept">Yönlendirme zincirinin sonunda kullanıcı başlıkları/cookie hâlâ gönderiliyordu (G1).</param>
 public sealed record ProbeResult(
     Uri FinalUri,
@@ -21,4 +22,5 @@ public sealed record ProbeResult(
     string FileName,
     string? ContentEncoding,
     Version HttpVersion,
-    bool FinalHeadersKept = true);
+    bool FinalHeadersKept = true,
+    string? ContentType = null);

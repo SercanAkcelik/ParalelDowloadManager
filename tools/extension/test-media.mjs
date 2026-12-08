@@ -182,7 +182,7 @@ for (const firefox of [false, true]) {
     assert.equal((await background.message({ kind: "sendMedia", tabId: 4, url: master })).ok, false);
     assert.equal((await background.message({ kind: "sendMedia", tabId: 3, url: master })).ok, true);
     assert.deepEqual(state.sent[0], {
-      v: 1, url: master, start: false, referer: state.active.url, fileName: "Film Example"
+      v: 1, url: master, start: false, referer: state.active.url, fileName: "Film Example", media: "hls"
     });
     state.local.sendCookies = true;
     await background.message({ kind: "sendMedia", tabId: 3, url: master });

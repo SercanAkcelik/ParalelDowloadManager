@@ -1,7 +1,13 @@
+using System.Diagnostics;
+using System.Net.Http;
 using BoltFetch.Engine;
+using BoltFetch.Media;
+using BoltFetch.Media.Hls;
 using BoltFetch.Models;
+using BoltFetch.Settings;
 using BoltFetch.Storage;
 using BoltFetch.Telemetry;
+using BoltFetch.Throttling;
 
 namespace BoltFetch.Queue;
 
@@ -17,23 +23,30 @@ public sealed partial class DownloadManager
         Exception? error = null;
         try
         {
-            DownloadRequest request;
-            string? finalPath;
-            bool shared;
-            lock (_lock)
+            if (e.Item.Media == MediaKind.Hls)
             {
-                request = BuildRequest(e, run);
-                finalPath = e.Item.FinalPath;
-                shared = SharesFinalPathWithOther(e, activeOnly: false);
+                result = await RunHlsAsync(e, run).ConfigureAwait(false);
             }
-
-            run.Cts.Token.ThrowIfCancellationRequested();
-            if (finalPath is not null && !shared)
+            else
             {
-                DiscardCorruptJournal(finalPath);
-            }
+                DownloadRequest request;
+                string? finalPath;
+                bool shared;
+                lock (_lock)
+                {
+                    request = BuildRequest(e, run);
+                    finalPath = e.Item.FinalPath;
+                    shared = SharesFinalPathWithOther(e, activeOnly: false);
+                }
 
-            result = await _engine.DownloadAsync(request, new ProgressSink(this, e, run), run.Cts.Token, run.Control).ConfigureAwait(false);
+                run.Cts.Token.ThrowIfCancellationRequested();
+                if (finalPath is not null && !shared)
+                {
+                    DiscardCorruptJournal(finalPath);
+                }
+
+                result = await _engine.DownloadAsync(request, new ProgressSink(this, e, run), run.Cts.Token, run.Control).ConfigureAwait(false);
+            }
         }
         catch (Exception ex)
         {
@@ -102,7 +115,18 @@ public sealed partial class DownloadManager
     }
 
     /// <summary>İndirme iş parçacığında, ilk bayttan önce: nihai yol öğeye yazılır ve HEMEN kalıcı hale getirilir.</summary>
-    private void OnTargetSelected(Entry e, Run run, TargetSelectedInfo info)
+    private void OnTargetSelected(Entry e, Run run, TargetSelectedInfo info) =>
+        ApplyTargetSelected(e, run, item => item with
+        {
+            FinalPath = info.FinalPath,
+            TotalBytes = info.Preview.TotalBytes,
+            CanResume = info.CanResume,
+            FinalUrl = info.Preview.FinalUri,
+            ValidatorKind = info.Preview.ValidatorKind,
+            State = item.State == DownloadState.Starting ? DownloadState.Downloading : item.State,
+        });
+
+    private void ApplyTargetSelected(Entry e, Run run, Func<DownloadItem, DownloadItem> update)
     {
         lock (_lock)
         {
@@ -111,16 +135,7 @@ public sealed partial class DownloadManager
                 return;
             }
 
-            var item = e.Item with
-            {
-                FinalPath = info.FinalPath,
-                TotalBytes = info.Preview.TotalBytes,
-                CanResume = info.CanResume,
-                FinalUrl = info.Preview.FinalUri,
-                ValidatorKind = info.Preview.ValidatorKind,
-                State = e.Item.State == DownloadState.Starting ? DownloadState.Downloading : e.Item.State,
-            };
-            SetItem(e, item, new Pending());
+            SetItem(e, update(e.Item), new Pending());
         }
 
         try
@@ -141,6 +156,112 @@ public sealed partial class DownloadManager
         public void Report(DownloadProgress value) => manager.OnProgress(entry, run, value);
     }
 
+    // ---- HLS ----
+
+    private readonly HlsDownloader _hls = new();
+
+    /// <summary>
+    /// HLS öğesini çalıştırır. Duraklat/iptal <c>run.Cts</c> ile gelir (<see cref="OperationCanceledException"/>; tamamlanan segmentler ve
+    /// <c>.hls.json</c> kalır, devam aynı çağrıdır). Bağlantı sayısı ve hız sınırı çalıştırma başında okunur; çalışırken değişimi uygulanmaz.
+    /// </summary>
+    private async Task<DownloadResult> RunHlsAsync(Entry e, Run run)
+    {
+        HlsDownloadRequest request;
+        lock (_lock)
+        {
+            var item = e.Item;
+            var secrets = e.Secrets;
+            var finalPath = item.FinalPath;
+            var folder = item.TargetFolder;
+            var requestedName = item.FileName;
+            var categories = finalPath is null && item.ApplyCategory ? _categories : default;
+            request = new HlsDownloadRequest
+            {
+                PlaylistUri = item.Url,
+                OutputPath = finalPath ?? string.Empty,
+                Connections = Math.Clamp(run.Granted, 1, 16),
+                MaxHeight = item.MaxHeight,
+                Headers = secrets is null ? [] : [.. secrets.Headers.Select(static h => new KeyValuePair<string, string>(h.Name, h.Value))],
+                Cookie = secrets?.Cookie,
+                UserAgent = e.UserAgent,
+                Proxy = e.Proxy,
+                KeepHeadersOnRedirect = e.KeepHeadersOnRedirect,
+                HttpVersion = e.HttpVersion,
+                OwnerId = item.Id.ToString("N"),
+                RateBucket = run.HlsBucket = CreateHlsBucket(item.MaxBytesPerSecond),
+                GlobalBucket = _globalBucket,
+                ResolveOutputBase = finalPath is null ? suggested => ResolveHlsBase(folder, categories, requestedName ?? suggested) : null,
+                OutputSelected = path => ApplyTargetSelected(e, run, item => item with
+                {
+                    FinalPath = path,
+                    CanResume = true,
+                    State = item.State == DownloadState.Starting ? DownloadState.Downloading : item.State,
+                }),
+            };
+        }
+
+        run.Cts.Token.ThrowIfCancellationRequested();
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            var result = await _hls.DownloadAsync(request, new HlsProgressSink(this, e, run), run.Cts.Token).ConfigureAwait(false);
+            return new DownloadResult(result.OutputPath, result.BytesWritten, watch.Elapsed, null, Resumed: false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw MapHlsException(ex);
+        }
+    }
+
+    private static SharedTokenBucket CreateHlsBucket(long? bytesPerSecond)
+    {
+        var bucket = SharedTokenBucket.CreateUnlimited();
+        bucket.SetRate(bytesPerSecond);
+        return bucket;
+    }
+
+    private static string ResolveHlsBase(string folder, System.Collections.Immutable.ImmutableArray<DownloadCategory> categories, string name)
+    {
+        var target = categories.IsDefaultOrEmpty
+            ? folder
+            : DownloadCategories.ResolveFolder(folder, DownloadCategories.Match(name, categories));
+        return PathHelper.CombineSafe(target, name);
+    }
+
+    /// <summary>HLS hatalarını kuyruğun kullandığı <see cref="BoltFetchException"/> kodlarına çevirir (iptal burada gelmez).</summary>
+    private static Exception MapHlsException(Exception ex) => ex switch
+    {
+        BoltFetchException => ex,
+        HlsException hls => new BoltFetchException(hls.Code switch
+        {
+            HlsErrorCode.LiveStreamNotSupported => BoltFetchErrorCode.MediaLiveStreamNotSupported,
+            HlsErrorCode.EncryptionNotSupported or HlsErrorCode.InvalidEncryption => BoltFetchErrorCode.MediaEncrypted,
+            HlsErrorCode.SeparateAudioRequiresMuxer => BoltFetchErrorCode.MediaSeparateAudio,
+            HlsErrorCode.RangeNotHonored => BoltFetchErrorCode.RangeNotHonored,
+            _ => BoltFetchErrorCode.MediaMalformed, // NotPlaylist, Malformed, TooLarge, UnsupportedMapChange, NoMatchingVariant
+        }, hls.Message, inner: hls),
+        HttpRequestException { StatusCode: { } status } http => new BoltFetchException(BoltFetchErrorCode.HttpStatus, http.Message, status, http),
+        HttpRequestException or TimeoutException => new BoltFetchException(BoltFetchErrorCode.RetriesExhausted, ex.Message, inner: ex),
+        IOException io when io.HResult is unchecked((int)0x80070070) or unchecked((int)0x80070027) or 28 =>
+            new BoltFetchException(BoltFetchErrorCode.DiskFull, ex.Message, inner: ex),
+        IOException or UnauthorizedAccessException => new BoltFetchException(BoltFetchErrorCode.DiskWriteFailed, ex.Message, inner: ex),
+        _ => ex,
+    };
+
+    private sealed class HlsProgressSink(DownloadManager manager, Entry entry, Run run) : IProgress<HlsProgress>
+    {
+        public void Report(HlsProgress value) => manager.OnProgress(entry, run, ToProgress(value, run.Granted));
+    }
+
+    private static DownloadProgress ToProgress(HlsProgress p, int connections)
+    {
+        var eta = p.EstimatedTotalBytes is { } total ? SpeedTracker.EstimateEta(Math.Max(0, total - p.BytesDownloaded), p.BytesPerSecond) : null;
+        var done = Math.Min(p.SegmentsDone, p.SegmentsTotal);
+        return new DownloadProgress(
+            p.EstimatedTotalBytes, p.BytesDownloaded, p.BytesDownloaded, p.BytesPerSecond, eta, connections,
+            new SegmentSummary(p.SegmentsTotal, p.SegmentsTotal - done, 0, done, 0));
+    }
+
     private void OnProgress(Entry e, Run run, DownloadProgress progress)
     {
         var write = false;
@@ -153,7 +274,12 @@ public sealed partial class DownloadManager
             }
 
             id = e.Item.Id;
-            e.Item = e.Item with { PersistedBytes = progress.PersistedBytes, TotalBytes = e.Item.TotalBytes ?? progress.TotalBytes };
+            // HLS toplam boyutu bir tahmindir ve segmentler indikçe düzelir; dosya indirmede ilk bilinen değer korunur.
+            e.Item = e.Item with
+            {
+                PersistedBytes = progress.PersistedBytes,
+                TotalBytes = e.Item.Media == MediaKind.Hls ? progress.TotalBytes ?? e.Item.TotalBytes : e.Item.TotalBytes ?? progress.TotalBytes,
+            };
 
             // İlerleme baytları en çok ProgressPersistInterval'de bir yazılır (durum değişimleri zaten hemen yazılır).
             var now = _time.GetTimestamp();
@@ -295,6 +421,98 @@ public sealed partial class DownloadManager
         }
 
         return [.. candidates.Where(static path => File.Exists(PathHelper.ToLongPath(path)))];
+    }
+
+    /// <summary>
+    /// HLS öğesinin dosyaları. Sahiplik: <c>.hls.json</c> bu öğenin kimliğine (sahipsizse liste adresine) ait değilse hiçbir şeye dokunulmaz.
+    /// <c>.hlsparts</c> altında yalnız indiricinin adlandırdığı dosyalar (<c>00001.seg</c>…, <c>init.seg</c>, <c>assembly.tmp</c>; sayı durum
+    /// dosyasından) silinir, joker yok; dizin yalnız boşsa silinir. Ardından <c>.part</c>, tamamlandıysa nihai dosya ve durum dosyası.
+    /// </summary>
+    private static (List<string> Failed, List<string> Skipped) DeleteHlsItemFiles(string finalPath, Uri url, Guid id, bool completed)
+    {
+        var skipped = new List<string>();
+        try
+        {
+            using var targetLock = ResumeJournal.Acquire(finalPath);
+            var statePath = finalPath + ".hls.json";
+            var state = HlsCheckpoint.ReadState(finalPath);
+            if (File.Exists(statePath) && !HlsCheckpoint.StateBelongsTo(state, url, id.ToString("N")))
+            {
+                return ([], ExistingHlsCandidates(finalPath, completed));
+            }
+
+            var parts = finalPath + ".hlsparts";
+            if (Directory.Exists(parts) && (File.GetAttributes(parts) & FileAttributes.ReparsePoint) == 0)
+            {
+                var names = new List<string> { "init.seg", "init.seg.tmp", "assembly.tmp" };
+                for (var i = 1; i <= Math.Min(state?.SegmentCount ?? 0, 100_000); i++)
+                {
+                    names.Add(i.ToString("D5", System.Globalization.CultureInfo.InvariantCulture) + ".seg");
+                    names.Add(i.ToString("D5", System.Globalization.CultureInfo.InvariantCulture) + ".seg.tmp");
+                }
+
+                foreach (var name in names)
+                {
+                    TryDeleteFile(Path.Combine(parts, name));
+                }
+
+                try
+                {
+                    Directory.Delete(parts); // özyinelemesiz: yabancı dosya varsa kalır
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (Directory.Exists(parts) && Directory.EnumerateFileSystemEntries(parts).Any(entry => !names.Contains(Path.GetFileName(entry))))
+                    {
+                        skipped.Add(parts); // içinde bize ait olmayan dosya var: dokunulmadı
+                    }
+                }
+            }
+
+            TryDeleteFile(ResumeJournal.PartPathFor(finalPath));
+            if (completed)
+            {
+                TryDeleteFile(finalPath);
+            }
+
+            TryDeleteFile(statePath + ".tmp");
+            TryDeleteFile(statePath);
+        }
+        catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.DownloadInProgress)
+        {
+            // Başka bir indirme bu hedefi kullanıyor: dokunulmaz, ama kullanıcıya silinmediği bildirilir.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // En iyi çaba: aşağıda varlık denetimiyle raporlanır.
+        }
+
+        return ([.. ExistingHlsCandidates(finalPath, completed).Where(path => !skipped.Contains(path))], skipped);
+    }
+
+    private static List<string> ExistingHlsCandidates(string finalPath, bool completed)
+    {
+        var candidates = new List<string>
+        {
+            finalPath + ".hls.json", finalPath + ".hls.json.tmp", ResumeJournal.PartPathFor(finalPath), finalPath + ".hlsparts",
+        };
+        if (completed)
+        {
+            candidates.Add(finalPath);
+        }
+
+        return [.. candidates.Where(static path => File.Exists(path) || Directory.Exists(path))];
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     /// <summary>

@@ -72,6 +72,27 @@ public sealed record HlsDownloadRequest
 
     /// <summary>Segment ve init aktarımı için toplam hız sınırı (bayt/sn).</summary>
     public long? MaxBytesPerSecond { get; init; }
+
+    /// <summary>
+    /// <see cref="OutputPath"/> boşsa kullanılır: önerilen dosya adını (uzantı medya listesinden: <c>.ts</c>/<c>.mp4</c>) alıp tam taban yolu
+    /// döndürür (klasör/kategori/kullanıcı adı çağıranın işidir). Taban doluysa <c>ad (1)</c>, <c>ad (2)</c>... denenir.
+    /// </summary>
+    public Func<string, string>? ResolveOutputBase { get; init; }
+
+    /// <summary>Nihai yol seçilip hedef kilidi alındıktan sonra, ilk segmentten önce çağrılır (yalnız bu istek yolunda).</summary>
+    public Action<string>? OutputSelected { get; init; }
+
+    /// <summary>
+    /// Bu indirmenin sahibi (kuyruk öğesi kimliği). Devam bilgisi yazılırken kaydedilir; başka sahibin devam bilgisi olan hedef
+    /// kullanılmaz (<c>ad (1)</c> / <see cref="BoltFetchException"/>). CLI'da null.
+    /// </summary>
+    public string? OwnerId { get; init; }
+
+    /// <summary>Çalışırken hızı değiştirilebilen öğe kovası (verilirse <see cref="MaxBytesPerSecond"/> yok sayılır).</summary>
+    public Throttling.SharedTokenBucket? RateBucket { get; init; }
+
+    /// <summary>Tüm indirmelerin ortak (küresel) hız kovası.</summary>
+    public Throttling.SharedTokenBucket? GlobalBucket { get; init; }
 }
 
 public sealed record HlsDownloadResult(string OutputPath, Uri? VariantUri, int SegmentCount, long BytesWritten)

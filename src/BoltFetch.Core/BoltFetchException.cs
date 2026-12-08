@@ -72,6 +72,18 @@ public enum BoltFetchErrorCode
 
     /// <summary>Tüm bağlantılar (worker'lar) durdu: sunucu yanıt vermeyi kesti. Journal korunur; daha sonra resume ile devam edilir.</summary>
     AllStalled,
+
+    /// <summary>Canlı (bitmeyen) HLS akışı; yalnız kayıttan oynatma (VOD) listeleri indirilebilir.</summary>
+    MediaLiveStreamNotSupported,
+
+    /// <summary>Akış desteklenmeyen biçimde şifreli (DRM/SAMPLE-AES) ya da şifre çözülemedi.</summary>
+    MediaEncrypted,
+
+    /// <summary>Ses ayrı bir listede; ses ile görüntüyü birleştirmek (ffmpeg) bu sürümde yok.</summary>
+    MediaSeparateAudio,
+
+    /// <summary>HLS listesi geçersiz, çok büyük ya da desteklenmeyen bir yapıda.</summary>
+    MediaMalformed,
 }
 
 public sealed class BoltFetchException : Exception

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using BoltFetch.Media;
 using BoltFetch.Models;
 using BoltFetch.Storage;
 
@@ -175,6 +176,8 @@ public sealed partial class DownloadManager
                 KeepHeadersOnRedirect = e.KeepHeadersOnRedirect,
                 ComputeHash = e.ComputeHash,
                 ForceResume = e.ForceResume,
+                Media = i.Media,
+                MaxHeight = i.MaxHeight,
                 ProxyMode = e.Proxy.Mode,
                 ProxyAddress = e.Proxy.Address?.AbsoluteUri,
                 ProtectedSecrets = e.ProtectedSecrets,
@@ -262,6 +265,8 @@ public sealed partial class DownloadManager
                 PersistedBytes = p.PersistedBytes,
                 RestartedFromScratch = p.RestartedFromScratch,
                 Hash = p.Hash,
+                Media = Enum.IsDefined(p.Media) ? p.Media : MediaKind.File,
+                MaxHeight = p.MaxHeight is > 0 ? p.MaxHeight : null,
             },
             UserAgent = p.UserAgent,
             HttpVersion = p.HttpVersion,

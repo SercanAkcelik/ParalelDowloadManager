@@ -175,7 +175,7 @@ function isValidFileName(name) {
     && !/[\x00-\x1F\x7F-\x9F:<>|?*"\/\\]/.test(t);
 }
 
-async function sendDownload(url, referer, fileName, settings, refresh, size, includeReferer) {
+async function sendDownload(url, referer, fileName, settings, refresh, size, includeReferer, media) {
   var msg = { v: 1, url: url, start: !!settings.autoStart };
   if (refresh) {
     msg.refresh = true;
@@ -188,6 +188,7 @@ async function sendDownload(url, referer, fileName, settings, refresh, size, inc
     msg.referer = referer;
   }
   if (fileName && isValidFileName(fileName)) { msg.fileName = fileName.trim(); }
+  if (media === "hls") { msg.media = "hls"; }
   return sendToHost(msg);
 }
 
@@ -342,7 +343,7 @@ extensionApi.runtime.onMessage.addListener(function (message, sender, respond) {
     var entry = result.entry;
     var settings = await loadSettings();
     var sent = await sendDownload(entry.url, result.referer, mediaFileName(result.title, entry.url),
-      settings, false, undefined, true);
+      settings, false, undefined, true, "hls");
     if (sent.ok) { clearError(); } else { showError(sent.error); }
     return sent;
   }).then(respond, function () { respond({ error: "BoltFetch işlemi tamamlayamadı." }); });

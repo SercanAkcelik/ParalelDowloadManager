@@ -45,22 +45,27 @@ public sealed class HlsDownloader
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var output = ResolveOutput(request, media);
-        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-        using var targetLock = ResumeJournal.Acquire(output);
-        if (Path.Exists(output))
-        {
-            throw new IOException($"Hedef dosya zaten var: {output}");
-        }
-
+        using var targetLock = AcquireTarget(request, media, out var output, out var recovered);
         var partPath = ResumeJournal.PartPathFor(output);
-        if (Path.Exists(partPath))
+        request.OutputSelected?.Invoke(output);
+        if (recovered is { } publishedLength)
         {
-            throw new IOException($"Hedef için bir .part dosyası zaten var: {partPath}");
+            // Önceki çalıştırma birleştirmeyi yayımlamış ama bitirememiş: dosya zaten tam, yalnız artıklar temizlenir.
+            var leftovers = new List<string>();
+            try
+            {
+                HlsCheckpoint.RemoveFilesFor(output);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                leftovers.Add($"HLS geçici dosyaları temizlenemedi: {ex.Message}");
+            }
+
+            return new HlsDownloadResult(output, variantUri, media.Segments.Count, publishedLength) { Warnings = leftovers.AsReadOnly() };
         }
 
         await using var keys = new KeyCache(session, cancellationToken);
-        var checkpoint = new HlsCheckpoint(output, request.PlaylistUri, variantUri, media);
+        var checkpoint = new HlsCheckpoint(output, request.PlaylistUri, variantUri, media, request.OwnerId);
         await DownloadSegmentsAsync(request, media, session, keys, checkpoint, progress, cancellationToken).ConfigureAwait(false);
 
         if (map is not null)
@@ -248,6 +253,7 @@ public sealed class HlsDownloader
             }
 
             token.ThrowIfCancellationRequested();
+            checkpoint.MarkAssembling(length); // kesinti olursa devam, tamamlanan yayımı bu kayıttan tanır
             File.Move(stagingPath, partPath, overwrite: false);
             movedToPart = true;
             File.Move(partPath, output, overwrite: false);
@@ -267,18 +273,129 @@ public sealed class HlsDownloader
         }
     }
 
-    private static string ResolveOutput(HlsDownloadRequest request, HlsMediaPlaylist media)
+    /// <summary>
+    /// Hedefi seçer ve kilidini alır. Açık <see cref="HlsDownloadRequest.OutputPath"/> (ya da çözücü yok) → tek aday, dolu ise hata.
+    /// <see cref="HlsDownloadRequest.ResolveOutputBase"/> → <c>ad</c>, <c>ad (1)</c>... adayları sırayla kilitlenip doğrulanır (önce kilit, sonra
+    /// denetim: aynı anda başlayan iki indirme aynı adı seçemez). Dolu aday atlanır; yalnız bu liste adresine ait devam bilgisi olan aday kullanılır.
+    /// </summary>
+    private static ResumeJournal AcquireTarget(HlsDownloadRequest request, HlsMediaPlaylist media, out string output, out long? recovered)
     {
-        if (!string.IsNullOrEmpty(request.OutputPath))
+        recovered = null;
+        if (string.IsNullOrEmpty(request.OutputPath) && request.ResolveOutputBase is { } resolver)
         {
-            return Path.GetFullPath(request.OutputPath);
+            var basePath = Path.GetFullPath(resolver(SuggestFileName(request.PlaylistUri, media)));
+            var directory = Path.GetDirectoryName(basePath)!;
+            Directory.CreateDirectory(directory);
+            var stem = Path.GetFileNameWithoutExtension(basePath);
+            var extension = Path.GetExtension(basePath);
+            for (var i = 0; i < 10_000; i++)
+            {
+                var candidate = i == 0 ? basePath : Path.Combine(directory, $"{stem} ({i}){extension}");
+                ResumeJournal journal;
+                try
+                {
+                    journal = ResumeJournal.Acquire(candidate);
+                }
+                catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.DownloadInProgress)
+                {
+                    continue;
+                }
+
+                if (IsAvailable(candidate, request.PlaylistUri, request.OwnerId))
+                {
+                    output = candidate;
+                    return journal;
+                }
+
+                journal.Dispose();
+            }
+
+            throw new IOException($"'{basePath}' için benzersiz ad bulunamadı.");
         }
 
-        var name = FilenameSanitizer.Resolve(null, request.PlaylistUri);
+        output = !string.IsNullOrEmpty(request.OutputPath)
+            ? Path.GetFullPath(request.OutputPath)
+            : Path.GetFullPath(SuggestFileName(request.PlaylistUri, media));
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        var targetLock = ResumeJournal.Acquire(output);
+        try
+        {
+            var state = HlsCheckpoint.ReadState(output);
+            if (request.OwnerId is not null && state is { OwnerId: { } stateOwner } && stateOwner != request.OwnerId)
+            {
+                throw new BoltFetchException(BoltFetchErrorCode.DownloadInProgress,
+                    $"'{output}' için HLS devam bilgisi başka bir indirmeye ait; üzerine yazılmadı.");
+            }
+
+            if (state is { Assembling: true, ExpectedLength: > 0 } && TryRecoverPublished(output, state.ExpectedLength))
+            {
+                recovered = state.ExpectedLength;
+                return targetLock;
+            }
+
+            if (Path.Exists(output))
+            {
+                throw new IOException($"Hedef dosya zaten var: {output}");
+            }
+
+            var partPath = ResumeJournal.PartPathFor(output);
+            if (Path.Exists(partPath))
+            {
+                throw new IOException($"Hedef için bir .part dosyası zaten var: {partPath}");
+            }
+
+            return targetLock;
+        }
+        catch
+        {
+            targetLock.Dispose();
+            throw;
+        }
+    }
+
+    private static bool IsAvailable(string candidate, Uri playlistUri, string? ownerId)
+    {
+        if (Path.Exists(candidate) || Path.Exists(ResumeJournal.PartPathFor(candidate)))
+        {
+            return false;
+        }
+
+        var hasState = Path.Exists(candidate + ".hls.json") || Path.Exists(candidate + ".hlsparts");
+        return !hasState || HlsCheckpoint.StateBelongsTo(candidate, playlistUri, ownerId);
+    }
+
+    /// <summary>Hedef (ya da yarım kalan <c>.part</c> taşıması) beklenen uzunlukta ise yayım tamamlanmıştır.</summary>
+    private static bool TryRecoverPublished(string output, long expectedLength)
+    {
+        var part = ResumeJournal.PartPathFor(output);
+        try
+        {
+            if (File.Exists(output))
+            {
+                return new FileInfo(output).Length == expectedLength;
+            }
+
+            if (File.Exists(part) && new FileInfo(part).Length == expectedLength)
+            {
+                File.Move(part, output, overwrite: false);
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        return false;
+    }
+
+    /// <summary>Liste adresinden ve medya türünden üretilen dosya adı (<c>ad.ts</c> / <c>ad.mp4</c>).</summary>
+    public static string SuggestFileName(Uri playlistUri, HlsMediaPlaylist media)
+    {
+        var name = FilenameSanitizer.Resolve(null, playlistUri);
         var extension = SuggestExtension(media);
         var stem = name.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) ? name[..^5] : name;
         var maxStemLength = 255 - extension.Length - ".part.lock".Length;
-        return Path.GetFullPath(FilenameSanitizer.Sanitize(stem[..Math.Min(stem.Length, maxStemLength)]) + extension);
+        return FilenameSanitizer.Sanitize(stem[..Math.Min(stem.Length, maxStemLength)]) + extension;
     }
 
     private static void Validate(HlsDownloadRequest request)

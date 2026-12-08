@@ -16,6 +16,9 @@ public sealed record CaptureOptions
 
     public long? TotalBytes { get; init; }
 
+    /// <summary>Tarayıcının bildirdiği akış türü ipucu (yalnız <see cref="global::BoltFetch.Media.MediaKind.Hls"/>); yoksa null.</summary>
+    public global::BoltFetch.Media.MediaKind? Media { get; init; }
+
     /// <summary>
     /// Tarayıcıdan gelen referer/cookie yalnız aynı köken (şema + host + port) için taşınır: farklı host, https→http düşüşü
     /// ya da farklı port'ta cookie/referer verilmez.
@@ -23,11 +26,11 @@ public sealed record CaptureOptions
     public static bool IsSameOrigin(Uri a, Uri b) =>
         Uri.Compare(a, b, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) == 0;
 
-    public bool IsEmpty => Referer is null && Cookie is null && FileName is null && !Refresh && TotalBytes is null;
+    public bool IsEmpty => Referer is null && Cookie is null && FileName is null && !Refresh && TotalBytes is null && Media is null;
 
     /// <summary>Değerler (özellikle cookie) hiçbir metne sızmasın diye yalnız hangi alanların dolu olduğu yazılır.</summary>
     public override string ToString() =>
-        $"CaptureOptions {{ Referer = {(Referer is null ? "-" : "set")}, Cookie = {(Cookie is null ? "-" : "set")}, FileName = {(FileName is null ? "-" : "set")}, Refresh = {(Refresh ? "set" : "-")}, TotalBytes = {(TotalBytes is null ? "-" : "set")} }}";
+        $"CaptureOptions {{ Referer = {(Referer is null ? "-" : "set")}, Cookie = {(Cookie is null ? "-" : "set")}, FileName = {(FileName is null ? "-" : "set")}, Refresh = {(Refresh ? "set" : "-")}, TotalBytes = {(TotalBytes is null ? "-" : "set")}, Media = {(Media is null ? "-" : "set")} }}";
 }
 
 /// <summary>Referer/cookie/dosya adı doğrulaması (pipe ve native host ortak). Hata metinleri alan DEĞERİ içermez.</summary>
@@ -40,9 +43,21 @@ public static class CaptureValidator
     /// <summary>Alanlar boşsa <c>options</c> null döner. Geçersizse false ve değer içermeyen hata.</summary>
     public static bool TryValidate(
         string? referer, string? cookie, string? fileName, out CaptureOptions? options, out string error,
-        bool refresh = false, long? totalBytes = null)
+        bool refresh = false, long? totalBytes = null, string? media = null)
     {
         options = null;
+        global::BoltFetch.Media.MediaKind? mediaKind = null;
+        if (media is not null)
+        {
+            if (media != "hls")
+            {
+                error = "media yalnız \"hls\" olabilir.";
+                return false;
+            }
+
+            mediaKind = global::BoltFetch.Media.MediaKind.Hls;
+        }
+
         if (totalBytes is <= 0)
         {
             error = "İndirme boyutu sıfırdan büyük olmalı.";
@@ -119,7 +134,7 @@ public static class CaptureValidator
         error = string.Empty;
         var capture = new CaptureOptions
         {
-            Referer = refererUri, Cookie = cookie, FileName = fileName?.Trim(), Refresh = refresh, TotalBytes = totalBytes,
+            Referer = refererUri, Cookie = cookie, FileName = fileName?.Trim(), Refresh = refresh, TotalBytes = totalBytes, Media = mediaKind,
         };
         options = capture.IsEmpty ? null : capture;
         return true;

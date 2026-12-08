@@ -178,7 +178,8 @@ public sealed class HttpProbe(HttpMessageInvoker client)
             FilenameSanitizer.Resolve(disposition, uri: redirected.FinalUri, originalUri: request.Uri),
             encoding,
             response.Version,
-            redirected.HeadersKept);
+            redirected.HeadersKept,
+            content.ContentType?.MediaType);
     }
 
     /// <summary>

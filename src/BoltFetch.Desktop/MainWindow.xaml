@@ -219,8 +219,15 @@
                     <DataGridTemplateColumn Header="Ad" Width="2*" MinWidth="140">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding Name}" ToolTip="{Binding Tooltip}" VerticalAlignment="Center" Margin="6,0"
-                                           TextTrimming="CharacterEllipsis" />
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Right" Background="#DBEAFE" CornerRadius="3" Padding="4,0" Margin="4,0,6,0" VerticalAlignment="Center"
+                                            ToolTip="HLS akışı: segmentler indirilip birleştirilir."
+                                            Visibility="{Binding IsHls, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="HLS" FontSize="10" FontWeight="SemiBold" Foreground="#1E40AF" />
+                                    </Border>
+                                    <TextBlock Text="{Binding Name}" ToolTip="{Binding Tooltip}" VerticalAlignment="Center" Margin="6,0"
+                                               TextTrimming="CharacterEllipsis" />
+                                </DockPanel>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>

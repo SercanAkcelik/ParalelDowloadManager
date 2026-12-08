@@ -1,5 +1,6 @@
 using BoltFetch.Engine;
 using BoltFetch.Ipc;
+using BoltFetch.Media;
 using BoltFetch.Models;
 using BoltFetch.Storage;
 using BoltFetch.Telemetry;
@@ -230,6 +231,16 @@ public sealed partial class DownloadManager
         if (e is null)
         {
             return new ChangeUrlResult(ChangeUrlStatus.NotFound);
+        }
+
+        if (e.Removing)
+        {
+            return new ChangeUrlResult(ChangeUrlStatus.InvalidState, Message: "Öğe siliniyor.");
+        }
+
+        if (e.Item.Media != MediaKind.File)
+        {
+            return new ChangeUrlResult(ChangeUrlStatus.InvalidState, Message: "Akış (HLS) indirmelerinin adresi bu sürümde değiştirilemez.");
         }
 
         if (e.Item.State is not (DownloadState.Paused or DownloadState.Failed) || e.Run is not null

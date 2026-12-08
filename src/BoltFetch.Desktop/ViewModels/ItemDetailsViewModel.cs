@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Windows.Input;
 using System.Windows.Threading;
 using BoltFetch.Desktop.Services;
+using BoltFetch.Media;
 using BoltFetch.Queue;
 using BoltFetch.Telemetry;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -202,7 +203,9 @@ public sealed partial class ItemDetailsViewModel : ObservableObject, IDisposable
         }
     }
 
-    public string SegmentCaption => _row.Progress is { SegmentMap.Count: > 0 } p
+    public string SegmentCaption => _row.Item.Media == MediaKind.Hls && _row.Progress is { } hls
+        ? $"HLS akışı: {hls.Segments.Total} parça, {hls.Segments.Completed} tamamlandı, {hls.Segments.Pending} bekliyor."
+        : _row.Progress is { SegmentMap.Count: > 0 } p
         ? $"{p.Segments.Total} segment: {p.Segments.Completed} tamamlandı, {p.Segments.Active} aktif, {p.Segments.Pending} bekliyor" +
           (p.Segments.Failed > 0 ? $", {p.Segments.Failed} başarısız" : string.Empty) +
           (p.Segments.Total > p.SegmentMap.Count ? $" (şerit {p.SegmentMap.Count} gruba birleştirildi)" : string.Empty)

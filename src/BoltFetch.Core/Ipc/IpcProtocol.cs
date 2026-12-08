@@ -9,7 +9,7 @@ public sealed class IpcProtocolException(string message) : Exception(message);
 
 /// <summary>
 /// Çerçeve: 4 bayt little-endian uzunluk + UTF-8 JSON gövde (sert sınır 64 KiB).
-/// Gövde: <c>{ "v": 1, "kind": "show" | "add", "url"?, "start", "referer"?, "cookie"?, "fileName"?, "refresh"?, "size"? }</c>. Yanıt: 1 bayt (0 kabul, 1 red).
+/// Gövde: <c>{ "v": 1, "kind": "show" | "add", "url"?, "start", "referer"?, "cookie"?, "fileName"?, "refresh"?, "size"?, "media"?: "hls" }</c>. Yanıt: 1 bayt (0 kabul, 1 red).
 /// </summary>
 public static class IpcProtocol
 {
@@ -37,6 +37,7 @@ public static class IpcProtocol
                     FileName = request.Capture?.FileName,
                     Refresh = request.Capture?.Refresh ?? false,
                     Size = request.Capture?.TotalBytes,
+                    Media = request.Capture?.Media is global::BoltFetch.Media.MediaKind.Hls ? "hls" : null,
                 },
             _ => throw new ArgumentException("Yalnız Show veya URL'li Add gönderilebilir.", nameof(request)),
         };
@@ -102,7 +103,7 @@ public static class IpcProtocol
                     throw new IpcProtocolException(error);
                 }
 
-                if (!CaptureValidator.TryValidate(wire.Referer, wire.Cookie, wire.FileName, out var capture, out var captureError, wire.Refresh, wire.Size))
+                if (!CaptureValidator.TryValidate(wire.Referer, wire.Cookie, wire.FileName, out var capture, out var captureError, wire.Refresh, wire.Size, wire.Media))
                 {
                     throw new IpcProtocolException(captureError); // hata metni alan değerlerini içermez
                 }
@@ -146,6 +147,8 @@ internal sealed class WireMessage
     public bool Refresh { get; set; }
 
     public long? Size { get; set; }
+
+    public string? Media { get; set; }
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

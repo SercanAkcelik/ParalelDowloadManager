@@ -101,6 +101,10 @@ public static class ErrorCatalog
         BoltFetchErrorCode.CorruptJournal => ("Devam bilgisi bozuk.", "Kısmi veri kullanılamıyor; dosya baştan indirilir.", SuggestedAction.RestartFromScratch),
         BoltFetchErrorCode.RateLimited => ("Sunucu istek sınırına ulaştı (429).", "Çok fazla bağlantı kullanılmış olabilir.", SuggestedAction.RetryWithFewerConnections),
         BoltFetchErrorCode.AllStalled => ("Sunucu yanıt vermeyi kesti.", "İndirilen kısım korunur; daha sonra devam edebilirsiniz.", SuggestedAction.ResumeLater),
+        BoltFetchErrorCode.MediaLiveStreamNotSupported => ("Canlı yayın indirilemez.", "Yalnız bitmiş (kayıttan oynatılan) akışlar indirilebilir; liste hâlâ güncelleniyor.", SuggestedAction.None),
+        BoltFetchErrorCode.MediaEncrypted => ("Akış şifreli ya da şifresi çözülemedi.", "Yalnız standart AES-128 desteklenir; DRM korumalı akışlar indirilemez.", SuggestedAction.None),
+        BoltFetchErrorCode.MediaSeparateAudio => ("Ses ayrı bir akışta.", "Bu akışta ses ve görüntü ayrı; birleştirme bu sürümde desteklenmiyor.", SuggestedAction.None),
+        BoltFetchErrorCode.MediaMalformed => ("Akış listesi geçersiz ya da desteklenmiyor.", "Adres bir HLS (.m3u8) listesi olmayabilir ya da liste beklenmeyen bir yapıda.", SuggestedAction.CheckUrl),
     };
 
     private static (string Message, string? Detail, SuggestedAction Action) HttpStatusInfo(int? status) => status switch

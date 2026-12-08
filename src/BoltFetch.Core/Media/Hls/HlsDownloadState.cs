@@ -1,12 +1,26 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace BoltFetch.Media.Hls;
 
+/// <summary>
+/// Devam bilgisi. Liste/varyant adresleri (imzalı sorgu içerebilir) düz yazılmaz; eşleme için SHA-256 özetleri saklanır.
+/// <see cref="OwnerId"/>: yöneticideki öğenin kimliği (CLI'da null). <see cref="Assembling"/>: birleştirilmiş dosya yayımlanmak üzere,
+/// <see cref="ExpectedLength"/> bayt olmalı (yayımlama sırasında kesinti kurtarması).
+/// </summary>
 internal sealed record HlsDownloadState(
-    string PlaylistUri, string? VariantUri, int SegmentCount, ulong Fingerprint, Dictionary<int, long> Completed);
+    string PlaylistHash, string? VariantHash, int SegmentCount, ulong Fingerprint, Dictionary<int, long> Completed)
+{
+    public string? OwnerId { get; set; }
+
+    public bool Assembling { get; set; }
+
+    public long ExpectedLength { get; set; }
+}
 
 [JsonSerializable(typeof(HlsDownloadState))]
 internal sealed partial class HlsJsonContext : JsonSerializerContext;
@@ -18,7 +32,7 @@ internal sealed class HlsCheckpoint
     private readonly string _directory;
     private long _lastSave;
 
-    public HlsCheckpoint(string outputPath, Uri playlistUri, Uri? variantUri, HlsMediaPlaylist media)
+    public HlsCheckpoint(string outputPath, Uri playlistUri, Uri? variantUri, HlsMediaPlaylist media, string? ownerId = null)
     {
         _path = outputPath + ".hls.json";
         _directory = outputPath + ".hlsparts";
@@ -28,11 +42,11 @@ internal sealed class HlsCheckpoint
             throw new IOException("HLS parça dizini bir dosya sistemi bağlantısı olamaz.");
         }
 
-        var expected = new HlsDownloadState(playlistUri.AbsoluteUri, variantUri?.AbsoluteUri,
-            media.Segments.Count, ComputeFingerprint(media), []);
+        var expected = new HlsDownloadState(Hash(playlistUri), variantUri is null ? null : Hash(variantUri),
+            media.Segments.Count, ComputeFingerprint(media), []) { OwnerId = ownerId };
         var previous = Load();
         if (previous is { Completed: { } completed } &&
-            previous.PlaylistUri == expected.PlaylistUri && previous.VariantUri == expected.VariantUri &&
+            previous.PlaylistHash == expected.PlaylistHash && previous.VariantHash == expected.VariantHash &&
             previous.SegmentCount == expected.SegmentCount && previous.Fingerprint == expected.Fingerprint)
         {
             foreach (var (index, length) in completed)
@@ -55,6 +69,50 @@ internal sealed class HlsCheckpoint
     }
 
     public HlsDownloadState State { get; }
+
+    public static string Hash(Uri uri) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri.AbsoluteUri)));
+
+    /// <summary>Hedefteki <c>.hls.json</c>; yok/okunamıyorsa null.</summary>
+    public static HlsDownloadState? ReadState(string outputPath)
+    {
+        try
+        {
+            using var file = File.OpenRead(outputPath + ".hls.json");
+            return file.Length <= MaxStateBytes
+                ? JsonSerializer.Deserialize(file, HlsJsonContext.Default.HlsDownloadState)
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Devam bilgisi bu indirmeye ait mi. Sahip kimliği verilmişse: aynı kimlik ya da sahipsiz (CLI) durumda liste özeti eşleşmesi;
+    /// verilmemişse liste özeti eşleşmesi.
+    /// </summary>
+    public static bool StateBelongsTo(HlsDownloadState? state, Uri playlistUri, string? ownerId)
+    {
+        if (state is null)
+        {
+            return false;
+        }
+
+        var sameList = state.PlaylistHash == Hash(playlistUri);
+        return ownerId is null ? sameList : state.OwnerId == ownerId || (state.OwnerId is null && sameList);
+    }
+
+    public static bool StateBelongsTo(string outputPath, Uri playlistUri, string? ownerId) =>
+        StateBelongsTo(ReadState(outputPath), playlistUri, ownerId);
+
+    /// <summary>Birleştirilmiş dosya yayımlanmadan hemen önce: kesinti olursa devamda hedefin tamamlandığı anlaşılsın.</summary>
+    public void MarkAssembling(long length)
+    {
+        State.Assembling = true;
+        State.ExpectedLength = length;
+        Save();
+    }
 
     public string SegmentPath(int index) =>
         Path.Combine(_directory, (index + 1).ToString("D5", CultureInfo.InvariantCulture) + ".seg");
@@ -84,9 +142,18 @@ internal sealed class HlsCheckpoint
         _lastSave = Stopwatch.GetTimestamp();
     }
 
-    public void Remove()
+    public void Remove() => RemoveFiles(_path, _directory);
+
+    /// <summary>Durum dosyası ve indiricinin kendi adlandırdığı parça dosyaları; dizin boşsa silinir.</summary>
+    public static void RemoveFiles(string statePath, string directory)
     {
-        foreach (var file in Directory.EnumerateFiles(_directory))
+        if (!Directory.Exists(directory))
+        {
+            File.Delete(statePath);
+            return;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(directory))
         {
             var name = Path.GetFileName(file.AsSpan());
             var stem = name.EndsWith(".tmp", StringComparison.Ordinal) ? name[..^4] : name;
@@ -97,9 +164,11 @@ internal sealed class HlsCheckpoint
             }
         }
 
-        File.Delete(_path);
-        Directory.Delete(_directory);
+        File.Delete(statePath);
+        Directory.Delete(directory);
     }
+
+    public static void RemoveFilesFor(string outputPath) => RemoveFiles(outputPath + ".hls.json", outputPath + ".hlsparts");
 
     private HlsDownloadState? Load()
     {

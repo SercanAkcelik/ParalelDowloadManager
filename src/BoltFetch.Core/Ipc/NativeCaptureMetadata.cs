@@ -2,8 +2,8 @@ using System.Text.Json;
 
 namespace BoltFetch.Ipc;
 
-/// <summary>Tarayıcının native mesajındaki isteğe bağlı yenileme alanları.</summary>
-public readonly record struct NativeCaptureMetadata(bool Refresh, long? TotalBytes)
+/// <summary>Tarayıcının native mesajındaki isteğe bağlı yenileme ve akış türü alanları.</summary>
+public readonly record struct NativeCaptureMetadata(bool Refresh, long? TotalBytes, global::BoltFetch.Media.MediaKind? Media = null)
 {
     public override string ToString() => nameof(NativeCaptureMetadata);
 
@@ -21,6 +21,7 @@ public readonly record struct NativeCaptureMetadata(bool Refresh, long? TotalByt
 
             var refresh = false;
             long? size = null;
+            global::BoltFetch.Media.MediaKind? mediaKind = null;
             foreach (var property in doc.RootElement.EnumerateObject())
             {
                 if (property.NameEquals("refresh"))
@@ -32,6 +33,18 @@ public readonly record struct NativeCaptureMetadata(bool Refresh, long? TotalByt
                     }
 
                     refresh = property.Value.GetBoolean();
+                }
+                else if (property.NameEquals("media"))
+                {
+                    if (property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == "hls")
+                    {
+                        mediaKind = global::BoltFetch.Media.MediaKind.Hls;
+                    }
+                    else if (property.Value.ValueKind != JsonValueKind.Null)
+                    {
+                        error = "media yalnız \"hls\" olabilir.";
+                        return false;
+                    }
                 }
                 else if (property.NameEquals("size"))
                 {
@@ -51,7 +64,7 @@ public readonly record struct NativeCaptureMetadata(bool Refresh, long? TotalByt
                 }
             }
 
-            metadata = new NativeCaptureMetadata(refresh, size);
+            metadata = new NativeCaptureMetadata(refresh, size, mediaKind);
             error = string.Empty;
             return true;
         }

@@ -16,6 +16,7 @@ internal sealed class HlsHttpSession : IDisposable
     private readonly HttpClient _client;
     private readonly string _userAgent;
     private readonly SharedTokenBucket? _rate;
+    private readonly SharedTokenBucket? _global;
 
     public HlsHttpSession(HlsDownloadRequest request)
     {
@@ -32,7 +33,8 @@ internal sealed class HlsHttpSession : IDisposable
         };
         _userAgent = UserAgentPolicy.Resolve(_network);
         _client = new HttpClient(ConnectionFactory.CreateHandler(_network)) { Timeout = ReadTimeout };
-        _rate = SharedTokenBucket.Create(request.MaxBytesPerSecond);
+        _rate = request.RateBucket ?? SharedTokenBucket.Create(request.MaxBytesPerSecond);
+        _global = request.GlobalBucket;
     }
 
     public async Task<HlsPlaylist> ReadPlaylistAsync(Uri uri, CancellationToken token)
@@ -212,7 +214,7 @@ internal sealed class HlsHttpSession : IDisposable
     {
         using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var buffer = ArrayPool<byte>.Shared.Rent(applyRate && _rate is not null ? SharedTokenBucket.MinBurstBytes : 64 * 1024);
+        var buffer = ArrayPool<byte>.Shared.Rent(applyRate && (_rate is not null || _global is not null) ? SharedTokenBucket.MinBurstBytes : 64 * 1024);
         try
         {
             long total = 0;
@@ -243,9 +245,17 @@ internal sealed class HlsHttpSession : IDisposable
                 }
 
                 total = checked(total + read);
-                if (applyRate && _rate is not null)
+                if (applyRate)
                 {
-                    await _rate.ConsumeAsync(read, token).ConfigureAwait(false);
+                    if (_rate is not null)
+                    {
+                        await _rate.ConsumeAsync(read, token).ConfigureAwait(false);
+                    }
+
+                    if (_global is not null)
+                    {
+                        await _global.ConsumeAsync(read, token).ConfigureAwait(false);
+                    }
                 }
 
                 await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);

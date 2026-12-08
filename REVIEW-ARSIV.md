@@ -305,3 +305,18 @@ Sonuç: revize 1 Opus tarafından uygulandı (Codex ilerlemedi), onaylandı (202
 
 ## Faz 19 Bölüm 1 — Opus incelemesi (kapandı)
 1. `QueueCompletionMonitor`: çevrimde aktiften Paused'a geçen öğe varsa `QueueCompleted` yükseltilmez (durdurma saatinde "bitince kapat" tetiklenmesin). Codex Bölüm 2'de düzeltti + test. Ek Opus düzeltmesi: `WindowsPowerActions` hataları yakalanıp kullanıcıya bildirilir, `async void Shutdown` kaldırıldı.
+
+
+## Faz 21b-2 — revize 1 (kapandı) (Codex incelemesi `docs/briefs/21b2-codex-inceleme.md` + Opus kararı)
+Alınanlar:
+1. **Silmede sahiplik (C1):** `.hlsparts` altında yalnız indiricinin kendi ürettiği adlar silinir (durum dosyasındaki segment sayısına göre `00001.seg`…, init/assembly adları); joker `*.seg` yok. Dizin yalnız boşsa silinir. Test: yabancı `backup.seg` korunur.
+2. **Hedef sahipliği (C2):** `.hls.json`'a sahip öğe kimliği (`OwnerId`) yazılır. Başka öğe (farklı Id) mevcut durum dosyasını benimsemez → `ad (1)`. Devamda (kayıtlı `FinalPath`) durum dosyası başka sahipliyse ya da playlist özeti tutmuyorsa üzerine yazılmaz → hata (`DiskWriteFailed` değil, anlaşılır bir kod/mesaj) ya da yeni ad; hedef kilidi altında. Test: iptal edilen A + aynı URL'li B senaryosu.
+3. **Silme ↔ devam yarışı (C3):** `RemoveWithResultAsync` ilk kilitte öğeyi "siliniyor" olarak işaretlesin; `Resume/Retry/ScheduleLocked/zamanlayıcı` bu öğeyi başlatmasın (18a'daki `ChangingUrl` deseni gibi). Bu yarış HLS'ye özgü değilse de düzelt + test.
+5. **Yayımlama sırasında kesinti (C5):** açılışta/devamda: hedef dosya var ve `.hls.json` tamamlanmış birleştirmeyi gösteriyorsa → Completed say (ya da durum dosyası yoksa ve hedef boyutu tahminle uyumluysa tamamlandı kabul etme — en güvenlisi: birleştirmeden önce durum dosyasına `Assembling` + beklenen boyut yaz; açılışta hedef bu boyuttaysa Completed, `.part` varsa birleştirmeyi yeniden yap). Test: birleştirme sonrası kuyruk yazımı olmadan "çökme" benzetimi.
+6. **`.hls.json`'da imzalı URL (C6, kısmi):** durum dosyası playlist/varyant URL'sini düz yazmaz; eşleme için SHA-256 özeti saklar. (`queue.json`'daki URL genel politika — bu adımda değişmez.)
+7. **İçerik türüyle HLS (C7):** (a) `DownloadPreview`/probe sonucuna `ContentType` ekle (Engine'de yalnız salt okunur alan doldurma; motor davranışı değişmez). Ekle penceresi `.m3u8` olmayan ama mpegurl içerik türlü adreste HLS ön izlemesine geçer. (b) Uzantıdan gelen ipucu: `CaptureOptions.Media` (`"hls"`) — `IpcProtocol` + `NativeCaptureMetadata` (`src/BoltFetch.NativeHost`, `src/BoltFetch.Core/Ipc`, `NativeMessaging`) + `extension/background.js` `sendDownload`'a `media` alanı (yalnız popup'taki medya listesinden gönderimde) → `AddAndStart`/Ekle penceresi `Media = Hls`. Doğrulama: yalnız `"hls"` kabul, başka değer red. Testler: uzantısız master listeyle ön izleme + varyant + ekleme; IPC alanı gidiş-dönüş + red.
+8. **Bağlantı bütçesi (C8):** HLS çalışırken zamanlayıcı onun payını düşürüp başka öğeye vermesin (HLS payı çalışma boyunca sabit) — ya da HLS indiriciye çalışırken paralellik/hız değişimini ileten küçük bir denetim nesnesi ekle. Hangisi daha az riskliyse; öğe hız sınırının çalışırken HLS'ye ulaşması tercih edilir. Test: host bütçesi aşılmaz.
+9. **HTTP hata testleri (C9):** `MockHlsServer`'a segment/playlist için durum kodu seçeneği; 401/403/404 ve tükenen 429 → `Failed`, `HttpStatus`, `ErrorCatalog` eylemi.
+
+Alınmayan:
+4. `OutputSelected` bildirim/kalıcılık sırası — motorun mevcut `OnTargetSelected` deseniyle aynı; tutarlılık için değiştirilmedi.

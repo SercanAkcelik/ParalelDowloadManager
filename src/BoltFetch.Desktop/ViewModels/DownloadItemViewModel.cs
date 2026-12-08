@@ -1,5 +1,6 @@
 using System.IO;
 using BoltFetch.Desktop.Services;
+using BoltFetch.Media;
 using BoltFetch.Queue;
 using BoltFetch.Telemetry;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -50,7 +51,12 @@ public sealed class DownloadItemViewModel : ObservableObject
 
     public long? TotalBytes => _progress?.TotalBytes ?? _item.TotalBytes;
 
-    public string SizeText => Formatting.Bytes(TotalBytes);
+    /// <summary>HLS akışı: boyut segmentlerden tahmin edilir; tamamlanana kadar "~" ile gösterilir.</summary>
+    public bool IsHls => _item.Media == MediaKind.Hls;
+
+    public string SizeText => IsHls && !IsCompleted
+        ? TotalBytes is > 0 ? "~" + Formatting.Bytes(TotalBytes) : "akış"
+        : Formatting.Bytes(TotalBytes);
 
     public double ReceivedBytes => AcceptsProgress && _progress is not null
         ? (TotalBytes is > 0 and var t ? Math.Min(_progress.ReceivedBytes, t) : _progress.ReceivedBytes)

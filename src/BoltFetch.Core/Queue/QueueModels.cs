@@ -1,3 +1,4 @@
+using BoltFetch.Media;
 using BoltFetch.Models;
 using BoltFetch.Telemetry;
 
@@ -76,6 +77,12 @@ public sealed class AddDownloadRequest
     /// <summary>true (varsayılan): <see cref="DownloadState.Queued"/>; false: <see cref="DownloadState.Paused"/> olarak eklenir.</summary>
     public bool StartImmediately { get; init; } = true;
 
+    /// <summary>İndirme türü; <see cref="MediaKind.Hls"/> ise adres bir .m3u8 listesidir (segmentler birleştirilir).</summary>
+    public MediaKind Media { get; init; } = MediaKind.File;
+
+    /// <summary>HLS varyant yükseklik sınırı (örn. 720); null = en yüksek. Yalnız <see cref="MediaKind.Hls"/> için.</summary>
+    public int? MaxHeight { get; init; }
+
     /// <summary>
     /// Bu isteğin kopyası; yalnız başlıklar (ör. Referer) ve cookie değiştirilir. Tarayıcıdan gelen referer/cookie'yi
     /// (kullanıcının Ekle penceresinde oluşturduğu) isteğe eklemek için; başka bir alan eklenirse burada da kopyalanmalı.
@@ -99,6 +106,8 @@ public sealed class AddDownloadRequest
             ComputeHash = ComputeHash,
             ForceResume = ForceResume,
             StartImmediately = StartImmediately,
+            Media = Media,
+            MaxHeight = MaxHeight,
         };
 }
 
@@ -171,6 +180,12 @@ public sealed record DownloadItem
 
     /// <summary>Tamamlandıysa hesaplanan özet.</summary>
     public string? Hash { get; init; }
+
+    /// <summary>İndirme türü (eski kuyruk dosyalarında <see cref="MediaKind.File"/>).</summary>
+    public MediaKind Media { get; init; }
+
+    /// <summary>HLS varyant yükseklik sınırı; null = en yüksek.</summary>
+    public int? MaxHeight { get; init; }
 
     public bool IsActive => State is DownloadState.Starting or DownloadState.Downloading or DownloadState.Pausing;
 }

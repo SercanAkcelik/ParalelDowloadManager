@@ -14,12 +14,13 @@ internal sealed class PipeHostBackend(string baseDirectory, NativeCaptureMetadat
 
     public Task<PipeSendResult> SendAsync(CommandLineRequest request, TimeSpan connectTimeout, CancellationToken cancellationToken)
     {
-        if (metadata.Refresh || metadata.TotalBytes.HasValue)
+        if (metadata.Refresh || metadata.TotalBytes.HasValue || metadata.Media.HasValue)
         {
             var capture = (request.Capture ?? new CaptureOptions()) with
             {
                 Refresh = metadata.Refresh,
                 TotalBytes = metadata.TotalBytes,
+                Media = metadata.Media,
             };
             request = request with { Capture = capture };
         }

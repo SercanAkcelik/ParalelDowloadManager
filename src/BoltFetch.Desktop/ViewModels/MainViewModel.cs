@@ -7,6 +7,7 @@ using BoltFetch.Desktop.Services;
 using BoltFetch.Engine;
 using BoltFetch.Integration;
 using BoltFetch.Ipc;
+using BoltFetch.Media;
 using BoltFetch.Queue;
 using BoltFetch.Settings;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -426,6 +427,7 @@ public sealed partial class MainViewModel : ObservableObject
             UserAgent = _settings.UserAgent,
             HttpVersion = _settings.EffectiveHttpVersion,
             ComputeHash = _settings.ComputeHash,
+            Media = capture?.Media == MediaKind.Hls || MediaDetector.IsHlsUrl(url) ? MediaKind.Hls : MediaKind.File, // en yüksek varyant (MaxHeight boş)
         };
         AddRequests([request]);
     }
