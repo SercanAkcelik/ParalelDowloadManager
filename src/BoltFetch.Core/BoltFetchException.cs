@@ -90,6 +90,21 @@ public enum BoltFetchErrorCode
 
     /// <summary>ffmpeg ses ile görüntüyü birleştiremedi.</summary>
     MediaMuxFailed,
+
+    /// <summary>yt-dlp.exe bulunamadı (YouTube öğesi başlatılamadı); kullanıcı onayıyla kurulabilir.</summary>
+    YtDlpNotFound,
+
+    /// <summary>YouTube videosu oturum açmayı gerektiriyor (yaş sınırı, "bot değilim" doğrulaması); tarayıcı çerezi desteklenmiyor.</summary>
+    YtDlpSignInRequired,
+
+    /// <summary>YouTube videosu kullanılamıyor (özel, kaldırılmış, bölge kısıtlı).</summary>
+    YtDlpUnavailable,
+
+    /// <summary>YouTube istek sınırı uyguluyor (HTTP 429); daha sonra devam edilmeli.</summary>
+    YtDlpRateLimited,
+
+    /// <summary>yt-dlp başka bir nedenle başarısız oldu.</summary>
+    YtDlpFailed,
 }
 
 public sealed class BoltFetchException : Exception

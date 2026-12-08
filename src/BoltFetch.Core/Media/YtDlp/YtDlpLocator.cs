@@ -9,6 +9,9 @@ public static class YtDlpLocator
     internal static string InstallDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BoltFetch", "tools", "yt-dlp");
 
+    /// <summary>BoltFetch'in onaylı kurulumla yazdığı yt-dlp.exe yolu (kurulum klasörü); dosya var olmayabilir.</summary>
+    public static string ManagedPath => Path.Combine(InstallDirectory, ExecutableName);
+
     public static string? Find(string? configured)
     {
         if (File.Exists(configured))

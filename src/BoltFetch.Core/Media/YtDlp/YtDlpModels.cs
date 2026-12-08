@@ -2,7 +2,10 @@ using System.Text.Json.Serialization;
 
 namespace BoltFetch.Media.YtDlp;
 
-public sealed record YtDlpOptions(string? FfmpegPath = null, bool MergeToMp4 = false);
+/// <param name="FfmpegPath">ffmpeg.exe tam yolu (<c>--ffmpeg-location</c>); null → yt-dlp kendi arar.</param>
+/// <param name="MergeToMp4">Ayrı ses ve görüntü <c>.mp4</c> içinde birleştirilir.</param>
+/// <param name="LimitRateBytesPerSecond">Başlangıç hız sınırı (<c>--limit-rate</c>, bayt/sn); süreç başladıktan sonra değişmez. null/0 → sınırsız.</param>
+public sealed record YtDlpOptions(string? FfmpegPath = null, bool MergeToMp4 = false, long? LimitRateBytesPerSecond = null);
 
 public sealed record YtDlpProgress(long? DownloadedBytes, long? TotalBytes, long? EstimatedTotalBytes, double? SpeedBytesPerSecond);
 

@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.IO;
 using BoltFetch.Desktop.Services;
 using BoltFetch.Engine;
 using BoltFetch.Media.Tools;
+using BoltFetch.Media.YtDlp;
 using BoltFetch.Models;
 using BoltFetch.Settings;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -16,13 +18,17 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly IDialogService _dialogs;
     private readonly BrowserIntegration? _browser;
     private readonly FfmpegSetupService _ffmpegSetup;
+    private readonly YouTubeServices _youTube;
 
     public SettingsViewModel(
-        AppSettings current, IDialogService dialogs, BrowserIntegration? browser = null, FfmpegSetupService? ffmpegSetup = null)
+        AppSettings current, IDialogService dialogs, BrowserIntegration? browser = null, FfmpegSetupService? ffmpegSetup = null,
+        YouTubeServices? youTube = null)
     {
         _browser = browser;
         _ffmpegSetup = ffmpegSetup ?? FfmpegSetupService.Default;
+        _youTube = youTube ?? YouTubeServices.Default;
         _ffmpegPath = current.FfmpegPath ?? string.Empty;
+        _ytDlpPath = current.YtDlpPath ?? string.Empty;
         _browserStatus = browser?.StatusText ?? string.Empty;
         _original = current.Clone();
         _dialogs = dialogs;
@@ -220,6 +226,92 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>yt-dlp.exe tam yolu (isteğe bağlı; boşsa kurulum klasörü ve PATH aranır).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(YtDlpStatus))]
+    private string _ytDlpPath;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(YtDlpStatus))]
+    private string? _ytDlpVersionNote;
+
+    /// <summary>
+    /// Şu an kullanılacak yt-dlp: bulunan yol ya da "bulunamadı" (+ varsa denetlenen sürüm notu). Yalnız dosya varlığına bakar;
+    /// yt-dlp yalnız kullanıcı "Sürümü denetle"ye basınca çalıştırılır.
+    /// </summary>
+    public string YtDlpStatus => (_youTube.FindYtDlp(string.IsNullOrWhiteSpace(YtDlpPath) ? null : YtDlpPath.Trim().Trim('"')) is { } found
+        ? "Bulundu: " + found
+        : "Bulunamadı (YouTube indirmek için gerekli).") + (YtDlpVersionNote is null ? string.Empty : Environment.NewLine + YtDlpVersionNote);
+
+    [RelayCommand]
+    private void BrowseYtDlp()
+    {
+        if (_dialogs.PickFile("yt-dlp.exe dosyasını seçin", "yt-dlp|yt-dlp.exe", YtDlpPath) is { } path)
+        {
+            YtDlpPath = path;
+        }
+    }
+
+    /// <summary>Bulunan yt-dlp'nin <c>--version</c> çıktısını okur (kullanıcı eylemi); 60 günden eskiyse uyarır.</summary>
+    [RelayCommand]
+    private async Task CheckYtDlpVersionAsync()
+    {
+        if (_youTube.FindYtDlp(string.IsNullOrWhiteSpace(YtDlpPath) ? null : YtDlpPath.Trim().Trim('"')) is not { } path)
+        {
+            YtDlpVersionNote = null;
+            return;
+        }
+
+        string? version;
+        try
+        {
+            version = await YtDlpLocator.GetVersionAsync(path, _youTube.VersionRunner).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        {
+            version = null;
+        }
+
+        YtDlpVersionNote = version is null
+            ? "Sürüm okunamadı."
+            : YtDlpLocator.IsStale(version)
+                ? $"Sürüm {version} — 60 günden eski; YouTube sık değiştiği için güncellemeniz önerilir."
+                : $"Sürüm {version}";
+    }
+
+    /// <summary>Onay diyaloğu → indirme (ilerleme penceresi) → kurulum klasörüne yerleştirme. Onaysız ağ isteği yok.</summary>
+    [RelayCommand]
+    private async Task InstallYtDlpAsync()
+    {
+        if (await _youTube.YtDlpSetup.InstallAsync(_dialogs) is { } installed)
+        {
+            AdoptInstalledYtDlp(installed);
+        }
+    }
+
+    /// <summary>Yeni sürümü aynı onay akışıyla indirip değiştirir.</summary>
+    [RelayCommand]
+    private async Task UpdateYtDlpAsync()
+    {
+        if (await _youTube.YtDlpSetup.UpdateAsync(_dialogs) is { } installed)
+        {
+            AdoptInstalledYtDlp(installed);
+            await CheckYtDlpVersionAsync().ConfigureAwait(true);
+        }
+    }
+
+    private void AdoptInstalledYtDlp(string installed)
+    {
+        // Elle seçilmiş başka bir dosya varsa kurulan kopya yok sayılırdı: ayar kurulan dosyaya çevrilir.
+        if (!string.IsNullOrWhiteSpace(YtDlpPath) && !string.Equals(YtDlpPath.Trim().Trim('"'), installed, StringComparison.OrdinalIgnoreCase))
+        {
+            YtDlpPath = installed;
+        }
+
+        YtDlpVersionNote = null;
+        OnPropertyChanged(nameof(YtDlpStatus));
+    }
+
     public bool IsManualProxy => ProxyModeIndex == (int)ProxyMode.Manual;
 
     [RelayCommand]
@@ -269,6 +361,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         };
         draft.UserAgent = UserAgent;
         draft.FfmpegPath = FfmpegPath;
+        draft.YtDlpPath = YtDlpPath;
         draft.ComputeHash = ComputeHash;
         draft.MonitorClipboard = MonitorClipboard;
         draft.StartWithWindows = StartWithWindows;

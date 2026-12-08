@@ -151,6 +151,15 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
 - [ ] Ses ayrı akışta olan bir HLS ana listesi (`#EXT-X-MEDIA:TYPE=AUDIO,URI=…`) ekleyin. ffmpeg yokken öğe indirmeye başlamadan **Ses ve görüntüyü birleştirmek için ffmpeg gerekli** hatasıyla düşmeli ve **ffmpeg'i kur** düğmesi görünmeli; onaylayıp kurunca öğe kendiliğinden yeniden denenmeli. Çıktı `.mp4` olmalı ve oynatıcıda ses ile görüntü eşzamanlı çalmalı.
 - [ ] Uzantıda bir DASH sayfası algılandığında açılır penceredeki **BoltFetch ile indir** düğmesi etkin olmalı; masaüstünde “DASH akışı” olarak açılmalı.
 
+## Faz 21d — YouTube (yt-dlp)
+
+- [ ] yt-dlp **yüklü değilken** (PATH'te yok, `%LOCALAPPDATA%\BoltFetch\tools\yt-dlp` boş) **Ayarlar → yt-dlp** satırında “Bulunamadı” yazmalı. **İndir ve kur…** → onay penceresinde kaynak `github.com/yt-dlp/yt-dlp`, ~18 MB, **Unlicense** ve kullanım şartları notu görünmeli (ffmpeg metni olmamalı). **Hayır** deyin: hiçbir şey indirilmemeli. Sonra **Evet** ile kurun (ilerleme/iptal çalışmalı); **Sürümü denetle** sürümü göstermeli, 60 günden eskiyse güncelleme uyarısı çıkmalı; **Güncelle…** aynı onay akışını izlemeli.
+- [ ] **URL ekle** penceresine bir YouTube izleme adresi (`youtube.com/watch?v=…`, `youtu.be/…`, `shorts/…`) yapıştırın. İlk kullanımda kullanım şartları notu bir kez görünmeli. yt-dlp yoksa “yt-dlp'yi kur…” önerilmeli; varsa birkaç saniye içinde başlık ve **kalite listesi** (En iyi, 1080p, 720p…, Yalnız ses) gelmeli ve ad başlıktan türemeli. Kurulu yt-dlp, BoltFetch'in kendi kopyası ve 60 günden eskiyse “güncellensin mi?” sorulmalı; **Hayır** → mevcut sürümle devam.
+- [ ] ffmpeg **yokken** ses+görüntü ayrı bir kalite seçin: “ffmpeg'i kur…” önerilmeli. Canlı yayın adresinde açık hata görünmeli ve **Ekle** kapalı kalmalı. Oynatma listesi / kanal adresi YouTube video olarak tanınmamalı.
+- [ ] Bir videoyu (hakkınız olan bir içerik) ekleyin: öğede **YouTube** rozeti, ilerleme ve “~” boyut; bitince tek dosya hedef klasörde, **ses ve görüntü birlikte** oynamalı. Hedef klasörde indirme sürerken `.boltfetch-…` hazırlık klasörü olmalı, bitince kalmamalı. Aynı ad doluysa `ad (1).uzantı` olmalı (kapsayıcı yt-dlp'nin seçimidir: mp4, webm ya da mkv olabilir).
+- [ ] İndirme sürerken **Duraklat** → süreç kapanmalı (Görev Yöneticisi'nde yt-dlp kalmamalı), **Devam** kaldığı yerden sürmeli. Uygulamayı kapatıp açın, devam ettirin. Duraklatılmış öğeyi **Dosyayla birlikte sil**: hazırlık klasörü silinmeli, hedefteki başka dosyalara dokunulmamalı.
+- [ ] Tarayıcı uzantısı: YouTube izleme sayfasında açılır pencerede **Bu videoyu BoltFetch ile indir** düğmesi görünmeli (başka sitede görünmemeli; tarayıcı yalnız “etkin sekme” izni kullanır, ek uyarı çıkmamalı). Düğme masaüstünde YouTube öğesini açmalı (**Sormadan başlat** açıksa en iyi kaliteyle doğrudan başlamalı).
+
 ## Bilinen gözlemler
 
 - `--add` ve `--start` olmadan çalıştırıldığında URL ekle diyalogu açılır.

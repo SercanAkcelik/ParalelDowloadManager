@@ -43,7 +43,7 @@ public readonly record struct NativeCaptureMetadata(bool Refresh, long? TotalByt
                     }
                     else if (property.Value.ValueKind != JsonValueKind.Null)
                     {
-                        error = "media yalnız \"hls\" ya da \"dash\" olabilir.";
+                        error = "media yalnız \"hls\", \"dash\" ya da \"youtube\" olabilir.";
                         return false;
                     }
                 }

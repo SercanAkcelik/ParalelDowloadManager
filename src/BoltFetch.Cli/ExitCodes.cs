@@ -37,6 +37,11 @@ internal static class ExitCodes
         BoltFetchErrorCode.MediaMuxerRequired => Usage,
         BoltFetchErrorCode.MediaMuxFailed => Disk,
         BoltFetchErrorCode.MediaMalformed => Network,
+        BoltFetchErrorCode.YtDlpNotFound => Usage, // kuyruk hatası; "bulunamadı" çıkış kodu (9) CLI ytdlp komutunun kendi özel durumundadır
+        BoltFetchErrorCode.YtDlpSignInRequired => Usage,
+        BoltFetchErrorCode.YtDlpUnavailable => Usage,
+        BoltFetchErrorCode.YtDlpRateLimited => Network,
+        BoltFetchErrorCode.YtDlpFailed => Network,
         BoltFetchErrorCode.RateLimited => Network,
         BoltFetchErrorCode.AllStalled => Network,
         BoltFetchErrorCode.ProbeTimeout => Network,

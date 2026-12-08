@@ -37,6 +37,9 @@
     <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\ScheduleSettingsViewModel.cs" Link="Desktop\ScheduleSettingsViewModel.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\Services\Formatting.cs" Link="Desktop\Formatting.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\Services\FfmpegSetupService.cs" Link="Desktop\FfmpegSetupService.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\Services\YtDlpSetupService.cs" Link="Desktop\YtDlpSetupService.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\Services\YouTubeServices.cs" Link="Desktop\YouTubeServices.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\DownloadItemViewModel.cs" Link="Desktop\DownloadItemViewModel.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\ToolInstallViewModel.cs" Link="Desktop\ToolInstallViewModel.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\SettingsViewModel.cs" Link="Desktop\SettingsViewModel.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\Services\BrowserIntegration.cs" Link="Desktop\BrowserIntegration.cs" />

@@ -9,7 +9,7 @@ public sealed class IpcProtocolException(string message) : Exception(message);
 
 /// <summary>
 /// Çerçeve: 4 bayt little-endian uzunluk + UTF-8 JSON gövde (sert sınır 64 KiB).
-/// Gövde: <c>{ "v": 1, "kind": "show" | "add", "url"?, "start", "referer"?, "cookie"?, "fileName"?, "refresh"?, "size"?, "media"?: "hls" | "dash" }</c>. Yanıt: 1 bayt (0 kabul, 1 red).
+/// Gövde: <c>{ "v": 1, "kind": "show" | "add", "url"?, "start", "referer"?, "cookie"?, "fileName"?, "refresh"?, "size"?, "media"?: "hls" | "dash" | "youtube" }</c>. Yanıt: 1 bayt (0 kabul, 1 red).
 /// </summary>
 public static class IpcProtocol
 {
@@ -106,6 +106,11 @@ public static class IpcProtocol
                 if (!CaptureValidator.TryValidate(wire.Referer, wire.Cookie, wire.FileName, out var capture, out var captureError, wire.Refresh, wire.Size, wire.Media))
                 {
                     throw new IpcProtocolException(captureError); // hata metni alan değerlerini içermez
+                }
+
+                if (capture?.Media == global::BoltFetch.Media.MediaKind.YouTube && !global::BoltFetch.Media.MediaDetector.IsYouTubeUrl(uri))
+                {
+                    throw new IpcProtocolException("media \"youtube\" yalnız bir YouTube video adresiyle kullanılabilir.");
                 }
 
                 return new CommandLineRequest(CommandKind.Add, uri, wire.Start, Capture: capture);

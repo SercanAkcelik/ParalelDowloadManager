@@ -5,6 +5,7 @@ using BoltFetch.Media;
 using BoltFetch.Media.Dash;
 using BoltFetch.Media.Hls;
 using BoltFetch.Media.Tools;
+using BoltFetch.Media.YtDlp;
 using BoltFetch.Models;
 using BoltFetch.Settings;
 using BoltFetch.Storage;
@@ -32,6 +33,10 @@ public sealed partial class DownloadManager
             else if (e.Item.Media == MediaKind.Dash)
             {
                 result = await RunDashAsync(e, run).ConfigureAwait(false);
+            }
+            else if (e.Item.Media == MediaKind.YouTube)
+            {
+                result = await RunYouTubeAsync(e, run).ConfigureAwait(false);
             }
             else
             {
@@ -326,6 +331,357 @@ public sealed partial class DownloadManager
         }
     }
 
+    // ---- YouTube (yt-dlp) ----
+
+    private string? _ytDlpPath;
+
+    /// <summary>
+    /// yt-dlp.exe yolu (YouTube öğeleri; null/boş → kurulum klasörü <c>%LOCALAPPDATA%\BoltFetch\tools\yt-dlp</c>, sonra PATH).
+    /// Çalışan indirmeyi etkilemez; sonraki başlatmalar kullanır.
+    /// </summary>
+    public void SetYtDlpPath(string? path)
+    {
+        lock (_lock)
+        {
+            _ytDlpPath = string.IsNullOrWhiteSpace(path) ? null : path.Trim();
+        }
+    }
+
+    /// <summary>Hedef klasörde öğeye özel hazırlık dizini: yt-dlp tüm ara dosyalarını burada üretir (sahiplik kimlikten bellidir).</summary>
+    internal static string YouTubeStagingDirectory(string targetFolder, Guid id) =>
+        Path.Combine(Path.GetFullPath(targetFolder), ".boltfetch-" + id.ToString("N"));
+
+    /// <summary>Hazırlık dizinindeki yt-dlp çıktılarının ortak öneki (<c>-o</c> şablonu <c>media.%(ext)s</c>); yalnız bu önekli dosyalar silinir.</summary>
+    internal const string YouTubeStagingBaseName = "media";
+
+    private static readonly string[] MediaExtensions = [".mp4", ".mkv", ".webm", ".m4a", ".mp3", ".opus", ".ogg", ".mov", ".flv", ".m4v", ".ts", ".aac", ".wav"];
+
+    /// <summary>
+    /// Nihai dosya adının uzantısız kökü: kullanıcının adı, yoksa video başlığı, yoksa video kimliği, yoksa "video". Temizlenir,
+    /// bilinen medya uzantısı kırpılır ve 120 karaktere indirilir (hazırlık dizini ve yt-dlp ara adları için yol payı).
+    /// </summary>
+    internal static string YouTubeBaseName(string? requested, string? title, Uri url)
+    {
+        foreach (var candidate in new[] { requested, title, MediaDetector.TryGetYouTubeVideoId(url, out var id) ? id : null })
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                continue;
+            }
+
+            var name = FilenameSanitizer.Sanitize(candidate);
+            if (MediaExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase))
+            {
+                name = FilenameSanitizer.Sanitize(name[..^Path.GetExtension(name).Length]);
+            }
+
+            if (name.Length > 120)
+            {
+                name = name[..(char.IsHighSurrogate(name[119]) ? 119 : 120)];
+            }
+
+            name = name.TrimEnd('.', ' ');
+            if (name.Length > 0)
+            {
+                return name;
+            }
+        }
+
+        return "video";
+    }
+
+    /// <summary>
+    /// YouTube öğesini yt-dlp ile çalıştırır. Ara dosyalar <c>&lt;hedef&gt;\.boltfetch-&lt;kimlik&gt;\media.*</c> altında üretilir; bitince
+    /// tek dosya hedefe (kategori klasörü dahil) üzerine yazmadan taşınır. Duraklat = süreç ağacı öldürülür, <c>.part</c> kalır;
+    /// devam aynı komuttur (<c>--continue</c>). Hız sınırı yalnız başlangıçta (<c>--limit-rate</c>) uygulanır, çalışırken ve küresel sınır etkisizdir.
+    /// </summary>
+    private async Task<DownloadResult> RunYouTubeAsync(Entry e, Run run)
+    {
+        var token = run.Cts.Token;
+        string? configured;
+        Uri url;
+        string folder;
+        string? requestedName;
+        string selector;
+        long? limit;
+        Guid id;
+        bool applyCategory;
+        System.Collections.Immutable.ImmutableArray<DownloadCategory> categories;
+        string? pending;
+        lock (_lock)
+        {
+            var item = e.Item;
+            pending = item.PendingFinalPath;
+            configured = _ytDlpPath;
+            url = item.Url;
+            folder = item.TargetFolder;
+            requestedName = item.FileName;
+            selector = YtDlpClient.IsValidFormatSelector(item.FormatSelector) ? item.FormatSelector! : YtDlpClient.BestFormatSelector;
+            limit = item.MaxBytesPerSecond;
+            id = item.Id;
+            applyCategory = item.ApplyCategory;
+            categories = _categories;
+        }
+
+        if (!MediaDetector.IsYouTubeUrl(url))
+        {
+            // Add bunu zaten denetler; elle düzenlenmiş kuyruk dosyası yt-dlp'yi rastgele bir siteye yöneltemesin.
+            throw new BoltFetchException(BoltFetchErrorCode.YtDlpFailed, "Adres bir YouTube video sayfası değil.");
+        }
+
+        // Taşıma ile "Completed" kaydı arasında kesinti olduysa: hazırlıkta çıktı yok ama işaretli hedef dosya var → yeniden indirmeden tamamla.
+        var stagingDir = YouTubeStagingDirectory(folder, id);
+        if (pending is not null)
+        {
+            if (File.Exists(pending) && !HasStagedOutput(stagingDir))
+            {
+                CleanYouTubeStaging(stagingDir, [], []);
+                return new DownloadResult(pending, new FileInfo(pending).Length, TimeSpan.Zero, null, Resumed: true);
+            }
+
+            ApplyTargetSelected(e, run, item => item with { PendingFinalPath = null }); // işaret geçersiz: yeniden çalıştırılır
+        }
+
+        var ytDlp = (_options.FindYtDlp ?? YtDlpLocator.Find)(configured);
+        if (ytDlp is null)
+        {
+            throw new BoltFetchException(BoltFetchErrorCode.YtDlpNotFound, "yt-dlp bulunamadı.");
+        }
+
+        var ffmpeg = (_options.FindFfmpeg ?? FfmpegLocator.Find)(await VerifiedFfmpegPathAsync(token).ConfigureAwait(false));
+        if (ffmpeg is null && YtDlpClient.SelectorNeedsFfmpeg(selector))
+        {
+            // Ses ve görüntü ayrı biçimlerde: yt-dlp birleştiremezse ayrı dosyalar bırakır; bu yüzden ffmpeg yoksa hiçbir şey oluşturmadan düşülür.
+            throw new BoltFetchException(BoltFetchErrorCode.MediaMuxerRequired, "Ses ve görüntüyü birleştirmek için ffmpeg bulunamadı.");
+        }
+
+        var client = new YtDlpClient(ytDlp, _options.YtDlpRunner);
+        var options = new YtDlpOptions(ffmpeg, MergeToMp4: false, LimitRateBytesPerSecond: limit);
+        token.ThrowIfCancellationRequested();
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            // İlk çalıştırmada (hazırlık dizini yok) ya da ad bilinmiyorsa video bilgisi okunur: canlı yayın indirmeye başlamadan elenir
+            // (yt-dlp canlı yayını sonsuza dek indirirdi), başlık ad olur. Devam eden çalıştırmalar bilgiyi yeniden sormaz.
+            var staging = stagingDir;
+            ValidateYouTubeStaging(folder, staging);
+            string? title = null;
+            if (string.IsNullOrWhiteSpace(requestedName) || !Directory.Exists(staging))
+            {
+                title = (await client.GetInfoAsync(url, options, token).ConfigureAwait(false)).Title;
+            }
+
+            var baseName = YouTubeBaseName(requestedName, title, url);
+
+            ApplyTargetSelected(e, run, item => item with
+            {
+                FileName = baseName, // devam eden çalıştırmalarda aynı ad (başlık yeniden sorulmaz)
+                CanResume = true,
+                State = item.State == DownloadState.Starting ? DownloadState.Downloading : item.State,
+            });
+
+            Directory.CreateDirectory(staging);
+            ValidateYouTubeStaging(folder, staging);
+            token.ThrowIfCancellationRequested();
+            var produced = await client.DownloadAsync(url, selector, Path.Combine(staging, YouTubeStagingBaseName), options,
+                new YtDlpProgressSink(this, e, run), token).ConfigureAwait(false);
+
+            var full = Path.GetFullPath(produced);
+            if (!string.Equals(Path.GetDirectoryName(full), staging, StringComparison.OrdinalIgnoreCase)
+                || !IsOwnStagingName(Path.GetFileName(full))
+                || !File.Exists(full) || (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new BoltFetchException(BoltFetchErrorCode.YtDlpFailed, "yt-dlp beklenmeyen bir çıktı yolu bildirdi.");
+            }
+
+            token.ThrowIfCancellationRequested();
+            ValidateYouTubeStaging(folder, staging);
+            var finalPath = MoveToTarget(full, folder, applyCategory ? categories : default, baseName,
+                target => ApplyTargetSelected(e, run, item => item with { PendingFinalPath = target })); // taşımadan ÖNCE kalıcı işaret
+            CleanYouTubeStaging(staging, [], []);
+            return new DownloadResult(finalPath, new FileInfo(finalPath).Length, watch.Elapsed, null, Resumed: false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw MapMediaException(ex);
+        }
+    }
+
+    /// <summary>Hazırlık dizinindeki dosyayı hedefe taşır; ad doluysa <c>ad (1).uzantı</c>… (üzerine yazmaz, yarış durumunda yeniden dener).</summary>
+    private static string MoveToTarget(string source, string folder, System.Collections.Immutable.ImmutableArray<DownloadCategory> categories, string baseName,
+        Action<string> markPending)
+    {
+        var extension = Path.GetExtension(source);
+        var firstName = baseName + extension;
+        var targetFolder = categories.IsDefaultOrEmpty
+            ? folder
+            : DownloadCategories.ResolveFolder(folder, DownloadCategories.Match(firstName, categories));
+        Directory.CreateDirectory(targetFolder);
+        for (var attempt = 0; attempt < 1000; attempt++)
+        {
+            var name = attempt == 0 ? firstName : $"{baseName} ({attempt}){extension}";
+            var candidate = PathHelper.CombineSafe(targetFolder, name);
+            if (File.Exists(candidate) || Directory.Exists(candidate))
+            {
+                continue;
+            }
+
+            markPending(candidate);
+            try
+            {
+                File.Move(source, candidate, overwrite: false);
+                return candidate;
+            }
+            catch (IOException) when (File.Exists(candidate))
+            {
+                // başka bir işlem aynı adı aldı: sıradaki ad
+            }
+        }
+
+        throw new BoltFetchException(BoltFetchErrorCode.DiskWriteFailed, "Hedef klasörde uygun bir dosya adı bulunamadı.");
+    }
+
+    // yt-dlp'nin bu öğe için üretebileceği adlar: media.<ext>, media.f<id>.<ext>, media.temp.<ext> + .part/.ytdl/.temp ve -Frag<N>.
+    private static readonly System.Text.RegularExpressions.Regex OwnStagingName = new(
+        @"^media(\.f[A-Za-z0-9_-]+|\.temp)?\.(mp4|mkv|webm|m4a|mp3|opus|ogg|mov|flv|m4v|ts|aac|wav|3gp)(\.(part|ytdl|temp))?(-Frag\d+(\.(part|ytdl))?)?$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    internal static bool IsOwnStagingName(string name) => OwnStagingName.IsMatch(name);
+
+    /// <summary>Hazırlıkta tamamlanmış (ara/.part olmayan) <c>media.&lt;ext&gt;</c> çıktısı var mı.</summary>
+    private static bool HasStagedOutput(string staging)
+    {
+        try
+        {
+            return Directory.Exists(staging) && Directory.EnumerateFiles(staging).Any(path =>
+                IsOwnStagingName(Path.GetFileName(path))
+                && System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path), @"^media\.[A-Za-z0-9]+$"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true; // belirsiz: tamamlandı sayma
+        }
+    }
+
+    /// <summary>Hazırlık dizini gerçek bir dizin (bağlantı noktası/sembolik bağ değil) ve doğrudan hedef kökün altında olmalı; değilse hiçbir şey yazılmaz.</summary>
+    private static void ValidateYouTubeStaging(string folder, string staging)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        var full = Path.GetFullPath(staging);
+        if (!string.Equals(Path.GetDirectoryName(full), root, StringComparison.OrdinalIgnoreCase)
+            || File.Exists(full)
+            || (Directory.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0))
+        {
+            throw new BoltFetchException(BoltFetchErrorCode.DiskWriteFailed, "Hazırlık klasörü güvenli değil (bağlantı noktası ya da dosya).");
+        }
+    }
+
+    /// <summary>
+    /// Hazırlık dizininde yalnız <c>media.</c> önekli dosyaları siler; bize ait olmayan girdilere dokunmaz (<paramref name="skipped"/>'e eklenir).
+    /// Dizin yalnız boşsa silinir (özyinelemesiz); bağlantı noktası (reparse) olan dizine girilmez.
+    /// </summary>
+    private static void CleanYouTubeStaging(string staging, List<string> failed, List<string> skipped)
+    {
+        try
+        {
+            if (!Directory.Exists(staging))
+            {
+                return;
+            }
+
+            if ((File.GetAttributes(staging) & FileAttributes.ReparsePoint) != 0)
+            {
+                skipped.Add(staging);
+                return;
+            }
+
+            foreach (var entry in Directory.EnumerateFileSystemEntries(staging).ToArray())
+            {
+                var isOwnFile = !Directory.Exists(entry) && (File.GetAttributes(entry) & FileAttributes.ReparsePoint) == 0
+                    && IsOwnStagingName(Path.GetFileName(entry));
+                if (!isOwnFile)
+                {
+                    skipped.Add(entry);
+                    continue;
+                }
+
+                TryDeleteFile(entry);
+                if (File.Exists(entry))
+                {
+                    failed.Add(entry);
+                }
+            }
+
+            if (skipped.Count == 0 && failed.Count == 0)
+            {
+                Directory.Delete(staging); // özyinelemesiz
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (Directory.Exists(staging) && !failed.Contains(staging) && !skipped.Contains(staging))
+            {
+                failed.Add(staging);
+            }
+        }
+    }
+
+    /// <summary>
+    /// YouTube öğesinin dosyaları: hazırlık dizini (yalnız <c>media.</c> önekli dosyalar) ve tamamlandıysa hedefe taşınmış dosya
+    /// (adı öğenin adıyla başlamalı; başka bir öğeyle ortak yol ise dokunulmaz).
+    /// </summary>
+    private static RemoveResult DeleteYouTubeItemFiles(DownloadItem removed, bool shared)
+    {
+        var failed = new List<string>();
+        var skipped = new List<string>();
+        CleanYouTubeStaging(YouTubeStagingDirectory(removed.TargetFolder, removed.Id), failed, skipped);
+        string? reason = skipped.Count > 0 ? "Hazırlık klasöründe BoltFetch'e ait olmayan dosya var; silinmedi." : null;
+        if (removed.State == DownloadState.Completed && removed.FinalPath is { } finalPath && File.Exists(finalPath))
+        {
+            var ownName = removed.FileName is { Length: > 0 } name
+                && Path.GetFileNameWithoutExtension(finalPath).StartsWith(name, StringComparison.OrdinalIgnoreCase);
+            if (shared || !ownName)
+            {
+                skipped.Add(finalPath);
+                reason = shared ? SharedPathReason : OtherDownloadReason;
+            }
+            else
+            {
+                TryDeleteFile(finalPath);
+                if (File.Exists(finalPath))
+                {
+                    failed.Add(finalPath);
+                }
+            }
+        }
+
+        return new RemoveResult(true, failed, skipped, reason);
+    }
+
+    private sealed class YtDlpProgressSink(DownloadManager manager, Entry entry, Run run) : IProgress<YtDlpProgress>
+    {
+        private long _baseBytes;
+        private long _last;
+
+        /// <summary>yt-dlp her biçim (görüntü, sonra ses) için sayacı sıfırdan başlatır: sıfırlanma algılanıp toplam birikir (ilerleme geri gitmez).</summary>
+        public void Report(YtDlpProgress value)
+        {
+            var current = value.DownloadedBytes ?? _last;
+            if (current < _last)
+            {
+                _baseBytes += _last;
+            }
+
+            _last = current;
+            var downloaded = _baseBytes + current;
+            var known = value.TotalBytes ?? value.EstimatedTotalBytes;
+            long? total = known is { } size ? _baseBytes + size : null;
+            var speed = value.SpeedBytesPerSecond ?? 0;
+            var eta = total is { } t ? SpeedTracker.EstimateEta(Math.Max(0, t - downloaded), speed) : null;
+            manager.OnProgress(entry, run, new DownloadProgress(total, downloaded, downloaded, speed, eta, 1, new SegmentSummary(1, 0, 1, 0, 0)));
+        }
+    }
+
     private static SharedTokenBucket CreateHlsBucket(long? bytesPerSecond)
     {
         var bucket = SharedTokenBucket.CreateUnlimited();
@@ -382,6 +738,16 @@ public sealed partial class DownloadManager
             DashErrorCode.ResumeConflict => BoltFetchErrorCode.DownloadInProgress, // devam bilgisi başka bir indirmeye ait
             _ => BoltFetchErrorCode.MediaMalformed, // Malformed, TooLarge, MultiPeriodNotSupported, NoMatchingRepresentation
         }, dash.Message, inner: dash),
+        YtDlpException yt => new BoltFetchException(yt.Code switch
+        {
+            YtDlpErrorCode.LiveNotSupported => BoltFetchErrorCode.MediaLiveStreamNotSupported,
+            YtDlpErrorCode.DrmProtected => BoltFetchErrorCode.MediaEncrypted,
+            YtDlpErrorCode.SignInRequired => BoltFetchErrorCode.YtDlpSignInRequired,
+            YtDlpErrorCode.Unavailable => BoltFetchErrorCode.YtDlpUnavailable,
+            YtDlpErrorCode.RateLimited => BoltFetchErrorCode.YtDlpRateLimited,
+            YtDlpErrorCode.ToolNotFound => BoltFetchErrorCode.YtDlpNotFound,
+            _ => BoltFetchErrorCode.YtDlpFailed,
+        }, yt.Message, inner: yt),
         HttpRequestException { StatusCode: { } status } http => new BoltFetchException(BoltFetchErrorCode.HttpStatus, http.Message, status, http),
         HttpRequestException or TimeoutException => new BoltFetchException(BoltFetchErrorCode.RetriesExhausted, ex.Message, inner: ex),
         IOException io when io.HResult is unchecked((int)0x80070070) or unchecked((int)0x80070027) or 28 =>
@@ -487,6 +853,7 @@ public sealed partial class DownloadManager
             {
                 State = DownloadState.Completed,
                 FinalPath = result.FilePath,
+                PendingFinalPath = null,
                 TotalBytes = result.TotalBytes,
                 PersistedBytes = result.TotalBytes,
                 Hash = result.Hash,

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using BoltFetch.Media;
+using BoltFetch.Media.YtDlp;
 using BoltFetch.Models;
 using BoltFetch.Storage;
 
@@ -178,6 +179,8 @@ public sealed partial class DownloadManager
                 ForceResume = e.ForceResume,
                 Media = i.Media,
                 MaxHeight = i.MaxHeight,
+                FormatSelector = i.FormatSelector,
+                PendingFinalPath = i.PendingFinalPath,
                 ProxyMode = e.Proxy.Mode,
                 ProxyAddress = e.Proxy.Address?.AbsoluteUri,
                 ProtectedSecrets = e.ProtectedSecrets,
@@ -267,6 +270,10 @@ public sealed partial class DownloadManager
                 Hash = p.Hash,
                 Media = Enum.IsDefined(p.Media) ? p.Media : MediaKind.File,
                 MaxHeight = p.MaxHeight is > 0 ? p.MaxHeight : null,
+                PendingFinalPath = p.Media == MediaKind.YouTube && Path.IsPathFullyQualified(p.PendingFinalPath ?? string.Empty) ? p.PendingFinalPath : null,
+                FormatSelector = Enum.IsDefined(p.Media) && p.Media == MediaKind.YouTube
+                    ? YtDlpClient.IsValidFormatSelector(p.FormatSelector) ? p.FormatSelector : YtDlpClient.BestFormatSelector
+                    : null, // elle düzenlenmiş/bozuk dosya: güvenli varsayılan
             },
             UserAgent = p.UserAgent,
             HttpVersion = p.HttpVersion,

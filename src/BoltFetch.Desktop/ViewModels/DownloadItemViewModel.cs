@@ -57,14 +57,20 @@ public sealed class DownloadItemViewModel : ObservableObject
     /// <summary>DASH akışı (HLS ile aynı boyut gösterimi).</summary>
     public bool IsDash => _item.Media == MediaKind.Dash;
 
-    /// <summary>HLS ya da DASH.</summary>
+    /// <summary>YouTube videosu (yt-dlp süreci; boyut tahmindir).</summary>
+    public bool IsYouTube => _item.Media == MediaKind.YouTube;
+
+    /// <summary>HLS, DASH ya da YouTube.</summary>
     public bool IsStream => _item.Media != MediaKind.File;
 
-    public string StreamBadge => IsDash ? "DASH" : "HLS";
+    public string StreamBadge => _item.Media switch { MediaKind.Dash => "DASH", MediaKind.YouTube => "YouTube", _ => "HLS" };
 
-    public string StreamBadgeTooltip => IsDash
-        ? "DASH akışı: ses ve görüntü parçaları indirilip birleştirilir."
-        : "HLS akışı: segmentler indirilip birleştirilir.";
+    public string StreamBadgeTooltip => _item.Media switch
+    {
+        MediaKind.Dash => "DASH akışı: ses ve görüntü parçaları indirilip birleştirilir.",
+        MediaKind.YouTube => "YouTube videosu: yt-dlp ile indirilir; ses ve görüntü gerekirse ffmpeg ile birleştirilir.",
+        _ => "HLS akışı: segmentler indirilip birleştirilir.",
+    };
 
     public string SizeText => IsStream && !IsCompleted
         ? TotalBytes is > 0 ? "~" + Formatting.Bytes(TotalBytes) : "akış"

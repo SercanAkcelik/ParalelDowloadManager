@@ -57,6 +57,15 @@ public sealed class AppSettings
     /// </summary>
     public string? FfmpegPath { get; set; }
 
+    /// <summary>
+    /// yt-dlp.exe yolu (isteğe bağlı; YouTube indirmeleri için). null/boş → kurulum klasörü (<c>%LOCALAPPDATA%\BoltFetch\tools\yt-dlp</c>),
+    /// sonra PATH aranır. Dosya adı <c>yt-dlp.exe</c> olmalı.
+    /// </summary>
+    public string? YtDlpPath { get; set; }
+
+    /// <summary>YouTube kullanım şartları notu bir kez gösterildi (Ekle penceresi).</summary>
+    public bool YouTubeNoticeShown { get; set; }
+
     /// <summary>Tamamlanınca SHA-256 hesapla (yeni eklenen indirmeler için).</summary>
     public bool ComputeHash { get; set; }
 
@@ -192,6 +201,7 @@ public sealed class AppSettings
 
         UserAgent = SanitizeUserAgent(UserAgent);
         FfmpegPath = string.IsNullOrWhiteSpace(FfmpegPath) ? null : FfmpegPath.Trim().Trim('"');
+        YtDlpPath = string.IsNullOrWhiteSpace(YtDlpPath) ? null : YtDlpPath.Trim().Trim('"');
         return this;
     }
 
@@ -232,6 +242,11 @@ public sealed class AppSettings
             }
         }
 
+        if (!string.IsNullOrWhiteSpace(YtDlpPath) && !IsValidYtDlpPath(YtDlpPath))
+        {
+            errors.Add("yt-dlp yolu, yt-dlp.exe dosyasının tam yolu olmalı (ör. C:\\Tools\\yt-dlp\\yt-dlp.exe); boş bırakılabilir.");
+        }
+
         if (Categories.IsDefaultOrEmpty)
         {
             errors.Add("En az bir indirme kategorisi olmalı.");
@@ -256,6 +271,14 @@ public sealed class AppSettings
         var trimmed = path?.Trim().Trim('"');
         return !string.IsNullOrEmpty(trimmed) && Path.IsPathFullyQualified(trimmed)
             && string.Equals(Path.GetFileName(trimmed), "ffmpeg.exe", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>yt-dlp yolu kuralı: tam yol ve dosya adı <c>yt-dlp.exe</c> (Validate ve diskten yükleme aynı kuralı kullanır).</summary>
+    public static bool IsValidYtDlpPath(string? path)
+    {
+        var trimmed = path?.Trim().Trim('"');
+        return !string.IsNullOrEmpty(trimmed) && Path.IsPathFullyQualified(trimmed)
+            && string.Equals(Path.GetFileName(trimmed), "yt-dlp.exe", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Yeni indirmelere verilecek proxy ayarı (geçersizse Sistem'e düşer).</summary>
@@ -298,6 +321,7 @@ public sealed class AppSettings
         manager.SetHostConnectionBudget(HostConnectionBudget);
         manager.SetGlobalSpeedLimit(GlobalSpeedLimitEnabled ? GlobalSpeedLimitBytesPerSecond : null);
         manager.SetFfmpegPath(FfmpegPath);
+        manager.SetYtDlpPath(YtDlpPath);
     }
 
     private static string? SanitizeUserAgent(string? value)

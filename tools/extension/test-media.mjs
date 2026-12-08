@@ -292,3 +292,38 @@ test("popup requests permission inside the click and renders HLS and DASH action
   assert.equal(dash.children[2].disabled, false);
   assert.equal(dash.children.length, 3);
 });
+
+test("classifies YouTube watch pages by exact host and canonicalizes the address", () => {
+  const youtube = media.youtubeVideoUrl;
+  assert.equal(youtube("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1&t=42s"), "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.equal(youtube("https://m.youtube.com/watch?feature=share&v=abc_DEF-123"), "https://www.youtube.com/watch?v=abc_DEF-123");
+  assert.equal(youtube("https://youtube.com/shorts/abc123?si=x"), "https://www.youtube.com/shorts/abc123");
+  assert.equal(youtube("https://youtu.be/abc123?t=5"), "https://youtu.be/abc123");
+  for (const rejected of [
+    "https://www.youtube.com/", "https://www.youtube.com/playlist?list=PL1", "https://www.youtube.com/channel/abc", "https://www.youtube.com/watch",
+    "https://www.youtube.com/watch?v=", "https://www.youtube.com/watch?v=a%20b", "https://youtu.be/", "https://youtu.be/a/b",
+    "https://youtube.com.evil.test/watch?v=abc", "https://notyoutube.com/watch?v=abc", "https://evilyoutu.be/abc", "https://music.youtube.com/watch?v=abc",
+    "https://user:pass@www.youtube.com/watch?v=abc", "https://www.youtube.com:8443/watch?v=abc", "ftp://www.youtube.com/watch?v=abc", "invalid"
+  ]) {
+    assert.equal(youtube(rejected), null, rejected);
+  }
+});
+
+for (const firefox of [false, true]) {
+  test(`${firefox ? "Firefox" : "Chromium"} sends the active YouTube tab without cookies or referer`, async () => {
+    const { start, state } = browserFixture();
+    const background = start(firefox);
+    state.local.sendCookies = true;
+    state.granted = true;
+
+    state.active = { id: 9, url: "https://www.youtube.com/watch?v=abc123&list=PL1", title: "Video - YouTube" };
+    assert.equal((await background.message({ kind: "youtubeStatus" })).available, true);
+    assert.equal((await background.message({ kind: "sendYouTube" })).ok, true);
+    assert.deepEqual(state.sent, [{ v: 1, url: "https://www.youtube.com/watch?v=abc123", start: false, media: "youtube" }]);
+
+    state.active = { id: 9, url: "https://video.example/watch?v=abc123", title: "Başka site" };
+    assert.equal((await background.message({ kind: "youtubeStatus" })).available, false);
+    assert.equal((await background.message({ kind: "sendYouTube" })).ok, false);
+    assert.equal(state.sent.length, 1);
+  });
+}

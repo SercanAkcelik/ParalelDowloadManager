@@ -240,7 +240,7 @@ public sealed partial class DownloadManager
 
         if (e.Item.Media != MediaKind.File)
         {
-            return new ChangeUrlResult(ChangeUrlStatus.InvalidState, Message: "Akış (HLS/DASH) indirmelerinin adresi bu sürümde değiştirilemez.");
+            return new ChangeUrlResult(ChangeUrlStatus.InvalidState, Message: "Akış (HLS/DASH/YouTube) indirmelerinin adresi bu sürümde değiştirilemez.");
         }
 
         if (e.Item.State is not (DownloadState.Paused or DownloadState.Failed) || e.Run is not null

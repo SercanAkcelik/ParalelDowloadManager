@@ -39,7 +39,7 @@ public sealed class Phase13bTests
     {
         var m = Manifest();
         var perms = m.GetProperty("permissions").EnumerateArray().Select(p => p.GetString()).Order().ToArray();
-        Assert.Equal(new[] { "contextMenus", "cookies", "downloads", "nativeMessaging", "storage" }, perms);
+        Assert.Equal(new[] { "activeTab", "contextMenus", "cookies", "downloads", "nativeMessaging", "storage" }, perms);
         Assert.False(m.TryGetProperty("host_permissions", out _));
         var optional = m.GetProperty("optional_host_permissions").EnumerateArray().Select(p => p.GetString()).Order().ToArray();
         Assert.Equal(new[] { "http://*/*", "https://*/*" }, optional);

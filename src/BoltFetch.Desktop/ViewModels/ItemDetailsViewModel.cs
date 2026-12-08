@@ -203,7 +203,9 @@ public sealed partial class ItemDetailsViewModel : ObservableObject, IDisposable
         }
     }
 
-    public string SegmentCaption => _row.Item.Media != MediaKind.File && _row.Progress is { } hls
+    public string SegmentCaption => _row.Item.Media == MediaKind.YouTube
+        ? "YouTube videosu (yt-dlp): parça bilgisi yok; ilerleme yt-dlp çıktısından alınır."
+        : _row.Item.Media != MediaKind.File && _row.Progress is { } hls
         ? $"{(_row.Item.Media == MediaKind.Dash ? "DASH" : "HLS")} akışı: {hls.Segments.Total} parça, {hls.Segments.Completed} tamamlandı, {hls.Segments.Pending} bekliyor."
         : _row.Progress is { SegmentMap.Count: > 0 } p
         ? $"{p.Segments.Total} segment: {p.Segments.Completed} tamamlandı, {p.Segments.Active} aktif, {p.Segments.Pending} bekliyor" +

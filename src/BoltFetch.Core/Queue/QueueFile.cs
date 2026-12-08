@@ -80,6 +80,12 @@ internal sealed class PersistedItem
 
     public int? MaxHeight { get; set; }
 
+    /// <summary>Yalnız YouTube öğeleri: yt-dlp biçim seçicisi (eski dosyalarda yok → null).</summary>
+    public string? FormatSelector { get; set; }
+
+    /// <summary>Yalnız YouTube: taşıma öncesi yazılan hedef yol (eski dosyalarda yok → null).</summary>
+    public string? PendingFinalPath { get; set; }
+
     [JsonConverter(typeof(JsonStringEnumConverter<ProxyMode>))]
     public ProxyMode ProxyMode { get; set; }
 

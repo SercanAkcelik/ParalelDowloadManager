@@ -182,13 +182,14 @@ async function sendDownload(url, referer, fileName, settings, refresh, size, inc
     msg.start = false;
   }
   if (Number.isSafeInteger(size) && size > 0) { msg.size = size; }
-  var creds = await buildCredentials(settings, url, referer);
+  // YouTube indirmesi yt-dlp ile yapılır ve tarayıcı oturumunu kullanmaz: cookie ve referer hiçbir koşulda gönderilmez.
+  var creds = media === "youtube" ? {} : await buildCredentials(settings, url, referer);
   if (creds.cookie) { msg.cookie = creds.cookie; }
-  if (creds.referer || (includeReferer && isHttpUrl(referer) && referer.length <= MAX_REFERER_LENGTH)) {
+  if (media !== "youtube" && (creds.referer || (includeReferer && isHttpUrl(referer) && referer.length <= MAX_REFERER_LENGTH))) {
     msg.referer = referer;
   }
   if (fileName && isValidFileName(fileName)) { msg.fileName = fileName.trim(); }
-  if (media === "hls" || media === "dash") { msg.media = media; }
+  if (media === "hls" || media === "dash" || media === "youtube") { msg.media = media; }
   return sendToHost(msg);
 }
 
@@ -298,10 +299,28 @@ function mediaFileName(title, url) {
     .slice(0, MAX_FILENAME_LENGTH).trim() || "video";
 }
 
+// Etkin sekme bir YouTube izleme sayfasıysa popup "Bu videoyu indir" düğmesini gösterir. Yalnız activeTab izni gerekir (site/webRequest izni
+// ve video algılama kapalı olabilir). Adres popup'tan alınmaz: arka plan etkin sekmeyi kendisi okur ve kanonik adresi kendisi üretir.
+async function handleYouTube(kind) {
+  var tab = await activeMediaTab();
+  var url = tab && youtubeVideoUrl(tab.url);
+  if (kind === "youtubeStatus") { return { available: !!url }; }
+  if (!url) { return { ok: false, error: "Etkin sekme bir YouTube video sayfası değil." }; }
+  var settings = await loadSettings();
+  var sent = await sendDownload(url, undefined, null, settings, false, undefined, false, "youtube");
+  if (sent.ok) { clearError(); } else { showError(sent.error); }
+  return sent;
+}
+
 extensionApi.runtime.onMessage.addListener(function (message, sender, respond) {
   if (sender.url !== extensionApi.runtime.getURL("popup.html")
-      || !["mediaStatus", "setMedia", "sendMedia", "disableCookies", "acknowledgeError"].includes(message?.kind)) {
+      || !["mediaStatus", "setMedia", "sendMedia", "disableCookies", "acknowledgeError", "youtubeStatus", "sendYouTube"].includes(message?.kind)) {
     return;
+  }
+
+  if (message.kind === "youtubeStatus" || message.kind === "sendYouTube") {
+    handleYouTube(message.kind).then(respond, function () { respond({ error: "BoltFetch işlemi tamamlayamadı." }); });
+    return true;
   }
 
   withMediaState(async function () {

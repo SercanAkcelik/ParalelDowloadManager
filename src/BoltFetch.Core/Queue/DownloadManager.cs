@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using BoltFetch.Engine;
 using BoltFetch.Media;
+using BoltFetch.Media.YtDlp;
 using BoltFetch.Models;
 using BoltFetch.Settings;
 using BoltFetch.Storage;
@@ -249,6 +250,20 @@ public sealed partial class DownloadManager : IAsyncDisposable
             throw new ArgumentException("Yükseklik sınırı pozitif olmalı; sınırsız için null verin.", nameof(request));
         }
 
+        if (request.Media == MediaKind.YouTube)
+        {
+            // yt-dlp yüzlerce siteyi çalıştırabilir: öğe olarak yalnız YouTube video sayfaları kabul edilir (uzantı ipucu tek başına yetmez).
+            if (!MediaDetector.IsYouTubeUrl(request.Uri))
+            {
+                throw new ArgumentException("YouTube indirmesi için adres bir YouTube video sayfası olmalı.", nameof(request));
+            }
+
+            if (request.FormatSelector is not null && !YtDlpClient.IsValidFormatSelector(request.FormatSelector))
+            {
+                throw new ArgumentException("Geçersiz yt-dlp biçim seçicisi.", nameof(request));
+            }
+        }
+
         if (CheckUrl(request.Uri) is { } urlError)
         {
             throw new ArgumentException(urlError, nameof(request));
@@ -296,11 +311,12 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 FileName = fileName,
                 State = request.StartImmediately ? DownloadState.Queued : DownloadState.Paused,
                 AddedAt = _time.GetUtcNow(),
-                Connections = request.Connections,
+                Connections = request.Media == MediaKind.YouTube ? 1 : request.Connections, // yt-dlp kendi bağlantılarını yönetir
                 MaxBytesPerSecond = request.MaxBytesPerSecond,
                 ExpectedHash = request.ExpectedHash,
                 Media = request.Media,
-                MaxHeight = request.Media != MediaKind.File ? request.MaxHeight : null,
+                MaxHeight = request.Media is MediaKind.Hls or MediaKind.Dash ? request.MaxHeight : null,
+                FormatSelector = request.Media == MediaKind.YouTube ? request.FormatSelector ?? YtDlpClient.BestFormatSelector : null,
                 CanResume = request.Media != MediaKind.File ? true : null, // segment durumundan devam
             },
             Proxy = request.Proxy,
@@ -555,6 +571,12 @@ public sealed partial class DownloadManager : IAsyncDisposable
         }
 
         Complete(p2);
+        if (deleteFiles && removed.Media == MediaKind.YouTube)
+        {
+            // Hedefe taşınana kadar dosyalar öğe başına hazırlık dizinindedir (FinalPath henüz yok); bu yüzden FinalPath denetiminden önce.
+            return DeleteYouTubeItemFiles(removed, shared);
+        }
+
         if (!deleteFiles || removed.FinalPath is not { } finalPath)
         {
             return new RemoveResult(true, []);

@@ -49,12 +49,14 @@ public sealed partial class MainViewModel : ObservableObject
     private IReadOnlyList<DownloadItemViewModel> _selected = [];
     private bool _initialized;
     private readonly FfmpegSetupService _ffmpegSetup;
+    private readonly YouTubeServices _youTube;
 
     public MainViewModel(
         DownloadManager manager, IChangeUrlDialogService dialogs, Dispatcher dispatcher, SettingsStore settingsStore, SettingsLoadResult settings,
-        IRunValueStore runStore, QueueAutomationViewModel queueAutomation, FfmpegSetupService? ffmpegSetup = null)
+        IRunValueStore runStore, QueueAutomationViewModel queueAutomation, FfmpegSetupService? ffmpegSetup = null, YouTubeServices? youTube = null)
     {
         _ffmpegSetup = ffmpegSetup ?? FfmpegSetupService.Default;
+        _youTube = youTube ?? YouTubeServices.Default;
         _runStore = runStore;
         _manager = manager;
         _dialogs = dialogs;
@@ -405,6 +407,9 @@ public sealed partial class MainViewModel : ObservableObject
     private static IReadOnlyList<KeyValuePair<string, string>> HeadersFor(CaptureOptions? capture) =>
         capture?.Referer is { } referer ? [new("Referer", referer.AbsoluteUri)] : [];
 
+    /// <summary>YouTube öğesi tarayıcı oturumunu taşımaz: yt-dlp çerez/başlık kullanmaz, kuyruk dosyasına da yazılmaz.</summary>
+    private static bool IsYouTube(Uri url) => MediaDetector.IsYouTubeUrl(url);
+
     /// <summary>Tek örnek IPC / <c>--add</c>: URL dolu Ekle penceresini açar (start=false). Tarayıcıdan geldiyse referer/cookie yalnız aynı köken (şema+host+port) için taşınır.</summary>
     public void OpenAddDialogFor(Uri url, CaptureOptions? capture = null) => AddUrlCore(url.AbsoluteUri, capture, url);
 
@@ -418,10 +423,10 @@ public sealed partial class MainViewModel : ObservableObject
         var request = new AddDownloadRequest
         {
             Uri = url,
-            FileName = _settings.CategorizeDownloads ? null : capture?.FileName,
+            FileName = _settings.CategorizeDownloads || IsYouTube(url) ? null : capture?.FileName,
             ApplyCategory = _settings.CategorizeDownloads,
-            Headers = HeadersFor(capture),
-            Cookie = capture?.Cookie,
+            Headers = IsYouTube(url) ? [] : HeadersFor(capture),
+            Cookie = IsYouTube(url) ? null : capture?.Cookie,
             TargetFolder = string.IsNullOrWhiteSpace(_settings.DefaultFolder) ? AddUrlViewModel.DefaultFolder() : _settings.DefaultFolder,
             StartImmediately = true,
             Connections = _settings.DefaultConnections,
@@ -429,7 +434,8 @@ public sealed partial class MainViewModel : ObservableObject
             UserAgent = _settings.UserAgent,
             HttpVersion = _settings.EffectiveHttpVersion,
             ComputeHash = _settings.ComputeHash,
-            Media = capture?.Media == MediaKind.Hls || MediaDetector.IsHlsUrl(url) ? MediaKind.Hls
+            Media = IsYouTube(url) ? MediaKind.YouTube // en iyi kalite (varsayılan biçim seçicisi); uzantı ipucu yalnız YouTube adresiyle geçerli
+                : capture?.Media == MediaKind.Hls || MediaDetector.IsHlsUrl(url) ? MediaKind.Hls
                 : capture?.Media == MediaKind.Dash || MediaDetector.IsDashUrl(url) ? MediaKind.Dash : MediaKind.File, // en yüksek kalite (MaxHeight boş)
         };
         AddRequests([request]);
@@ -488,7 +494,7 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     public AddUrlViewModel CreateAddUrlViewModel(string? initialUrl = null, CaptureOptions? capture = null, Uri? captureOrigin = null) =>
-        new(_probeEngine, _dialogs, _settings.Clone(), initialUrl, capture, captureOrigin);
+        new(_probeEngine, _dialogs, _settings.Clone(), initialUrl, capture, captureOrigin, _youTube, MarkYouTubeNoticeShown);
 
     private static bool IsCredentialEditable(DownloadItem item) =>
         item.State is not (DownloadState.Starting or DownloadState.Downloading or DownloadState.Pausing);
@@ -821,6 +827,19 @@ public sealed partial class MainViewModel : ObservableObject
         SettingsApplied?.Invoke(_settings.Clone());
     }
 
+    /// <summary>YouTube kullanım şartları notu Ekle penceresinde gösterildi: bir daha gösterilmez (yalnız bu ayar kaydedilir).</summary>
+    private void MarkYouTubeNoticeShown()
+    {
+        if (_settings.YouTubeNoticeShown)
+        {
+            return;
+        }
+
+        var next = _settings.Clone();
+        next.YouTubeNoticeShown = true;
+        SaveSingleSetting(next);
+    }
+
     private void SaveSingleSetting(AppSettings next)
     {
         try
@@ -876,6 +895,8 @@ public sealed partial class MainViewModel : ObservableObject
                 break;
             case SuggestedAction.InstallTool:
                 return InstallFfmpegAndRetryAsync(item.Id);
+            case SuggestedAction.InstallYtDlp:
+                return InstallYtDlpAndRetryAsync(item.Id);
         }
 
         return Task.CompletedTask;
@@ -889,6 +910,16 @@ public sealed partial class MainViewModel : ObservableObject
         if (await _ffmpegSetup.InstallAsync(_dialogs) is not null && !IsClosing)
         {
             _settings.ApplyTo(_manager); // ayardaki yol ve kurulum klasörü sonraki başlatmada aranır
+            Restart(id);
+        }
+    }
+
+    /// <summary>"yt-dlp'yi kur": onay diyaloğu ve indirme (<see cref="YtDlpSetupService"/>); onay yoksa ağ isteği yapılmaz. Kurulursa öğe yeniden denenir.</summary>
+    private async Task InstallYtDlpAndRetryAsync(Guid id)
+    {
+        if (await _youTube.YtDlpSetup.InstallAsync(_dialogs) is not null && !IsClosing)
+        {
+            _settings.ApplyTo(_manager);
             Restart(id);
         }
     }

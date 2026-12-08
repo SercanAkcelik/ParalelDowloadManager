@@ -160,6 +160,8 @@ public sealed class SettingsStore
             HttpVersion = s.HttpVersion,
             UserAgent = s.UserAgent,
             FfmpegPath = s.FfmpegPath,
+            YtDlpPath = s.YtDlpPath,
+            YouTubeNoticeShown = s.YouTubeNoticeShown,
             ComputeHash = s.ComputeHash,
             MonitorClipboard = s.MonitorClipboard,
             StartWithWindows = s.StartWithWindows,
@@ -216,6 +218,8 @@ public sealed class SettingsStore
             HttpVersion = f.HttpVersion,
             UserAgent = f.UserAgent,
             FfmpegPath = AppSettings.IsValidFfmpegPath(f.FfmpegPath) ? f.FfmpegPath : null, // bozuk/elle düzenlenmiş dosya: yok sayılır
+            YtDlpPath = AppSettings.IsValidYtDlpPath(f.YtDlpPath) ? f.YtDlpPath : null,
+            YouTubeNoticeShown = f.YouTubeNoticeShown,
             ComputeHash = f.ComputeHash,
             MonitorClipboard = f.MonitorClipboard,
             StartWithWindows = f.StartWithWindows,
@@ -327,6 +331,11 @@ internal sealed class SettingsFile
 
     /// <summary>Biçim sürümü artırılmadan eklendi: eski dosyada yoksa null (ffmpeg kurulum klasörü ve PATH aranır).</summary>
     public string? FfmpegPath { get; set; }
+
+    /// <summary>Biçim sürümü artırılmadan eklendi: eski dosyada yoksa null/false.</summary>
+    public string? YtDlpPath { get; set; }
+
+    public bool YouTubeNoticeShown { get; set; }
 
     public bool ComputeHash { get; set; }
 

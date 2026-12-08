@@ -144,6 +144,33 @@
                     </Grid>
                 </GroupBox>
 
+                <GroupBox Header="yt-dlp (YouTube indirme)">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="yt-dlp.exe yolu:" VerticalAlignment="Center" Margin="0,0,12,6" />
+                        <TextBox Grid.Row="0" Grid.Column="1" Padding="2,3" Margin="0,0,6,6" Text="{Binding YtDlpPath, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="Boş bırakılırsa kurulum klasörü ve PATH aranır." AutomationProperties.Name="yt-dlp yolu" />
+                        <Button Grid.Row="0" Grid.Column="2" Padding="12,3" Margin="0,0,0,6" Content="Gözat…" Command="{Binding BrowseYtDlpCommand}" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" Style="{StaticResource Hint}" Text="{Binding YtDlpStatus}" />
+                        <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" Orientation="Horizontal">
+                            <Button Padding="12,3" Content="İndir ve kur…" Command="{Binding InstallYtDlpCommand}"
+                                    ToolTip="Onayınızla yt-dlp'yi GitHub'daki yt-dlp/yt-dlp sürümünden indirir (Unlicense)." />
+                            <Button Padding="12,3" Margin="8,0,0,0" Content="Sürümü denetle" Command="{Binding CheckYtDlpVersionCommand}" />
+                            <Button Padding="12,3" Margin="8,0,0,0" Content="Güncelle…" Command="{Binding UpdateYtDlpCommand}"
+                                    ToolTip="Onayınızla yeni yt-dlp sürümünü indirip BoltFetch araçlar klasöründekinin yerine koyar." />
+                        </StackPanel>
+                    </Grid>
+                </GroupBox>
+
                 <GroupBox Header="İndirme kategorileri">
                     <StackPanel>
                         <CheckBox Content="Kategorilere göre klasörle" IsChecked="{Binding CategorizeDownloads}" Margin="0,2,0,6" />

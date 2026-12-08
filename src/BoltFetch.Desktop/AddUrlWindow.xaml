@@ -90,7 +90,7 @@
                 <ProgressBar IsIndeterminate="True" Height="4" Margin="0,4,0,0"
                              Visibility="{Binding IsProbing, Converter={StaticResource BoolToVis}}" />
                 <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding PreviewText}" />
-                <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding IsStream, Converter={StaticResource BoolToVis}}">
+                <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding IsHeightStream, Converter={StaticResource BoolToVis}}">
                     <Border Background="#DBEAFE" CornerRadius="3" Padding="6,1" Margin="0,0,10,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding StreamLabel}" FontWeight="SemiBold" Foreground="#1E40AF" />
                     </Border>
@@ -98,6 +98,35 @@
                     <ComboBox MinWidth="160" ItemsSource="{Binding Variants}" SelectedItem="{Binding SelectedVariant}" DisplayMemberPath="Label"
                               ToolTip="Seçilen yüksekliği aşmayan en iyi kalite indirilir." />
                 </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding IsYouTube, Converter={StaticResource BoolToVis}}">
+                    <Border Background="#FEE2E2" CornerRadius="3" Padding="6,1" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <TextBlock Text="YouTube" FontWeight="SemiBold" Foreground="#991B1B" />
+                    </Border>
+                    <TextBlock Text="Kalite:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <ComboBox MinWidth="200" ItemsSource="{Binding YouTubeChoices}" SelectedItem="{Binding SelectedYouTubeChoice}" DisplayMemberPath="Label"
+                              ToolTip="Seçilen kalite yt-dlp ile indirilir; ses ve görüntü ayrıysa ffmpeg ile birleştirilir." />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding YtDlpMissing, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="yt-dlp bulunamadı." VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <Button Padding="12,3" Content="yt-dlp'yi kur…" Command="{Binding InstallYtDlpCommand}"
+                            ToolTip="Onayınızla yt-dlp'yi GitHub'daki yt-dlp/yt-dlp sürümünden indirir (Unlicense)." />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding FfmpegMissing, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="Bu kalite için ffmpeg gerekli (ses ve görüntü ayrı)." VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <Button Padding="12,3" Content="ffmpeg'i kur…" Command="{Binding InstallFfmpegCommand}"
+                            ToolTip="Onayınızla ffmpeg'i GitHub'daki BtbN/FFmpeg-Builds sürümünden indirir (GPL)." />
+                </StackPanel>
+                <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Foreground="#B45309" Text="{Binding YouTubeNotice}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding YouTubeNotice}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
                 <TextBlock Foreground="#B45309" TextWrapping="Wrap" Text="{Binding CredentialError}">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">

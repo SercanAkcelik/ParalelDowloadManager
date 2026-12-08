@@ -84,6 +84,12 @@ public sealed class AddDownloadRequest
     public int? MaxHeight { get; init; }
 
     /// <summary>
+    /// Yalnız <see cref="MediaKind.YouTube"/>: yt-dlp biçim seçicisi (<c>-f</c>); boş/null → <see cref="Media.YtDlp.YtDlpClient.BestFormatSelector"/>.
+    /// Geçersiz (denetim karakteri, <c>-</c> ile başlayan, çok uzun) seçici <see cref="DownloadManager.Add(AddDownloadRequest)"/> içinde reddedilir.
+    /// </summary>
+    public string? FormatSelector { get; init; }
+
+    /// <summary>
     /// Bu isteğin kopyası; yalnız başlıklar (ör. Referer) ve cookie değiştirilir. Tarayıcıdan gelen referer/cookie'yi
     /// (kullanıcının Ekle penceresinde oluşturduğu) isteğe eklemek için; başka bir alan eklenirse burada da kopyalanmalı.
     /// </summary>
@@ -108,6 +114,7 @@ public sealed class AddDownloadRequest
             StartImmediately = StartImmediately,
             Media = Media,
             MaxHeight = MaxHeight,
+            FormatSelector = FormatSelector,
         };
 }
 
@@ -187,6 +194,15 @@ public sealed record DownloadItem
     /// <summary>HLS/DASH yükseklik sınırı; null = en yüksek.</summary>
     public int? MaxHeight { get; init; }
 
+    /// <summary>Yalnız <see cref="MediaKind.YouTube"/>: yt-dlp biçim seçicisi; diğer türlerde null.</summary>
+    public string? FormatSelector { get; init; }
+
+    /// <summary>
+    /// Yalnız YouTube: hazırlık dizininden hedefe taşıma BAŞLAMADAN önce kalıcı yazılan hedef yol ("taşınıyor" işareti). Taşıma ile
+    /// <see cref="DownloadState.Completed"/> kaydı arasında kesinti olursa devamda hazırlıkta çıktı yoksa ve bu dosya varsa yeniden indirilmez.
+    /// </summary>
+    public string? PendingFinalPath { get; init; }
+
     public bool IsActive => State is DownloadState.Starting or DownloadState.Downloading or DownloadState.Pausing;
 }
 
@@ -240,4 +256,10 @@ public sealed class DownloadManagerOptions
 
     /// <summary>ffmpeg.exe bulucu (ayar yolu → bulunan yol); null → <see cref="Media.Tools.FfmpegLocator.Find"/>. Testler kendi bulucusunu verir.</summary>
     public Func<string?, string?>? FindFfmpeg { get; init; }
+
+    /// <summary>yt-dlp süreci çalıştırıcısı (YouTube öğeleri); null → gerçek süreç. Testler sahtesini verir.</summary>
+    public Media.YtDlp.IStreamingProcessRunner? YtDlpRunner { get; init; }
+
+    /// <summary>yt-dlp.exe bulucu (ayar yolu → bulunan yol); null → <see cref="Media.YtDlp.YtDlpLocator.Find"/>. Testler kendi bulucusunu verir.</summary>
+    public Func<string?, string?>? FindYtDlp { get; init; }
 }

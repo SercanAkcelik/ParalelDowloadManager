@@ -35,6 +35,9 @@ public enum SuggestedAction
 
     /// <summary>ffmpeg'i (kullanıcı onayıyla) kur ya da yolunu ayarla.</summary>
     InstallTool,
+
+    /// <summary>yt-dlp'yi (kullanıcı onayıyla) kur.</summary>
+    InstallYtDlp,
 }
 
 /// <summary>Bir hata koduna karşılık gelen kullanıcı dostu açıklama.</summary>
@@ -78,6 +81,7 @@ public static class ErrorCatalog
         SuggestedAction.CheckUrl => "Adresi kontrol et",
         SuggestedAction.ReenterCredentials => "Kimlik bilgisini gir",
         SuggestedAction.InstallTool => "ffmpeg'i kur",
+        SuggestedAction.InstallYtDlp => "yt-dlp'yi kur",
     };
 
     private static (string Message, string? Detail, SuggestedAction Action) Lookup(BoltFetchErrorCode code, int? status) => code switch
@@ -111,6 +115,11 @@ public static class ErrorCatalog
         BoltFetchErrorCode.MediaMalformed => ("Akış listesi geçersiz ya da desteklenmiyor.", "Adres bir HLS (.m3u8) listesi olmayabilir ya da liste beklenmeyen bir yapıda.", SuggestedAction.CheckUrl),
         BoltFetchErrorCode.MediaMuxerRequired => ("Ses ve görüntüyü birleştirmek için ffmpeg gerekli.", "Bu akışta ses ve görüntü ayrı; ffmpeg bulunamadı. Kurun ya da Ayarlar'dan yolunu verin.", SuggestedAction.InstallTool),
         BoltFetchErrorCode.MediaMuxFailed => ("Ses ve görüntü birleştirilemedi.", "ffmpeg hata verdi; yeniden deneyin. İndirilen parçalar korunur.", SuggestedAction.Retry),
+        BoltFetchErrorCode.YtDlpNotFound => ("YouTube indirmek için yt-dlp gerekli.", "yt-dlp bulunamadı. Onayınızla kurabilir ya da Ayarlar'dan yolunu verebilirsiniz.", SuggestedAction.InstallYtDlp),
+        BoltFetchErrorCode.YtDlpSignInRequired => ("Bu video oturum açmayı gerektiriyor.", "Yaş sınırlı, özel ya da doğrulama isteyen video; tarayıcı çerezi kullanımı desteklenmiyor.", SuggestedAction.None),
+        BoltFetchErrorCode.YtDlpUnavailable => ("Video kullanılamıyor.", "Video özel, kaldırılmış ya da bu bölgede kısıtlı olabilir; adresi kontrol edin.", SuggestedAction.CheckUrl),
+        BoltFetchErrorCode.YtDlpRateLimited => ("YouTube istek sınırına ulaştı (429).", "Biraz bekleyip devam edin; indirilen kısım korunur.", SuggestedAction.ResumeLater),
+        BoltFetchErrorCode.YtDlpFailed => ("yt-dlp indirmeyi tamamlayamadı.", "Yeniden deneyin; sürerse yt-dlp'yi güncelleyin (Ayarlar).", SuggestedAction.Retry),
     };
 
     private static (string Message, string? Detail, SuggestedAction Action) HttpStatusInfo(int? status) => status switch

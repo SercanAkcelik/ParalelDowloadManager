@@ -52,6 +52,16 @@ public sealed partial class YtDlpClient(string executablePath, IStreamingProcess
         return info;
     }
 
+    /// <summary>Biçim seçicisi güvenli mi: boş değil, en çok 512 karakter, denetim karakteri yok, <c>-</c> ile başlamıyor.</summary>
+    public static bool IsValidFormatSelector(string? selector) =>
+        !string.IsNullOrWhiteSpace(selector) && selector.Length <= 512 && selector[0] != '-' && !selector.Any(char.IsControl);
+
+    /// <summary>
+    /// Seçici ayrı biçimleri birleştirmeyi (<c>+</c>) isteyebilir mi: ffmpeg gerekir. Kuyruk ve Ekle penceresi aynı (kasıtlı muhafazakâr) kuralı kullanır;
+    /// yt-dlp çoğu videoda ses ve görüntüyü ayrı sunduğundan "yükseklik sınırlı" seçiciler de birleştirme ister.
+    /// </summary>
+    public static bool SelectorNeedsFfmpeg(string? selector) => selector?.Contains('+', StringComparison.Ordinal) == true;
+
     public static IReadOnlyList<YtDlpChoice> BuildChoices(YtDlpVideoInfo info)
     {
         var formats = (info.Formats ?? []).Where(format => format is not null).ToArray();
@@ -84,6 +94,11 @@ public sealed partial class YtDlpClient(string executablePath, IStreamingProcess
         YtDlpOptions options, IProgress<YtDlpProgress>? progress, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(formatSelector);
+        if (!IsValidFormatSelector(formatSelector))
+        {
+            throw new ArgumentException("Geçersiz biçim seçicisi.", nameof(formatSelector));
+        }
+
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPathWithoutExt);
         var outputTemplate = Path.GetFullPath(outputPathWithoutExt).Replace("%", "%%", StringComparison.Ordinal) + ".%(ext)s";
         var args = new List<string>
@@ -98,30 +113,47 @@ public sealed partial class YtDlpClient(string executablePath, IStreamingProcess
             args.AddRange(["--merge-output-format", "mp4"]);
         }
 
+        if (options.LimitRateBytesPerSecond is > 0 and var limit)
+        {
+            args.AddRange(["--limit-rate", limit.ToString(CultureInfo.InvariantCulture)]);
+        }
+
         AddUrl(args, url);
         string? outputPath = null;
+
+        // İlerleme satırı mı (true: tüketildi). --print sessiz kipi (--quiet) ima ettiğinden yt-dlp ekran çıktısını (ilerleme şablonu dahil)
+        // stderr'e yazabilir; --print çıktısı (son dosya yolu) stdout'ta kalır. İki akış da ilerleme için dinlenir.
+        bool TryReportProgress(string line)
+        {
+            if (!line.StartsWith(ProgressPrefix, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length == 5)
+            {
+                progress?.Report(new YtDlpProgress(ParseBytes(fields[1]), ParseBytes(fields[2]), ParseBytes(fields[3]),
+                    double.TryParse(fields[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var speed) &&
+                    double.IsFinite(speed) && speed >= 0 ? speed : null));
+            }
+
+            return true;
+        }
+
         await RunAsync(args, line =>
         {
-            if (line.StartsWith(ProgressPrefix, StringComparison.Ordinal))
-            {
-                var fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (fields.Length == 5)
-                {
-                    progress?.Report(new YtDlpProgress(ParseBytes(fields[1]), ParseBytes(fields[2]), ParseBytes(fields[3]),
-                        double.TryParse(fields[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var speed) &&
-                        double.IsFinite(speed) && speed >= 0 ? speed : null));
-                }
-            }
-            else if (Path.IsPathFullyQualified(line))
+            if (!TryReportProgress(line) && Path.IsPathFullyQualified(line))
             {
                 outputPath = line;
             }
-        }, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken, TryReportProgress).ConfigureAwait(false);
 
         return outputPath ?? throw new YtDlpException(YtDlpErrorCode.Failed, "yt-dlp çıktı dosyasının yolunu bildirmedi.");
     }
 
-    private async Task RunAsync(List<string> args, Action<string> stdout, CancellationToken cancellationToken)
+    private async Task RunAsync(List<string> args, Action<string> stdout, CancellationToken cancellationToken,
+        Func<string, bool>? consumeStderr = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var stderr = new Queue<string>(20);
@@ -130,6 +162,11 @@ public sealed partial class YtDlpClient(string executablePath, IStreamingProcess
         {
             var result = await _runner.RunAsync(executablePath, args, stdout, line =>
             {
+                if (consumeStderr?.Invoke(line) == true)
+                {
+                    return; // ilerleme satırı hata penceresine girmez
+                }
+
                 if (stderr.Count == 20)
                 {
                     stderr.Dequeue();

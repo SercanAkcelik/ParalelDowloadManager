@@ -37,7 +37,7 @@ public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IChang
 
     public AppSettings? ShowSettings(AppSettings current)
     {
-        var vm = new SettingsViewModel(current, this, BrowserIntegration.CreateDefault(), FfmpegSetupService.Default);
+        var vm = new SettingsViewModel(current, this, BrowserIntegration.CreateDefault(), FfmpegSetupService.Default, YouTubeServices.Default);
         var window = new SettingsWindow(vm) { Owner = Owner };
         return window.ShowDialog() == true ? vm.Result : null;
     }
@@ -77,8 +77,9 @@ public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IChang
         return dialog.ShowDialog(Owner) == true ? dialog.FileName : null;
     }
 
-    public bool ConfirmToolInstall(ToolInstallInfo info) =>
-        Show("ffmpeg kurulumu", FfmpegSetupService.BuildConsentMessage(info), MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+    public bool ConfirmToolInstall(ToolInstallInfo info) => info.Name == "yt-dlp"
+        ? Show("yt-dlp kurulumu", YtDlpSetupService.BuildConsentMessage(info), MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes
+        : Show("ffmpeg kurulumu", FfmpegSetupService.BuildConsentMessage(info), MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
 
     public void ShowToolInstallProgress(ToolInstallViewModel viewModel) =>
         new ToolInstallWindow(viewModel) { Owner = Owner }.ShowDialog();

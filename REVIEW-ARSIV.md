@@ -332,3 +332,12 @@ Alınmayan:
 4. HLS ayrı ses: ses checkpoint'i de `OwnerId` ile doğrulansın (yabancıysa üzerine yazılmaz); yayımlanmış çıktı kurtarılırken ses artıkları da sahiplik denetimiyle silinsin. Test.
 5. ffmpeg yolu: `FfmpegLocator` yalnız tam yol (`Path.IsPathFullyQualified`) ve var olan dosya kabul etsin; diskten yüklenen ayar da Validate kuralına tabi (geçersizse yok sayılır). Ayardaki elle seçilmiş exe için `-version` çıktısı "ffmpeg version" ile başlamıyorsa kullanılmasın (bu denetim runner üzerinden; testte sahte).
 6. IPC: `media` için bilinmeyen metin ve sayısal değerle çerçeve okuma (protokol düzeyi) red testleri.
+
+## Faz 21d Bölüm 2 — revize 1 (kapandı) (Codex incelemesi `docs/briefs/21d2-codex-inceleme.md`)
+Alınanlar:
+2. Hazırlık dizini (`.boltfetch-<id>`) yt-dlp başlatılmadan ÖNCE ve taşıma öncesi yeniden: reparse point (junction/symlink) değil, gerçek dizin ve hedef kök altında olmalı; değilse `DiskWriteFailed` benzeri hata, hiçbir şey yazılmaz/taşınmaz. Test (junction oluşturulabiliyorsa; yoksa `FileAttributes.ReparsePoint` denetimini birim düzeyde sına).
+3. Hazırlık temizliği yalnız bilinen çıktı/ara dosyalar: `media.<ext>`, `media.f<id>.<ext>`, `.part`, `.ytdl`, `.temp`, `-Frag*` vb. yt-dlp adları — açık desen listesi; `media.notlar.txt` gibi yabancı dosya korunur. Test.
+4. Taşıma ↔ `Completed` kaydı arası çökme: taşımadan ÖNCE öğeye hedef yolu (`FinalPath`) + "taşınıyor" işaretini kalıcı yaz; devamda hazırlıkta çıktı yoksa ve hedef dosya var + işaret varsa → Completed (yeniden indirme yok). Başlatılmış öğe ile kapat/aç testi + bu kesinti testi.
+5. IPC: `media: "youtube"` yalnız `MediaDetector.IsYouTubeUrl(url)` ise kabul; değilse protokol düzeyinde red. Test.
+Alınmayan:
+1. Tamamlanmış öğe silmede `FinalPath` güveni — normal dosya indirmeleriyle aynı güven modeli (queue.json kullanıcının kendi dosyası); değiştirilmedi.

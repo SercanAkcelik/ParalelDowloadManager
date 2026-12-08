@@ -6,6 +6,7 @@ using BoltFetch.Ipc;
 using BoltFetch.Media;
 using BoltFetch.Media.Dash;
 using BoltFetch.Media.Hls;
+using BoltFetch.Media.YtDlp;
 using BoltFetch.Models;
 using BoltFetch.Queue;
 using BoltFetch.Security;
@@ -32,12 +33,21 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     private readonly CaptureOptions? _capture;
     private readonly Uri? _captureOrigin;
     private CancellationTokenSource? _probeCts;
+    private readonly YouTubeServices _youTube;
+    private readonly Action? _onYouTubeNoticeShown;
     private bool _nameEditedByUser;
     private bool _settingNameFromProbe;
+    private bool _staleAsked;
+    private bool _ffmpegAvailable = true;
+
+    /// <summary>Kullanım şartları notu (Ekle'ye basılınca bir kez gösterilmiş sayılır).</summary>
+    public const string YouTubeNoticeText = "YouTube kullanım şartları indirmeyi kısıtlayabilir; yalnız hakkınız olan içerikleri indirin.";
 
     public AddUrlViewModel(DownloadEngine engine, IDialogService dialogs, AppSettings settings, string? initialUrl = null,
-        CaptureOptions? capture = null, Uri? captureOrigin = null)
+        CaptureOptions? capture = null, Uri? captureOrigin = null, YouTubeServices? youTube = null, Action? onYouTubeNoticeShown = null)
     {
+        _youTube = youTube ?? YouTubeServices.Default;
+        _onYouTubeNoticeShown = onYouTubeNoticeShown;
         _engine = engine;
         _dialogs = dialogs;
         _settings = settings;
@@ -93,10 +103,44 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(StreamLabel))]
     private bool _isDash;
 
-    /// <summary>HLS ya da DASH: boyut bilinmez, kalite seçilir.</summary>
-    public bool IsStream => IsHls || IsDash;
+    /// <summary>Tek URL bir YouTube video sayfasıysa true: yt-dlp ile başlık ve kalite listesi okunur (HLS/DASH ile birlikte olamaz).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsStream))]
+    private bool _isYouTube;
+
+    /// <summary>HLS, DASH ya da YouTube: boyut bilinmez, kalite seçilir.</summary>
+    public bool IsStream => IsHls || IsDash || IsYouTube;
+
+    /// <summary>HLS/DASH: yükseklik seçici görünür (YouTube kendi kalite listesini kullanır).</summary>
+    public bool IsHeightStream => IsHls || IsDash;
 
     public string StreamLabel => IsDash ? "DASH akışı" : "HLS akışı";
+
+    private static readonly YtDlpChoice BestYouTubeChoice = new("En iyi (video+ses)", YtDlpClient.BestFormatSelector, true);
+
+    /// <summary>yt-dlp'nin bildirdiği kalite seçenekleri (<see cref="YtDlpClient.BuildChoices"/>); video okunamadıysa tek "En iyi" seçeneği.</summary>
+    public ObservableCollection<YtDlpChoice> YouTubeChoices { get; } = [BestYouTubeChoice];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FfmpegMissing))]
+    private YtDlpChoice? _selectedYouTubeChoice = BestYouTubeChoice;
+
+    /// <summary>YouTube adresi var ama yt-dlp bulunamadı: "yt-dlp'yi kur…" önerilir (onaysız ağ isteği yok).</summary>
+    [ObservableProperty]
+    private bool _ytDlpMissing;
+
+    /// <summary>Seçilen kalite ses+görüntü ayrı gerektiriyor ve ffmpeg yok: "ffmpeg'i kur…" önerilir.</summary>
+    public bool FfmpegMissing => IsYouTube && !_ffmpegAvailable
+        && SelectedYouTubeChoice is { } choice && (choice.RequiresFfmpeg || YtDlpClient.SelectorNeedsFfmpeg(choice.FormatSelector)); // kuyrukla aynı kural
+
+    /// <summary>Canlı yayın/DRM gibi indirilemeyecek video: Ekle kapanır.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(AddCommand))]
+    private bool _youTubeBlocked;
+
+    /// <summary>Bir YouTube adresi var ve not daha önce gösterilmedi: kullanım şartları notu (aksi halde null).</summary>
+    [ObservableProperty]
+    private string? _youTubeNotice;
 
     /// <summary>HLS varyantları (ilk öğe her zaman "En yüksek"); seçim <see cref="AddDownloadRequest.MaxHeight"/> olur.</summary>
     public ObservableCollection<HlsVariantChoice> Variants { get; } = [HighestVariant];
@@ -216,9 +260,12 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HashWarning));
         AddCommand.NotifyCanExecuteChanged();
         var (valid, _) = ParseUrls(value);
-        IsHls = valid.Count == 1 && (MediaDetector.IsHlsUrl(valid[0]) || CaptureFor(valid[0])?.Media == MediaKind.Hls);
-        IsDash = valid.Count == 1 && !IsHls && (MediaDetector.IsDashUrl(valid[0]) || CaptureFor(valid[0])?.Media == MediaKind.Dash);
+        IsYouTube = valid.Count == 1 && MediaDetector.IsYouTubeUrl(valid[0]);
+        IsHls = valid.Count == 1 && !IsYouTube && (MediaDetector.IsHlsUrl(valid[0]) || CaptureFor(valid[0])?.Media == MediaKind.Hls);
+        IsDash = valid.Count == 1 && !IsYouTube && !IsHls && (MediaDetector.IsDashUrl(valid[0]) || CaptureFor(valid[0])?.Media == MediaKind.Dash);
+        YouTubeNotice = !_settings.YouTubeNoticeShown && valid.Any(MediaDetector.IsYouTubeUrl) ? YouTubeNoticeText : null;
         ResetVariants();
+        ResetYouTube();
         UpdateWarnings();
         if (!_nameEditedByUser && FileName.Length > 0)
         {
@@ -272,7 +319,8 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
             .Select(url => urls.Count == 1 && _nameEditedByUser
                 ? FilenameSanitizer.Sanitize(FileName)
                 : MediaDetector.IsHlsUrl(url) ? MediaDetector.SuggestHlsFileName(url)
-                : MediaDetector.IsDashUrl(url) ? MediaDetector.SuggestDashFileName(url) : FilenameSanitizer.Resolve(null, url))
+                : MediaDetector.IsDashUrl(url) ? MediaDetector.SuggestDashFileName(url)
+                : MediaDetector.IsYouTubeUrl(url) ? "video.mp4" : FilenameSanitizer.Resolve(null, url))
             .Select(name => DownloadCategories.Match(name, _settings.Categories))
             .Where(DownloadCategories.IsValidName)
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -371,6 +419,12 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         {
             await Task.Delay(ProbeDebounce, cts.Token);
             cts.CancelAfter(ProbeTimeout);
+            if (IsYouTube)
+            {
+                await ShowYouTubePreviewAsync(valid[0], cts);
+                return;
+            }
+
             if (IsHls)
             {
                 await ShowHlsPreviewAsync(valid[0], credentials, cts);
@@ -509,6 +563,129 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
             + (heights.Length > 0 ? $"{heights.Length} kalite seçeneği." : string.Empty);
     }
 
+    private static string? ConfiguredPath(string? path) => string.IsNullOrWhiteSpace(path) ? null : path.Trim().Trim('"');
+
+    private void ResetYouTube()
+    {
+        YouTubeChoices.Clear();
+        YouTubeChoices.Add(BestYouTubeChoice);
+        SelectedYouTubeChoice = BestYouTubeChoice;
+        YtDlpMissing = false;
+        YouTubeBlocked = false;
+        _ffmpegAvailable = true;
+        OnPropertyChanged(nameof(FfmpegMissing));
+    }
+
+    /// <summary>
+    /// YouTube ön izlemesi: yt-dlp bulunamazsa yalnız kurulum önerilir (ağ isteği yok); bulunursa (BoltFetch'in kendi kopyası eskiyse onayla
+    /// güncellenir) <c>-J</c> ile başlık ve kalite listesi okunur. Canlı yayın/DRM açık hatayla Ekle'yi kapatır.
+    /// </summary>
+    private async Task ShowYouTubePreviewAsync(Uri url, CancellationTokenSource cts)
+    {
+        var ytDlp = _youTube.FindYtDlp(ConfiguredPath(_settings.YtDlpPath));
+        YtDlpMissing = ytDlp is null;
+        if (ytDlp is null)
+        {
+            PreviewText = "YouTube videosu — indirmek için yt-dlp gerekli.\nAşağıdan onayınızla kurabilirsiniz; kurmadan eklerseniz öğe \"yt-dlp bulunamadı\" hatasıyla durur.";
+            return;
+        }
+
+        var staleNote = string.Empty;
+        string? version = null;
+        try
+        {
+            version = await YtDlpLocator.GetVersionAsync(ytDlp, _youTube.VersionRunner, cts.Token);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        {
+            // sürüm okunamadı: eskilik denetimi atlanır
+        }
+
+        if (YtDlpLocator.IsStale(version))
+        {
+            staleNote = $"\nyt-dlp sürümü ({version}) 60 günden eski; YouTube sık değiştiği için güncellenmesi önerilir.";
+            if (!_staleAsked && string.Equals(ytDlp, YtDlpLocator.ManagedPath, StringComparison.OrdinalIgnoreCase))
+            {
+                // Yalnız BoltFetch'in kendi kopyası güncellenir (kullanıcının kendi yt-dlp'sine dokunulmaz); ret → mevcutla devam.
+                _staleAsked = true;
+                if (_dialogs.Confirm("yt-dlp güncel değil",
+                        $"Kurulu yt-dlp sürümü ({version}) 60 günden eski. Güncellensin mi?\n\nOnaylarsanız yeni sürüm onay penceresindeki kaynaktan indirilir; reddederseniz mevcut sürümle devam edilir.")
+                    && await _youTube.YtDlpSetup.UpdateAsync(_dialogs) is { } updated)
+                {
+                    ytDlp = updated;
+                    staleNote = string.Empty;
+                }
+
+                cts.CancelAfter(ProbeTimeout); // kullanıcı beklemesi/indirme süresi zaman aşımını yemesin
+            }
+        }
+
+        var ffmpeg = _youTube.FindFfmpeg(ConfiguredPath(_settings.FfmpegPath));
+        _ffmpegAvailable = ffmpeg is not null;
+        YtDlpVideoInfo info;
+        try
+        {
+            info = await new YtDlpClient(ytDlp, _youTube.Runner).GetInfoAsync(url, new YtDlpOptions(ffmpeg), cts.Token);
+        }
+        catch (YtDlpException ex)
+        {
+            if (cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            YouTubeBlocked = ex.Code is YtDlpErrorCode.LiveNotSupported or YtDlpErrorCode.DrmProtected;
+            PreviewText = YouTubeBlocked
+                ? ex.Message + " Bu video eklenemez."
+                : ex.Message + " Yine de ekleyebilirsiniz; indirme sırasında yeniden denenir.";
+            return;
+        }
+
+        if (cts.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var choices = YtDlpClient.BuildChoices(info);
+        YouTubeChoices.Clear();
+        foreach (var choice in choices.Count > 0 ? choices : [BestYouTubeChoice])
+        {
+            YouTubeChoices.Add(choice);
+        }
+
+        SelectedYouTubeChoice = YouTubeChoices[0];
+        OnPropertyChanged(nameof(FfmpegMissing));
+        if (!_nameEditedByUser && !string.IsNullOrWhiteSpace(info.Title))
+        {
+            _settingNameFromProbe = true;
+            FileName = FilenameSanitizer.Sanitize(info.Title.Replace('/', '_').Replace('\\', '_'));
+            _settingNameFromProbe = false;
+        }
+
+        var duration = info.Duration is > 0 and var seconds ? " · " + TimeSpan.FromSeconds(Math.Round(seconds)).ToString(seconds >= 3600 ? @"h\:mm\:ss" : @"m\:ss") : string.Empty;
+        PreviewText = $"{info.Title ?? "YouTube videosu"}{duration}\nYouTube — boyut bilinmiyor (akış). {Math.Max(1, YouTubeChoices.Count)} kalite seçeneği; ses ve görüntü ayrıysa ffmpeg ile birleştirilir."
+            + staleNote;
+    }
+
+    [RelayCommand]
+    private async Task InstallYtDlpAsync()
+    {
+        if (await _youTube.YtDlpSetup.InstallAsync(_dialogs) is not null)
+        {
+            _ = RefreshPreviewAsync(ParseUrls(UrlText).Valid); // kurulduktan sonra başlık ve kaliteler okunur
+        }
+    }
+
+    [RelayCommand]
+    private async Task InstallFfmpegAsync()
+    {
+        if (await _youTube.FfmpegSetup.InstallAsync(_dialogs) is not null)
+        {
+            _ffmpegAvailable = _youTube.FindFfmpeg(ConfiguredPath(_settings.FfmpegPath)) is not null;
+            OnPropertyChanged(nameof(FfmpegMissing));
+        }
+    }
+
     private void ResetVariants()
     {
         Variants.Clear();
@@ -544,7 +721,7 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     private bool CanAdd() =>
         !string.IsNullOrWhiteSpace(TargetFolder) && Path.IsPathFullyQualified(TargetFolder.Trim()) && ParseUrls(UrlText).Valid.Count > 0
         && (ExpectedHash.Trim().Length == 0 || IsBatch || IsExpectedHashValid())
-        && CredentialError is null;
+        && CredentialError is null && !YouTubeBlocked;
 
     [RelayCommand(CanExecute = nameof(CanAdd))]
     private void Add()
@@ -567,8 +744,10 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         [
             .. urls.Select(url =>
             {
-                var credentials = CredentialsFor(url, headers);
-                var kind = MediaDetector.IsHlsUrl(url) || CaptureFor(url)?.Media == MediaKind.Hls || (single && IsHls) ? MediaKind.Hls
+                var youtube = MediaDetector.IsYouTubeUrl(url);
+                var credentials = youtube ? (Headers: (IReadOnlyList<KeyValuePair<string, string>>)[], Cookie: (string?)null) : CredentialsFor(url, headers);
+                var kind = youtube ? MediaKind.YouTube
+                    : MediaDetector.IsHlsUrl(url) || CaptureFor(url)?.Media == MediaKind.Hls || (single && IsHls) ? MediaKind.Hls
                     : MediaDetector.IsDashUrl(url) || CaptureFor(url)?.Media == MediaKind.Dash || (single && IsDash) ? MediaKind.Dash
                     : MediaKind.File;
                 var stream = kind != MediaKind.File;
@@ -578,6 +757,10 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
                     if (_nameEditedByUser)
                     {
                         fileName = FileName.Trim();
+                    }
+                    else if (kind == MediaKind.YouTube && FileName.Trim().Length > 0)
+                    {
+                        fileName = FileName.Trim(); // yt-dlp başlığından önerilen ad
                     }
                     else if (!stream && !applyCategory && CaptureFor(url) is { } capture && (capture.Referer is not null || capture.Cookie is not null))
                     {
@@ -601,10 +784,17 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
                     Headers = credentials.Headers,
                     Cookie = credentials.Cookie,
                     Media = kind,
-                    MaxHeight = stream && single ? SelectedVariant?.MaxHeight : null,
+                    MaxHeight = kind is MediaKind.Hls or MediaKind.Dash && single ? SelectedVariant?.MaxHeight : null,
+                    FormatSelector = kind == MediaKind.YouTube && single ? SelectedYouTubeChoice?.FormatSelector : null,
                 };
             }),
         ];
+        if (YouTubeNotice is not null)
+        {
+            _settings.YouTubeNoticeShown = true; // bu pencerede yeniden gösterilmez; kalıcı kayıt çağıranın işi
+            _onYouTubeNoticeShown?.Invoke();
+        }
+
         CloseRequested?.Invoke(true);
     }
 

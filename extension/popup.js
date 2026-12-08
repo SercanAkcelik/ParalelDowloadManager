@@ -145,9 +145,39 @@ function initMedia() {
   sync();
 }
 
+// Etkin sekme YouTube izleme sayfasıysa tek tıkla indirme (yalnız activeTab izni; adresi arka plan kendisi okur).
+function initYouTube() {
+  var section = el("youtubeSection");
+  var button = el("youtubeDownload");
+  var status = el("youtubeStatus");
+
+  function setStatus(message) {
+    status.textContent = message;
+    status.hidden = !message;
+  }
+
+  button.addEventListener("click", async function () {
+    button.disabled = true;
+    setStatus("BoltFetch'e gönderiliyor…");
+    try {
+      var result = await extensionApi.runtime.sendMessage({ kind: "sendYouTube" });
+      setStatus(result?.ok ? "BoltFetch'e gönderildi." : result?.error || "BoltFetch'e gönderilemedi.");
+    } catch (e) {
+      setStatus("BoltFetch'e gönderilemedi.");
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  extensionApi.runtime.sendMessage({ kind: "youtubeStatus" }).then(function (result) {
+    section.hidden = result?.available !== true;
+  }, function () { section.hidden = true; });
+}
+
 async function init() {
   initRefresh();
   initMedia();
+  initYouTube();
   var s = await loadSettings();
   el("autoCapture").checked = s.autoCapture;
   el("extensions").value = s.extensions;
