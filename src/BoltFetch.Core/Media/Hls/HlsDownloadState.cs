@@ -117,6 +117,11 @@ internal sealed class HlsCheckpoint
     public string SegmentPath(int index) =>
         Path.Combine(_directory, (index + 1).ToString("D5", CultureInfo.InvariantCulture) + ".seg");
 
+    /// <summary>ffmpeg'in geçici çıktısı: öğenin kendi parça dizininde.</summary>
+    public const string MuxStagingName = "mux.part.mp4";
+
+    public string MuxStagingPath => Path.Combine(_directory, MuxStagingName);
+
     public string InitPath => Path.Combine(_directory, "init.seg");
     public string AssemblyPath => Path.Combine(_directory, "assembly.tmp");
 
@@ -157,7 +162,7 @@ internal sealed class HlsCheckpoint
         {
             var name = Path.GetFileName(file.AsSpan());
             var stem = name.EndsWith(".tmp", StringComparison.Ordinal) ? name[..^4] : name;
-            if (stem.SequenceEqual("init.seg") || stem.Length is 9 or 10 &&
+            if (stem.SequenceEqual("init.seg") || name.SequenceEqual("assembly.tmp") || name.SequenceEqual(MuxStagingName) || stem.Length is 9 or 10 &&
                 stem.EndsWith(".seg", StringComparison.Ordinal) && stem[..^4].IndexOfAnyExceptInRange('0', '9') < 0)
             {
                 File.Delete(file);

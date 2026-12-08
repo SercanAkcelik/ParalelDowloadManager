@@ -320,3 +320,15 @@ Alınanlar:
 
 Alınmayan:
 4. `OutputSelected` bildirim/kalıcılık sırası — motorun mevcut `OnTargetSelected` deseniyle aynı; tutarlılık için değiştirilmedi.
+
+## Faz 21d Bölüm 1 — kapandı (1: YtDlpCliTests eklendi, komut zaten URL doğrulaması + CommandSupport ile istisna yakalıyor; 2: işçi kuralı brieflerde)
+1. **CLI `ytdlp` çöküyor (kullanıcı ekranında Windows "Uygulama Hatası" penceresi, 2026-12-08 11:37):** `boltfetch ytdlp file:///C:/sample.mp4` işlenmeyen istisnayla düştü (0xe0434352). Desteklenmeyen/geçersiz URL (file://, göreli, http/https dışı, `-` ile başlayan) ve yt-dlp bulunamadığında anlamlı Türkçe hata + mevcut düzende çıkış kodu (argüman hatası 2 / araç yok ayrı kod); en üstte beklenmeyen istisnalar da yakalanıp kısa mesaj + çıkış kodu. Test: bu girdilerle komut çağrısı istisna fırlatmaz, doğru çıkış kodu döner.
+2. **İşçi kuralı (tüm sonraki adımlar):** elle süreç denemesi yapılmaz; doğrulama testlerle. Zorunluysa yalnız istisnayı yakalayan yoldan ve kullanıcı ekranına pencere açmayacak biçimde.
+
+## Faz 21c Bölüm 2 — revize 1 (kapandı) (Codex incelemesi `docs/briefs/21c2-codex-inceleme.md`; Opus: hepsi alındı)
+1. Geçici mux çıktısı (`ad.part.mp4`) öğeye ait çalışma alanına (parça dizini içine) taşınsın; başka indirmenin olası hedefi olan yollar silinmesin. Ad çakışması testi.
+2. DASH: hedef seçimi, devralma ve silme aynı sahiplik kuralını kullansın (sahipsiz CLI checkpoint'i kuyruk öğesi benimsemez → `ad (1)`; silme de benimsemediği checkpoint'e dokunmaz). Test.
+3. DASH aynı `OwnerId` + değişmiş MPD sıfırlaması kesintiye dayanıklı olsun (önce sahiplik kaydını koruyan yeni checkpoint yazılır, sonra eski parçalar silinir). Kesinti noktası testi.
+4. HLS ayrı ses: ses checkpoint'i de `OwnerId` ile doğrulansın (yabancıysa üzerine yazılmaz); yayımlanmış çıktı kurtarılırken ses artıkları da sahiplik denetimiyle silinsin. Test.
+5. ffmpeg yolu: `FfmpegLocator` yalnız tam yol (`Path.IsPathFullyQualified`) ve var olan dosya kabul etsin; diskten yüklenen ayar da Validate kuralına tabi (geçersizse yok sayılır). Ayardaki elle seçilmiş exe için `-version` çıktısı "ffmpeg version" ile başlamıyorsa kullanılmasın (bu denetim runner üzerinden; testte sahte).
+6. IPC: `media` için bilinmeyen metin ve sayısal değerle çerçeve okuma (protokol düzeyi) red testleri.

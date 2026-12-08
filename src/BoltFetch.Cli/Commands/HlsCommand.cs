@@ -18,6 +18,7 @@ internal static class HlsCommand
             DefaultValueFactory = _ => 6,
         };
         var maxHeight = new Option<int?>("--max-height") { Description = "Azami varyant yüksekliği (piksel)." };
+        var ffmpeg = new Option<string?>("--ffmpeg") { Description = "ffmpeg.exe dosyasının yolu (ses ayrı akıştaysa birleştirmek için)." };
         var list = new Option<bool>("--list") { Description = "Varyantları gösterir." };
 
         connections.Validators.Add(result =>
@@ -47,6 +48,7 @@ internal static class HlsCommand
         command.Options.Add(output);
         command.Options.Add(connections);
         command.Options.Add(maxHeight);
+        command.Options.Add(ffmpeg);
         command.Options.Add(list);
 
         command.SetAction((parse, _) => CommandSupport.RunAsync(ctx, parse.GetValue(verbose), async cancel =>
@@ -58,6 +60,7 @@ internal static class HlsCommand
                 OutputPath = parse.GetValue(output) ?? string.Empty,
                 Connections = parse.GetValue(connections),
                 MaxHeight = parse.GetValue(maxHeight),
+                FfmpegPath = parse.GetValue(ffmpeg),
                 Headers = net.GetHeaders(parse),
                 Cookie = parse.GetValue(net.Cookie),
                 UserAgent = parse.GetValue(net.UserAgent),

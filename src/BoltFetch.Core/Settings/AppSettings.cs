@@ -51,6 +51,12 @@ public sealed class AppSettings
     /// <summary>null/boş → varsayılan <c>BoltFetch/{sürüm}</c>.</summary>
     public string? UserAgent { get; set; }
 
+    /// <summary>
+    /// ffmpeg.exe yolu (isteğe bağlı; ses ve görüntüyü birleştirmek için). null/boş → kurulum klasörü (<c>%LOCALAPPDATA%\BoltFetch\tools\ffmpeg</c>),
+    /// sonra PATH aranır. Dosya adı <c>ffmpeg.exe</c> olmalı.
+    /// </summary>
+    public string? FfmpegPath { get; set; }
+
     /// <summary>Tamamlanınca SHA-256 hesapla (yeni eklenen indirmeler için).</summary>
     public bool ComputeHash { get; set; }
 
@@ -185,6 +191,7 @@ public sealed class AppSettings
         }
 
         UserAgent = SanitizeUserAgent(UserAgent);
+        FfmpegPath = string.IsNullOrWhiteSpace(FfmpegPath) ? null : FfmpegPath.Trim().Trim('"');
         return this;
     }
 
@@ -217,6 +224,14 @@ public sealed class AppSettings
             errors.Add("Varsayılan klasör tam bir yol olmalı (ör. C:\\Users\\...\\Downloads).");
         }
 
+        if (!string.IsNullOrWhiteSpace(FfmpegPath))
+        {
+            if (!IsValidFfmpegPath(FfmpegPath))
+            {
+                errors.Add("ffmpeg yolu, ffmpeg.exe dosyasının tam yolu olmalı (ör. C:\\Tools\\ffmpeg\\bin\\ffmpeg.exe); boş bırakılabilir.");
+            }
+        }
+
         if (Categories.IsDefaultOrEmpty)
         {
             errors.Add("En az bir indirme kategorisi olmalı.");
@@ -233,6 +248,14 @@ public sealed class AppSettings
         }
 
         return errors;
+    }
+
+    /// <summary>ffmpeg yolu kuralı: tam yol ve dosya adı <c>ffmpeg.exe</c> (Validate ve diskten yükleme aynı kuralı kullanır).</summary>
+    public static bool IsValidFfmpegPath(string? path)
+    {
+        var trimmed = path?.Trim().Trim('"');
+        return !string.IsNullOrEmpty(trimmed) && Path.IsPathFullyQualified(trimmed)
+            && string.Equals(Path.GetFileName(trimmed), "ffmpeg.exe", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Yeni indirmelere verilecek proxy ayarı (geçersizse Sistem'e düşer).</summary>
@@ -266,7 +289,7 @@ public sealed class AppSettings
         }
     }
 
-    /// <summary>Çalışırken uygulanabilen ayarları yöneticiye verir: eşzamanlı indirme, host bütçesi, küresel hız sınırı ve kategoriler.</summary>
+    /// <summary>Çalışırken uygulanabilen ayarları yöneticiye verir: eşzamanlı indirme, host bütçesi, küresel hız sınırı, kategoriler ve ffmpeg yolu.</summary>
     public void ApplyTo(DownloadManager manager)
     {
         ArgumentNullException.ThrowIfNull(manager);
@@ -274,6 +297,7 @@ public sealed class AppSettings
         manager.SetMaxConcurrentDownloads(MaxConcurrentDownloads);
         manager.SetHostConnectionBudget(HostConnectionBudget);
         manager.SetGlobalSpeedLimit(GlobalSpeedLimitEnabled ? GlobalSpeedLimitBytesPerSecond : null);
+        manager.SetFfmpegPath(FfmpegPath);
     }
 
     private static string? SanitizeUserAgent(string? value)

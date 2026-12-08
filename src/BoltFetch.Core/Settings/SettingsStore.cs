@@ -159,6 +159,7 @@ public sealed class SettingsStore
             ProxyAddress = s.ProxyAddress,
             HttpVersion = s.HttpVersion,
             UserAgent = s.UserAgent,
+            FfmpegPath = s.FfmpegPath,
             ComputeHash = s.ComputeHash,
             MonitorClipboard = s.MonitorClipboard,
             StartWithWindows = s.StartWithWindows,
@@ -214,6 +215,7 @@ public sealed class SettingsStore
             ProxyAddress = f.ProxyAddress,
             HttpVersion = f.HttpVersion,
             UserAgent = f.UserAgent,
+            FfmpegPath = AppSettings.IsValidFfmpegPath(f.FfmpegPath) ? f.FfmpegPath : null, // bozuk/elle düzenlenmiş dosya: yok sayılır
             ComputeHash = f.ComputeHash,
             MonitorClipboard = f.MonitorClipboard,
             StartWithWindows = f.StartWithWindows,
@@ -322,6 +324,9 @@ internal sealed class SettingsFile
     public HttpVersionPreference HttpVersion { get; set; } = HttpVersionPreference.Http2;
 
     public string? UserAgent { get; set; }
+
+    /// <summary>Biçim sürümü artırılmadan eklendi: eski dosyada yoksa null (ffmpeg kurulum klasörü ve PATH aranır).</summary>
+    public string? FfmpegPath { get; set; }
 
     public bool ComputeHash { get; set; }
 

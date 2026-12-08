@@ -178,15 +178,18 @@ for (const firefox of [false, true]) {
     assert.equal(state.session["mediaTab:4"], undefined);
 
     state.active = { id: 3, url: "https://video.example/watch", title: "  Film: Example?.mp4" };
-    assert.equal((await background.message({ kind: "sendMedia", tabId: 3, url: dash })).ok, false);
     assert.equal((await background.message({ kind: "sendMedia", tabId: 4, url: master })).ok, false);
-    assert.equal((await background.message({ kind: "sendMedia", tabId: 3, url: master })).ok, true);
+    assert.equal((await background.message({ kind: "sendMedia", tabId: 3, url: dash })).ok, true);
     assert.deepEqual(state.sent[0], {
+      v: 1, url: dash, start: false, referer: state.active.url, fileName: "Film Example", media: "dash"
+    });
+    assert.equal((await background.message({ kind: "sendMedia", tabId: 3, url: master })).ok, true);
+    assert.deepEqual(state.sent[1], {
       v: 1, url: master, start: false, referer: state.active.url, fileName: "Film Example", media: "hls"
     });
     state.local.sendCookies = true;
     await background.message({ kind: "sendMedia", tabId: 3, url: master });
-    assert.equal(state.sent[1].cookie, "session=example");
+    assert.equal(state.sent[2].cookie, "session=example");
     await background.message({ kind: "disableCookies" });
     assert.equal(state.granted, true);
 
@@ -285,6 +288,7 @@ test("popup requests permission inside the click and renders HLS and DASH action
   assert.equal(hls.children[0].textContent, "HLS · Test filmi");
   assert.equal(hls.children[1].textContent, "cdn.example/master.m3u8");
   assert.equal(hls.children[2].disabled, false);
-  assert.equal(dash.children[2].disabled, true);
-  assert.equal(dash.children[3].textContent, "DASH desteği sonraki sürümde");
+  assert.equal(dash.children[0].textContent, "DASH · Test filmi");
+  assert.equal(dash.children[2].disabled, false);
+  assert.equal(dash.children.length, 3);
 });

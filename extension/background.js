@@ -188,7 +188,7 @@ async function sendDownload(url, referer, fileName, settings, refresh, size, inc
     msg.referer = referer;
   }
   if (fileName && isValidFileName(fileName)) { msg.fileName = fileName.trim(); }
-  if (media === "hls") { msg.media = "hls"; }
+  if (media === "hls" || media === "dash") { msg.media = media; }
   return sendToHost(msg);
 }
 
@@ -331,7 +331,7 @@ extensionApi.runtime.onMessage.addListener(function (message, sender, respond) {
     var entries = tab ? await readTabMedia(tab.id) : [];
     if (message.kind === "sendMedia") {
       var entry = tab?.id === message.tabId && entries.find(function (item) {
-        return item.kind === "hls" && item.url === message.url;
+        return (item.kind === "hls" || item.kind === "dash") && item.url === message.url;
       });
       return entry ? { entry: entry, referer: tab.url, title: tab.title }
         : { ok: false, error: "Bu video artık etkin sekmenin listesinde yok." };
@@ -343,7 +343,7 @@ extensionApi.runtime.onMessage.addListener(function (message, sender, respond) {
     var entry = result.entry;
     var settings = await loadSettings();
     var sent = await sendDownload(entry.url, result.referer, mediaFileName(result.title, entry.url),
-      settings, false, undefined, true, "hls");
+      settings, false, undefined, true, entry.kind);
     if (sent.ok) { clearError(); } else { showError(sent.error); }
     return sent;
   }).then(respond, function () { respond({ error: "BoltFetch işlemi tamamlayamadı." }); });

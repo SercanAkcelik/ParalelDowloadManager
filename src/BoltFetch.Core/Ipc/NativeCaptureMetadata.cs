@@ -36,13 +36,14 @@ public readonly record struct NativeCaptureMetadata(bool Refresh, long? TotalByt
                 }
                 else if (property.NameEquals("media"))
                 {
-                    if (property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == "hls")
+                    if (property.Value.ValueKind == JsonValueKind.String
+                        && global::BoltFetch.Media.MediaDetector.TryParseHint(property.Value.GetString(), out var parsedKind))
                     {
-                        mediaKind = global::BoltFetch.Media.MediaKind.Hls;
+                        mediaKind = parsedKind;
                     }
                     else if (property.Value.ValueKind != JsonValueKind.Null)
                     {
-                        error = "media yalnız \"hls\" olabilir.";
+                        error = "media yalnız \"hls\" ya da \"dash\" olabilir.";
                         return false;
                     }
                 }

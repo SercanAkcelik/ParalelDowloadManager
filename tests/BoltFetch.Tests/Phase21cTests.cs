@@ -112,7 +112,7 @@ public sealed class Phase21cTests : IDisposable
         var parts = request.OutputPath + ".dashparts";
         Assert.Equal(new[] { "-hide_banner", "-nostdin", "-y", "-i", Path.Combine(parts, "video.mp4.track"),
             "-i", Path.Combine(parts, "audio.m4a.track"), "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
-            "-movflags", "+faststart", Path.ChangeExtension(request.OutputPath, ".part.mp4") }, runner.Args);
+            "-movflags", "+faststart", Path.Combine(parts, "mux.part.mp4") }, runner.Args);
         Assert.Equal(MockDashServer.ExpectedTrack("l"), runner.Video);
         Assert.Equal(MockDashServer.ExpectedTrack("a"), runner.Audio);
         Assert.Equal(runner.Video!.Concat(runner.Audio!), await File.ReadAllBytesAsync(result.OutputPath));

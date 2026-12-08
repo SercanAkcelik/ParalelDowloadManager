@@ -4,6 +4,7 @@ using BoltFetch.Desktop.Services;
 using BoltFetch.Engine;
 using BoltFetch.Ipc;
 using BoltFetch.Media;
+using BoltFetch.Media.Dash;
 using BoltFetch.Media.Hls;
 using BoltFetch.Models;
 using BoltFetch.Queue;
@@ -15,7 +16,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace BoltFetch.Desktop.ViewModels;
 
-/// <summary>HLS varyant seçimi; <see cref="MaxHeight"/> null = en yüksek.</summary>
+/// <summary>HLS/DASH kalite seçimi; <see cref="MaxHeight"/> null = en yüksek.</summary>
 public sealed record HlsVariantChoice(string Label, int? MaxHeight);
 
 /// <summary>"URL ekle" penceresi: URL(ler), hedef klasör, ad ve ön izleme (<see cref="DownloadEngine.ProbeAsync"/>).</summary>
@@ -82,7 +83,20 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
 
     /// <summary>Tek URL bir HLS (.m3u8) akışıysa true: ön izleme varyantları listeler, boyut bilinmez.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsStream))]
+    [NotifyPropertyChangedFor(nameof(StreamLabel))]
     private bool _isHls;
+
+    /// <summary>Tek URL bir DASH (.mpd) akışıysa true (HLS ile aynı ön izleme/kalite seçici).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsStream))]
+    [NotifyPropertyChangedFor(nameof(StreamLabel))]
+    private bool _isDash;
+
+    /// <summary>HLS ya da DASH: boyut bilinmez, kalite seçilir.</summary>
+    public bool IsStream => IsHls || IsDash;
+
+    public string StreamLabel => IsDash ? "DASH akışı" : "HLS akışı";
 
     /// <summary>HLS varyantları (ilk öğe her zaman "En yüksek"); seçim <see cref="AddDownloadRequest.MaxHeight"/> olur.</summary>
     public ObservableCollection<HlsVariantChoice> Variants { get; } = [HighestVariant];
@@ -203,6 +217,7 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         AddCommand.NotifyCanExecuteChanged();
         var (valid, _) = ParseUrls(value);
         IsHls = valid.Count == 1 && (MediaDetector.IsHlsUrl(valid[0]) || CaptureFor(valid[0])?.Media == MediaKind.Hls);
+        IsDash = valid.Count == 1 && !IsHls && (MediaDetector.IsDashUrl(valid[0]) || CaptureFor(valid[0])?.Media == MediaKind.Dash);
         ResetVariants();
         UpdateWarnings();
         if (!_nameEditedByUser && FileName.Length > 0)
@@ -256,7 +271,8 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         var folders = urls
             .Select(url => urls.Count == 1 && _nameEditedByUser
                 ? FilenameSanitizer.Sanitize(FileName)
-                : MediaDetector.IsHlsUrl(url) ? MediaDetector.SuggestHlsFileName(url) : FilenameSanitizer.Resolve(null, url))
+                : MediaDetector.IsHlsUrl(url) ? MediaDetector.SuggestHlsFileName(url)
+                : MediaDetector.IsDashUrl(url) ? MediaDetector.SuggestDashFileName(url) : FilenameSanitizer.Resolve(null, url))
             .Select(name => DownloadCategories.Match(name, _settings.Categories))
             .Where(DownloadCategories.IsValidName)
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -361,6 +377,12 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            if (IsDash)
+            {
+                await ShowDashPreviewAsync(valid[0], credentials, cts);
+                return;
+            }
+
             var preview = await _engine.ProbeAsync(
                 new DownloadRequest
                 {
@@ -382,6 +404,14 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
                 // Uzantısız ama içerik türü mpegurl: HLS olarak ele al (aynı adres tekrar listeyle okunur).
                 IsHls = true;
                 await ShowHlsPreviewAsync(valid[0], credentials, cts);
+                return;
+            }
+
+            if (MediaDetector.IsDashContentType(preview.Probe.ContentType))
+            {
+                // Uzantısız ama içerik türü application/dash+xml: DASH olarak ele al.
+                IsDash = true;
+                await ShowDashPreviewAsync(valid[0], credentials, cts);
                 return;
             }
 
@@ -451,6 +481,34 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
             : $"{Variants.Count - 1} kalite seçeneği. Seçilen kaliteye kadar en yüksek varyant indirilir.");
     }
 
+    private async Task ShowDashPreviewAsync(
+        Uri url, (IReadOnlyList<KeyValuePair<string, string>> Headers, string? Cookie) credentials, CancellationTokenSource cts)
+    {
+        var manifest = await new DashDownloader().ListRepresentationsAsync(
+            new DashDownloadRequest
+            {
+                ManifestUri = url,
+                HttpVersion = _settings.EffectiveHttpVersion,
+                Connections = 1,
+                Headers = credentials.Headers,
+                Cookie = credentials.Cookie,
+                Proxy = _settings.CreateProxySettings(),
+                UserAgent = _settings.UserAgent,
+            }, cts.Token);
+        if (cts.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var heights = manifest.VideoRepresentations.Where(static v => v.Height is > 0).Select(static v => v.Height!.Value).Distinct().OrderDescending().ToArray();
+        SetHeights(heights);
+        var separate = manifest.VideoRepresentations.Count > 0 && manifest.AudioRepresentations.Count > 0;
+        PreviewText = "DASH akışı — boyut bilinmiyor (akış)\n" + (separate
+            ? "Ses ve görüntü ayrı iner ve ffmpeg ile birleştirilir (ffmpeg yoksa kurulum önerilir). "
+            : "Tek iz; ffmpeg gerekmez. ")
+            + (heights.Length > 0 ? $"{heights.Length} kalite seçeneği." : string.Empty);
+    }
+
     private void ResetVariants()
     {
         Variants.Clear();
@@ -458,12 +516,15 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         SelectedVariant = HighestVariant;
     }
 
-    private void SetVariants(IReadOnlyList<HlsVariantInfo> variants)
+    private void SetVariants(IReadOnlyList<HlsVariantInfo> variants) =>
+        SetHeights([.. variants.Where(static v => v.Height is > 0).Select(static v => v.Height!.Value).Distinct().OrderDescending()]);
+
+    private void SetHeights(IReadOnlyList<int> heights)
     {
         var previous = SelectedVariant?.MaxHeight;
         Variants.Clear();
         Variants.Add(HighestVariant);
-        foreach (var height in variants.Where(static v => v.Height is > 0).Select(static v => v.Height!.Value).Distinct().OrderDescending())
+        foreach (var height in heights)
         {
             Variants.Add(new HlsVariantChoice($"{height}p", height));
         }
@@ -497,7 +558,7 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         var single = urls.Count == 1;
         var applyCategory = ShouldApplyCategory();
         string? expected = null;
-        if (urls.Count == 1 && !IsHls && ExpectedHash.Trim().Length > 0 && HashVerifier.TryParse(ExpectedHash, HashKind.Sha256, out var parsed))
+        if (urls.Count == 1 && !IsStream && ExpectedHash.Trim().Length > 0 && HashVerifier.TryParse(ExpectedHash, HashKind.Sha256, out var parsed))
         {
             expected = "sha256:" + parsed.Hex;
         }
@@ -507,7 +568,10 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
             .. urls.Select(url =>
             {
                 var credentials = CredentialsFor(url, headers);
-                var hls = MediaDetector.IsHlsUrl(url) || CaptureFor(url)?.Media == MediaKind.Hls || (single && IsHls);
+                var kind = MediaDetector.IsHlsUrl(url) || CaptureFor(url)?.Media == MediaKind.Hls || (single && IsHls) ? MediaKind.Hls
+                    : MediaDetector.IsDashUrl(url) || CaptureFor(url)?.Media == MediaKind.Dash || (single && IsDash) ? MediaKind.Dash
+                    : MediaKind.File;
+                var stream = kind != MediaKind.File;
                 string? fileName = null;
                 if (single)
                 {
@@ -515,7 +579,7 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
                     {
                         fileName = FileName.Trim();
                     }
-                    else if (!hls && !applyCategory && CaptureFor(url) is { } capture && (capture.Referer is not null || capture.Cookie is not null))
+                    else if (!stream && !applyCategory && CaptureFor(url) is { } capture && (capture.Referer is not null || capture.Cookie is not null))
                     {
                         fileName = capture.FileName;
                     }
@@ -536,8 +600,8 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
                     ExpectedHash = expected,
                     Headers = credentials.Headers,
                     Cookie = credentials.Cookie,
-                    Media = hls ? MediaKind.Hls : MediaKind.File,
-                    MaxHeight = hls && single ? SelectedVariant?.MaxHeight : null,
+                    Media = kind,
+                    MaxHeight = stream && single ? SelectedVariant?.MaxHeight : null,
                 };
             }),
         ];

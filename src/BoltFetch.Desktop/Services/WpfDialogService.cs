@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using BoltFetch.Desktop.ViewModels;
 using BoltFetch.Ipc;
+using BoltFetch.Media.Tools;
 using BoltFetch.Queue;
 using BoltFetch.Settings;
 using Microsoft.Win32;
@@ -36,7 +37,7 @@ public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IChang
 
     public AppSettings? ShowSettings(AppSettings current)
     {
-        var vm = new SettingsViewModel(current, this, BrowserIntegration.CreateDefault());
+        var vm = new SettingsViewModel(current, this, BrowserIntegration.CreateDefault(), FfmpegSetupService.Default);
         var window = new SettingsWindow(vm) { Owner = Owner };
         return window.ShowDialog() == true ? vm.Result : null;
     }
@@ -63,6 +64,24 @@ public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IChang
 
         return dialog.ShowDialog(Owner) == true ? dialog.FolderName : null;
     }
+
+    public string? PickFile(string title, string filter, string? initialFile = null)
+    {
+        var dialog = new OpenFileDialog { Title = title, Filter = filter, CheckFileExists = true };
+        if (!string.IsNullOrWhiteSpace(initialFile) && File.Exists(initialFile))
+        {
+            dialog.InitialDirectory = Path.GetDirectoryName(initialFile);
+            dialog.FileName = Path.GetFileName(initialFile);
+        }
+
+        return dialog.ShowDialog(Owner) == true ? dialog.FileName : null;
+    }
+
+    public bool ConfirmToolInstall(ToolInstallInfo info) =>
+        Show("ffmpeg kurulumu", FfmpegSetupService.BuildConsentMessage(info), MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+
+    public void ShowToolInstallProgress(ToolInstallViewModel viewModel) =>
+        new ToolInstallWindow(viewModel) { Owner = Owner }.ShowDialog();
 
     private static MessageBoxResult Show(string title, string message, MessageBoxButton buttons, MessageBoxImage image) =>
         Owner is { } owner

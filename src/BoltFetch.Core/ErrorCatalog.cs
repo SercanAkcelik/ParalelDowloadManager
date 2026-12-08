@@ -32,6 +32,9 @@ public enum SuggestedAction
 
     /// <summary>Kimlik bilgisini yeniden gir.</summary>
     ReenterCredentials,
+
+    /// <summary>ffmpeg'i (kullanıcı onayıyla) kur ya da yolunu ayarla.</summary>
+    InstallTool,
 }
 
 /// <summary>Bir hata koduna karşılık gelen kullanıcı dostu açıklama.</summary>
@@ -74,6 +77,7 @@ public static class ErrorCatalog
         SuggestedAction.CheckSettings => "Ayarları aç",
         SuggestedAction.CheckUrl => "Adresi kontrol et",
         SuggestedAction.ReenterCredentials => "Kimlik bilgisini gir",
+        SuggestedAction.InstallTool => "ffmpeg'i kur",
     };
 
     private static (string Message, string? Detail, SuggestedAction Action) Lookup(BoltFetchErrorCode code, int? status) => code switch
@@ -103,8 +107,10 @@ public static class ErrorCatalog
         BoltFetchErrorCode.AllStalled => ("Sunucu yanıt vermeyi kesti.", "İndirilen kısım korunur; daha sonra devam edebilirsiniz.", SuggestedAction.ResumeLater),
         BoltFetchErrorCode.MediaLiveStreamNotSupported => ("Canlı yayın indirilemez.", "Yalnız bitmiş (kayıttan oynatılan) akışlar indirilebilir; liste hâlâ güncelleniyor.", SuggestedAction.None),
         BoltFetchErrorCode.MediaEncrypted => ("Akış şifreli ya da şifresi çözülemedi.", "Yalnız standart AES-128 desteklenir; DRM korumalı akışlar indirilemez.", SuggestedAction.None),
-        BoltFetchErrorCode.MediaSeparateAudio => ("Ses ayrı bir akışta.", "Bu akışta ses ve görüntü ayrı; birleştirme bu sürümde desteklenmiyor.", SuggestedAction.None),
+        BoltFetchErrorCode.MediaSeparateAudio => ("Ses ayrı bir akışta.", "Bu akışta ses ve görüntü ayrı; birleştirmek için ffmpeg gerekir.", SuggestedAction.InstallTool),
         BoltFetchErrorCode.MediaMalformed => ("Akış listesi geçersiz ya da desteklenmiyor.", "Adres bir HLS (.m3u8) listesi olmayabilir ya da liste beklenmeyen bir yapıda.", SuggestedAction.CheckUrl),
+        BoltFetchErrorCode.MediaMuxerRequired => ("Ses ve görüntüyü birleştirmek için ffmpeg gerekli.", "Bu akışta ses ve görüntü ayrı; ffmpeg bulunamadı. Kurun ya da Ayarlar'dan yolunu verin.", SuggestedAction.InstallTool),
+        BoltFetchErrorCode.MediaMuxFailed => ("Ses ve görüntü birleştirilemedi.", "ffmpeg hata verdi; yeniden deneyin. İndirilen parçalar korunur.", SuggestedAction.Retry),
     };
 
     private static (string Message, string? Detail, SuggestedAction Action) HttpStatusInfo(int? status) => status switch

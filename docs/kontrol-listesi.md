@@ -139,8 +139,17 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
 
 - [ ] Chrome/Edge'de güncel uzantıyı yükleyin veya Firefox'ta Faz 20'deki paketleme adımlarını izleyin. **Bu sayfadaki videolar** bölümünde algılama kapalı görünmeli. **Sayfadaki videoları algıla** seçeneğini açıp erişim istemini reddedin. Liste boş kalmalı. Tekrar açıp erişim verin.
 - [ ] Seçtiğiniz DRM'siz HLS test akışını bir oynatıcı sayfasında başlatın. Örneğin [hls.js demo oynatıcısı](https://hlsjs.video-dev.org/demo/) hazır akışlar sunar. İzni oynatma sırasında verdiyseniz sayfayı yenileyin. Açılır pencerede HLS etiketi, kısaltılmış adres ve sayfa başlığı görünmeli. Ana liste varyantların üstünde yer almalı ve rozet liste sayısını göstermeli. `.ts` ve `.m4s` parçaları ayrı satır olarak görünmemeli.
-- [ ] HLS ana listesinin yanındaki **BoltFetch ile indir** düğmesine basın. Masaüstünde HLS öğesi açılmalı veya **Sormadan başlat** ayarına göre doğrudan başlamalı. Önerilen ad sayfa başlığından türemeli. Bir DASH test akışında DASH etiketi ve “DASH desteği sonraki sürümde” notu görünmeli, indirme düğmesi pasif olmalı.
+- [ ] HLS ana listesinin yanındaki **BoltFetch ile indir** düğmesine basın. Masaüstünde HLS öğesi açılmalı veya **Sormadan başlat** ayarına göre doğrudan başlamalı. Önerilen ad sayfa başlığından türemeli. Bir DASH test akışında DASH etiketi görünmeli ve indirme düğmesi etkin olmalı (Faz 21c).
 - [ ] İkinci bir sekmeye geçin, ilk sekmeye dönün ve başka bir adrese gidin. İlk listenin ve sayının yalnız ilk sayfa için göründüğünü doğrulayın. Algılamayı kapatınca liste ve sayı silinmeli, tarayıcı site iznini geri almalı. Cookie aktarımı açıksa o da kapanmalı.
+
+## Faz 21c — DASH ve ayrı sesli HLS (ffmpeg)
+
+- [ ] ffmpeg'i **yüklü değilken** (PATH'te yok, `%LOCALAPPDATA%\BoltFetch\tools\ffmpeg` boş) **Ayarlar → ffmpeg** satırında “Bulunamadı” yazmalı.
+- [ ] **İndir ve kur…** düğmesine basın. Onay penceresinde kaynak adres, yaklaşık boyut, **GPL** lisansı ve “BoltFetch bu dosyayı GitHub'daki BtbN/FFmpeg-Builds sürümünden indirir” cümlesi görünmeli. **Hayır** deyin: hiçbir şey indirilmemeli, satır “Bulunamadı” kalmalı.
+- [ ] Yeniden **İndir ve kur…** → **Evet**. İlerleme penceresi açılmalı ve **İptal** çalışmalı. Bir kez daha kurup tamamlayın: satır “Bulundu: …\tools\ffmpeg\ffmpeg.exe” olmalı. **Gözat…** ile elle bir `ffmpeg.exe` seçince yol satıra yazılmalı; başka adlı bir dosya kaydederken reddedilmeli.
+- [ ] Bir DASH (.mpd) test akışının adresini **URL ekle** penceresine yapıştırın. “DASH akışı” etiketi ve kalite listesi görünmeli. Ekleyin: öğe satırında **DASH** rozeti, indirme sürerken ilerleme ve “~” boyut, bitince tek `.mp4` dosyası. Dosya oynatıcıda **hem görüntü hem ses** vermeli. Duraklat/devam, **Dosyayla birlikte sil** (parça klasörü ve `.dash.json` kalmamalı) ve uygulamayı kapatıp açıp devam ettirmeyi deneyin.
+- [ ] Ses ayrı akışta olan bir HLS ana listesi (`#EXT-X-MEDIA:TYPE=AUDIO,URI=…`) ekleyin. ffmpeg yokken öğe indirmeye başlamadan **Ses ve görüntüyü birleştirmek için ffmpeg gerekli** hatasıyla düşmeli ve **ffmpeg'i kur** düğmesi görünmeli; onaylayıp kurunca öğe kendiliğinden yeniden denenmeli. Çıktı `.mp4` olmalı ve oynatıcıda ses ile görüntü eşzamanlı çalmalı.
+- [ ] Uzantıda bir DASH sayfası algılandığında açılır penceredeki **BoltFetch ile indir** düğmesi etkin olmalı; masaüstünde “DASH akışı” olarak açılmalı.
 
 ## Bilinen gözlemler
 

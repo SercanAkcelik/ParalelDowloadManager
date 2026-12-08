@@ -24,14 +24,26 @@ public static class HlsVariantSelector
             candidates = candidates.OrderByDescending(variant => variant.Bandwidth);
         }
 
-        var selected = candidates.FirstOrDefault()
+        return candidates.FirstOrDefault()
             ?? throw new HlsException(HlsErrorCode.NoMatchingVariant, "Yükseklik sınırına uyan HLS varyantı bulunamadı.");
-        if (selected.AudioGroup is { } group && master.Renditions.Any(rendition =>
-            rendition.Type == HlsRenditionType.Audio && rendition.GroupId == group && rendition.Uri is not null))
+    }
+
+    /// <summary>
+    /// Varyantın ses grubunda ayrı (kendi adresi olan) bir ses akışı varsa onu döner: varsayılan olan, yoksa ilki. Ses görüntü akışında
+    /// gömülüyse (ayrı akış yok) null.
+    /// </summary>
+    public static HlsRendition? SelectSeparateAudio(HlsMasterPlaylist master, HlsVariantInfo variant)
+    {
+        ArgumentNullException.ThrowIfNull(master);
+        ArgumentNullException.ThrowIfNull(variant);
+        if (variant.AudioGroup is not { } group)
         {
-            throw new HlsException(HlsErrorCode.SeparateAudioRequiresMuxer, "Ayrı ses akışı için birleştirici gerekli.");
+            return null;
         }
 
-        return selected;
+        var audio = master.Renditions
+            .Where(rendition => rendition.Type == HlsRenditionType.Audio && rendition.GroupId == group && rendition.Uri is not null)
+            .ToArray();
+        return audio.FirstOrDefault(static rendition => rendition.IsDefault) ?? audio.FirstOrDefault();
     }
 }

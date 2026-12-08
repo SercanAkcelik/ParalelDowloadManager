@@ -46,10 +46,10 @@ public sealed partial class DownloadManager : IAsyncDisposable
         /// <summary>Görev duraklatma (iptal) nedeniyle döndü; sonradan yeniden kuyruğa alınmış olsa bile.</summary>
         public bool StoppedByPause { get; set; }
 
-        /// <summary>HLS: işçi sayısı çalışırken değişmez; zamanlayıcı bu çalışmanın bağlantı payını azaltıp başkasına vermez.</summary>
+        /// <summary>HLS/DASH: işçi sayısı çalışırken değişmez; zamanlayıcı bu çalışmanın bağlantı payını azaltıp başkasına vermez.</summary>
         public bool FixedShare { get; init; }
 
-        /// <summary>HLS: çalışırken hızı değişebilen öğe kovası (<see cref="SetMaxSpeed"/> buna ulaşır).</summary>
+        /// <summary>HLS/DASH: çalışırken hızı değişebilen öğe kovası (<see cref="SetMaxSpeed"/> buna ulaşır).</summary>
         public SharedTokenBucket? HlsBucket { get; set; }
 
         public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -141,6 +141,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
 
         _ceiling = Math.Max(1, engineOptions.MaxConnectionsCeiling);
         _engine = new DownloadEngine(engineOptions);
+        InitializeMediaDownloaders();
         LoadQueueFile();
     }
 
@@ -299,8 +300,8 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 MaxBytesPerSecond = request.MaxBytesPerSecond,
                 ExpectedHash = request.ExpectedHash,
                 Media = request.Media,
-                MaxHeight = request.Media == MediaKind.Hls ? request.MaxHeight : null,
-                CanResume = request.Media == MediaKind.Hls ? true : null, // segment durumundan devam
+                MaxHeight = request.Media != MediaKind.File ? request.MaxHeight : null,
+                CanResume = request.Media != MediaKind.File ? true : null, // segment durumundan devam
             },
             Proxy = request.Proxy,
             UserAgent = request.UserAgent,
@@ -566,9 +567,12 @@ public sealed partial class DownloadManager : IAsyncDisposable
             return new RemoveResult(true, [], ExistingCandidates(finalPath, completed), SharedPathReason);
         }
 
-        var (failed, skipped) = removed.Media == MediaKind.Hls
-            ? DeleteHlsItemFiles(finalPath, removed.Url, removed.Id, completed)
-            : DeleteItemFiles(finalPath, removed.Url, completed);
+        var (failed, skipped) = removed.Media switch
+        {
+            MediaKind.Hls => DeleteHlsItemFiles(finalPath, removed.Url, removed.Id, completed),
+            MediaKind.Dash => DeleteDashItemFiles(finalPath, removed.Url, removed.Id, completed),
+            _ => DeleteItemFiles(finalPath, removed.Url, completed),
+        };
         return new RemoveResult(true, failed, skipped, skipped.Count > 0 ? OtherDownloadReason : null);
     }
 
@@ -1000,7 +1004,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
 
             var run = new Run
             {
-                Cts = new CancellationTokenSource(), Control = control, HostKey = hostKey, Granted = granted, FixedShare = e.Item.Media == MediaKind.Hls,
+                Cts = new CancellationTokenSource(), Control = control, HostKey = hostKey, Granted = granted, FixedShare = e.Item.Media != MediaKind.File,
             };
             e.Run = run;
             control.TargetSelected += info => OnTargetSelected(e, run, info);

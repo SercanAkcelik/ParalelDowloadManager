@@ -54,7 +54,19 @@ public sealed class DownloadItemViewModel : ObservableObject
     /// <summary>HLS akışı: boyut segmentlerden tahmin edilir; tamamlanana kadar "~" ile gösterilir.</summary>
     public bool IsHls => _item.Media == MediaKind.Hls;
 
-    public string SizeText => IsHls && !IsCompleted
+    /// <summary>DASH akışı (HLS ile aynı boyut gösterimi).</summary>
+    public bool IsDash => _item.Media == MediaKind.Dash;
+
+    /// <summary>HLS ya da DASH.</summary>
+    public bool IsStream => _item.Media != MediaKind.File;
+
+    public string StreamBadge => IsDash ? "DASH" : "HLS";
+
+    public string StreamBadgeTooltip => IsDash
+        ? "DASH akışı: ses ve görüntü parçaları indirilip birleştirilir."
+        : "HLS akışı: segmentler indirilip birleştirilir.";
+
+    public string SizeText => IsStream && !IsCompleted
         ? TotalBytes is > 0 ? "~" + Formatting.Bytes(TotalBytes) : "akış"
         : Formatting.Bytes(TotalBytes);
 

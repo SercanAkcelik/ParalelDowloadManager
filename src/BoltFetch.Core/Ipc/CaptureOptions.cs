@@ -16,7 +16,7 @@ public sealed record CaptureOptions
 
     public long? TotalBytes { get; init; }
 
-    /// <summary>Tarayıcının bildirdiği akış türü ipucu (yalnız <see cref="global::BoltFetch.Media.MediaKind.Hls"/>); yoksa null.</summary>
+    /// <summary>Tarayıcının bildirdiği akış türü ipucu (<see cref="global::BoltFetch.Media.MediaKind.Hls"/> ya da <see cref="global::BoltFetch.Media.MediaKind.Dash"/>); yoksa null.</summary>
     public global::BoltFetch.Media.MediaKind? Media { get; init; }
 
     /// <summary>
@@ -49,13 +49,13 @@ public static class CaptureValidator
         global::BoltFetch.Media.MediaKind? mediaKind = null;
         if (media is not null)
         {
-            if (media != "hls")
+            if (!global::BoltFetch.Media.MediaDetector.TryParseHint(media, out var parsedKind))
             {
-                error = "media yalnız \"hls\" olabilir.";
+                error = "media yalnız \"hls\" ya da \"dash\" olabilir.";
                 return false;
             }
 
-            mediaKind = global::BoltFetch.Media.MediaKind.Hls;
+            mediaKind = parsedKind;
         }
 
         if (totalBytes is <= 0)

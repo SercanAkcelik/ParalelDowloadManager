@@ -93,6 +93,9 @@ public sealed record HlsDownloadRequest
 
     /// <summary>Tüm indirmelerin ortak (küresel) hız kovası.</summary>
     public Throttling.SharedTokenBucket? GlobalBucket { get; init; }
+
+    /// <summary>Ses ayrı bir akıştaysa birleştirmek için kullanılacak ffmpeg.exe yolu (boşsa <c>FfmpegLocator</c> sırası).</summary>
+    public string? FfmpegPath { get; init; }
 }
 
 public sealed record HlsDownloadResult(string OutputPath, Uri? VariantUri, int SegmentCount, long BytesWritten)

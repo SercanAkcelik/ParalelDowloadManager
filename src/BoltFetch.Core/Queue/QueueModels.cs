@@ -77,10 +77,10 @@ public sealed class AddDownloadRequest
     /// <summary>true (varsayılan): <see cref="DownloadState.Queued"/>; false: <see cref="DownloadState.Paused"/> olarak eklenir.</summary>
     public bool StartImmediately { get; init; } = true;
 
-    /// <summary>İndirme türü; <see cref="MediaKind.Hls"/> ise adres bir .m3u8 listesidir (segmentler birleştirilir).</summary>
+    /// <summary>İndirme türü; <see cref="MediaKind.Hls"/> ise adres bir .m3u8 listesi, <see cref="MediaKind.Dash"/> ise bir .mpd bildirimidir (segmentler birleştirilir).</summary>
     public MediaKind Media { get; init; } = MediaKind.File;
 
-    /// <summary>HLS varyant yükseklik sınırı (örn. 720); null = en yüksek. Yalnız <see cref="MediaKind.Hls"/> için.</summary>
+    /// <summary>HLS/DASH yükseklik sınırı (örn. 720); null = en yüksek. Yalnız akış türleri için.</summary>
     public int? MaxHeight { get; init; }
 
     /// <summary>
@@ -184,7 +184,7 @@ public sealed record DownloadItem
     /// <summary>İndirme türü (eski kuyruk dosyalarında <see cref="MediaKind.File"/>).</summary>
     public MediaKind Media { get; init; }
 
-    /// <summary>HLS varyant yükseklik sınırı; null = en yüksek.</summary>
+    /// <summary>HLS/DASH yükseklik sınırı; null = en yüksek.</summary>
     public int? MaxHeight { get; init; }
 
     public bool IsActive => State is DownloadState.Starting or DownloadState.Downloading or DownloadState.Pausing;
@@ -234,4 +234,10 @@ public sealed class DownloadManagerOptions
 
     /// <summary>İlerleme baytlarının kuyruk dosyasına en sık yazılma aralığı.</summary>
     public TimeSpan ProgressPersistInterval { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>ffmpeg süreci çalıştırıcısı (ses+görüntü birleştirme); null → gerçek süreç. Testler sahtesini verir.</summary>
+    public Media.Tools.IProcessRunner? ProcessRunner { get; init; }
+
+    /// <summary>ffmpeg.exe bulucu (ayar yolu → bulunan yol); null → <see cref="Media.Tools.FfmpegLocator.Find"/>. Testler kendi bulucusunu verir.</summary>
+    public Func<string?, string?>? FindFfmpeg { get; init; }
 }

@@ -9,7 +9,7 @@ public sealed class IpcProtocolException(string message) : Exception(message);
 
 /// <summary>
 /// Çerçeve: 4 bayt little-endian uzunluk + UTF-8 JSON gövde (sert sınır 64 KiB).
-/// Gövde: <c>{ "v": 1, "kind": "show" | "add", "url"?, "start", "referer"?, "cookie"?, "fileName"?, "refresh"?, "size"?, "media"?: "hls" }</c>. Yanıt: 1 bayt (0 kabul, 1 red).
+/// Gövde: <c>{ "v": 1, "kind": "show" | "add", "url"?, "start", "referer"?, "cookie"?, "fileName"?, "refresh"?, "size"?, "media"?: "hls" | "dash" }</c>. Yanıt: 1 bayt (0 kabul, 1 red).
 /// </summary>
 public static class IpcProtocol
 {
@@ -37,7 +37,7 @@ public static class IpcProtocol
                     FileName = request.Capture?.FileName,
                     Refresh = request.Capture?.Refresh ?? false,
                     Size = request.Capture?.TotalBytes,
-                    Media = request.Capture?.Media is global::BoltFetch.Media.MediaKind.Hls ? "hls" : null,
+                    Media = global::BoltFetch.Media.MediaDetector.ToHint(request.Capture?.Media),
                 },
             _ => throw new ArgumentException("Yalnız Show veya URL'li Add gönderilebilir.", nameof(request)),
         };

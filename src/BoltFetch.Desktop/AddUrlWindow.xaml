@@ -90,9 +90,9 @@
                 <ProgressBar IsIndeterminate="True" Height="4" Margin="0,4,0,0"
                              Visibility="{Binding IsProbing, Converter={StaticResource BoolToVis}}" />
                 <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding PreviewText}" />
-                <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding IsHls, Converter={StaticResource BoolToVis}}">
+                <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding IsStream, Converter={StaticResource BoolToVis}}">
                     <Border Background="#DBEAFE" CornerRadius="3" Padding="6,1" Margin="0,0,10,0" VerticalAlignment="Center">
-                        <TextBlock Text="HLS akışı" FontWeight="SemiBold" Foreground="#1E40AF" />
+                        <TextBlock Text="{Binding StreamLabel}" FontWeight="SemiBold" Foreground="#1E40AF" />
                     </Border>
                     <TextBlock Text="Kalite:" VerticalAlignment="Center" Margin="0,0,8,0" />
                     <ComboBox MinWidth="160" ItemsSource="{Binding Variants}" SelectedItem="{Binding SelectedVariant}" DisplayMemberPath="Label"

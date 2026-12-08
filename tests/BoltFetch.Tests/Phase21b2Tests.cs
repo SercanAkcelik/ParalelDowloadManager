@@ -59,6 +59,7 @@ public sealed class Phase21b2Tests : IDisposable
             HostConnectionBudget = budget,
             DisableDefaultSecretProtector = true,
             ProgressPersistInterval = TimeSpan.FromMilliseconds(50),
+            FindFfmpeg = _ => null, // gerçek ffmpeg hiçbir testte bulunmaz/çalışmaz
         });
         _managers.Add(manager);
         return manager;
@@ -447,7 +448,7 @@ public sealed class Phase21b2Tests : IDisposable
     [Theory]
     [InlineData("live", BoltFetchErrorCode.MediaLiveStreamNotSupported)]
     [InlineData("drm", BoltFetchErrorCode.MediaEncrypted)]
-    [InlineData("audio", BoltFetchErrorCode.MediaSeparateAudio)]
+    [InlineData("audio", BoltFetchErrorCode.MediaMuxerRequired)]
     [InlineData("map-change", BoltFetchErrorCode.MediaMalformed)]
     public async Task Unsupported_streams_fail_with_catalog_codes(string profile, BoltFetchErrorCode expected)
     {
@@ -640,13 +641,13 @@ public sealed class Phase21b2Tests : IDisposable
         }
 
         await Assert.ThrowsAsync<IpcProtocolException>(() =>
-            IpcProtocol.ReadMessageAsync(new MemoryStream(Frame("{\"v\":1,\"kind\":\"add\",\"url\":\"https://example.test/a\",\"start\":true,\"media\":\"dash\"}"))));
+            IpcProtocol.ReadMessageAsync(new MemoryStream(Frame("{\"v\":1,\"kind\":\"add\",\"url\":\"https://example.test/a\",\"start\":true,\"media\":\"video\"}"))));
         var plain = await IpcProtocol.ReadMessageAsync(new MemoryStream(Frame("{\"v\":1,\"kind\":\"add\",\"url\":\"https://example.test/a\",\"start\":true}")));
         Assert.Null(plain.Capture?.Media);
 
         Assert.True(NativeCaptureMetadata.TryParse("{\"media\":\"hls\"}"u8.ToArray(), out var hls, out _));
         Assert.Equal(MediaKind.Hls, hls.Media);
-        Assert.False(NativeCaptureMetadata.TryParse("{\"media\":\"dash\"}"u8.ToArray(), out _, out _));
+        Assert.False(NativeCaptureMetadata.TryParse("{\"media\":\"video\"}"u8.ToArray(), out _, out _));
         Assert.False(NativeCaptureMetadata.TryParse("{\"media\":1}"u8.ToArray(), out _, out _));
         Assert.True(NativeCaptureMetadata.TryParse("{\"url\":\"x\"}"u8.ToArray(), out var none, out _));
         Assert.Null(none.Media);

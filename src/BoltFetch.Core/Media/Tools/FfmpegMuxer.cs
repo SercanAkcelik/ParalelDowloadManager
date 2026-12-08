@@ -11,15 +11,15 @@ public sealed partial class FfmpegMuxer(string executablePath, IProcessRunner? r
     public Task MuxAsync(string videoPath, string? audioPath, string outputPath, CancellationToken cancellationToken = default) =>
         MuxAsync(videoPath, audioPath, outputPath, null, cancellationToken);
 
+    /// <param name="stagingPath">ffmpeg'in yazdığı geçici dosya; verilmezse <see cref="StagingPathFor"/>. Kuyruk, öğeye ait parça dizininin içini verir.</param>
     internal async Task MuxAsync(string videoPath, string? audioPath, string outputPath,
-        Action<string>? prepareOutput, CancellationToken cancellationToken)
+        Action<string>? prepareOutput, CancellationToken cancellationToken, string? stagingPath = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var video = Path.GetFullPath(videoPath);
         var audio = audioPath is null ? null : Path.GetFullPath(audioPath);
         var output = Path.GetFullPath(outputPath);
-        var staging = output.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)
-            ? Path.ChangeExtension(output, ".part.mp4") : output + ".part.mp4";
+        var staging = stagingPath is null ? StagingPathFor(output) : Path.GetFullPath(stagingPath);
         var args = new List<string> { "-hide_banner", "-nostdin", "-y", "-i", video };
         if (audio is not null)
         {
@@ -34,6 +34,7 @@ public sealed partial class FfmpegMuxer(string executablePath, IProcessRunner? r
 
         args.AddRange(["-c", "copy", "-movflags", "+faststart", staging]);
         var tail = new Queue<string>(20);
+        File.Delete(staging); // yarıda kalmış önceki birleştirmeden artık (hedef kilidi çağıranda)
         using (new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
         }
@@ -88,6 +89,10 @@ public sealed partial class FfmpegMuxer(string executablePath, IProcessRunner? r
             tail.Enqueue(line[..Math.Min(line.Length, 2048)]);
         }
     }
+
+    /// <summary>ffmpeg'in yazdığı geçici dosya (başarıda hedefe taşınır): <c>ad.part.mp4</c>.</summary>
+    internal static string StagingPathFor(string output) => output.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)
+        ? Path.ChangeExtension(output, ".part.mp4") : output + ".part.mp4";
 
     private static string RedactPath(string line, string? path) => path is null ? line : line
         .Replace(path, "[dosya]", StringComparison.OrdinalIgnoreCase)

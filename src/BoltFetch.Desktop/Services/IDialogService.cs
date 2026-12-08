@@ -1,5 +1,6 @@
 using BoltFetch.Desktop.ViewModels;
 using BoltFetch.Ipc;
+using BoltFetch.Media.Tools;
 using BoltFetch.Queue;
 using BoltFetch.Settings;
 
@@ -25,4 +26,18 @@ public interface IDialogService
 
     /// <summary>Klasör seçici; iptalde null.</summary>
     string? PickFolder(string? initial);
+
+    /// <summary>Dosya seçici (<paramref name="filter"/> Windows biçimi: <c>ad|*.uzantı</c>); iptalde null. Varsayılan: seçilemez.</summary>
+    string? PickFile(string title, string filter, string? initialFile = null) => null;
+
+    /// <summary>
+    /// Araç (ffmpeg) indirme onayı: kaynak adres, yaklaşık boyut ve lisans gösterilir. Varsayılan ve reddetme = false;
+    /// false dönerse hiçbir ağ isteği yapılmaz.
+    /// </summary>
+    bool ConfirmToolInstall(ToolInstallInfo info) => false;
+
+    /// <summary>Kurulum ilerleme penceresi (modal; kurulum bitince <see cref="ToolInstallViewModel.CloseRequested"/> ile kapanır). Varsayılan: gösterilmez.</summary>
+    void ShowToolInstallProgress(ToolInstallViewModel viewModel)
+    {
+    }
 }

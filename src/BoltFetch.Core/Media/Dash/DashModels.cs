@@ -51,6 +51,21 @@ public sealed record DashDownloadRequest
     public HttpVersionPreference HttpVersion { get; init; } = HttpVersionPreference.Http2;
     public long? MaxBytesPerSecond { get; init; }
     public Guid? OwnerId { get; init; }
+
+    /// <summary>Çalışırken hızı değiştirilebilen öğe kovası (verilirse <see cref="MaxBytesPerSecond"/> yok sayılır).</summary>
+    public Throttling.SharedTokenBucket? RateBucket { get; init; }
+
+    /// <summary>Tüm indirmelerin ortak (küresel) hız kovası.</summary>
+    public Throttling.SharedTokenBucket? GlobalBucket { get; init; }
+
+    /// <summary>
+    /// <see cref="OutputPath"/> boşsa kullanılır: önerilen dosya adını (<c>ad.mp4</c>) alıp tam taban yolu döndürür (klasör/kategori çağıranın işi).
+    /// Taban doluysa <c>ad (1)</c>, <c>ad (2)</c>... denenir; çıktı her zaman <c>.mp4</c> olur.
+    /// </summary>
+    public Func<string, string>? ResolveOutputBase { get; init; }
+
+    /// <summary>Nihai yol seçilip hedef kilidi alındıktan sonra, ilk segmentten önce çağrılır.</summary>
+    public Action<string>? OutputSelected { get; init; }
 }
 
 public sealed record DashDownloadResult(string OutputPath, int SegmentCount, long BytesWritten)

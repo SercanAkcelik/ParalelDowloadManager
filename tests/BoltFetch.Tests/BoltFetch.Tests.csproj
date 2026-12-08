@@ -4,7 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <!-- DeterministicContent hem bu projede hem BenchServer assembly'sinde (Link) var; yerel kaynak kazanır. -->
-    <NoWarn>$(NoWarn);CS0436</NoWarn>
+    <NoWarn>$(NoWarn);CS0436;CA1416</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -36,6 +36,11 @@
     <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\QueueAutomationViewModel.cs" Link="Desktop\QueueAutomationViewModel.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\ScheduleSettingsViewModel.cs" Link="Desktop\ScheduleSettingsViewModel.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\Services\Formatting.cs" Link="Desktop\Formatting.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\Services\FfmpegSetupService.cs" Link="Desktop\FfmpegSetupService.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\ToolInstallViewModel.cs" Link="Desktop\ToolInstallViewModel.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\SettingsViewModel.cs" Link="Desktop\SettingsViewModel.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\Services\BrowserIntegration.cs" Link="Desktop\BrowserIntegration.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\Services\RegistryBrowserStore.cs" Link="Desktop\RegistryBrowserStore.cs" />
   </ItemGroup>
 
   <ItemGroup>

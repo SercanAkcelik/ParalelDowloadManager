@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Net.Http;
 using BoltFetch.Engine;
 using BoltFetch.Media;
+using BoltFetch.Media.Dash;
 using BoltFetch.Media.Hls;
+using BoltFetch.Media.Tools;
 using BoltFetch.Models;
 using BoltFetch.Settings;
 using BoltFetch.Storage;
@@ -26,6 +28,10 @@ public sealed partial class DownloadManager
             if (e.Item.Media == MediaKind.Hls)
             {
                 result = await RunHlsAsync(e, run).ConfigureAwait(false);
+            }
+            else if (e.Item.Media == MediaKind.Dash)
+            {
+                result = await RunDashAsync(e, run).ConfigureAwait(false);
             }
             else
             {
@@ -158,7 +164,60 @@ public sealed partial class DownloadManager
 
     // ---- HLS ----
 
-    private readonly HlsDownloader _hls = new();
+    private HlsDownloader _hls = null!;
+    private DashDownloader _dash = null!;
+    private string? _ffmpegPath;
+
+    private void InitializeMediaDownloaders()
+    {
+        _hls = new HlsDownloader(_options.ProcessRunner, _options.FindFfmpeg);
+        _dash = new DashDownloader(_options.ProcessRunner, _options.FindFfmpeg);
+    }
+
+    /// <summary>
+    /// Ses ve görüntü ayrı akışlardaysa birleştirmek için kullanılacak ffmpeg.exe yolu (null/boş → kurulum klasörü, sonra PATH).
+    /// Çalışan indirmeyi etkilemez; sonraki başlatmalar kullanır.
+    /// </summary>
+    public void SetFfmpegPath(string? path)
+    {
+        lock (_lock)
+        {
+            _ffmpegPath = string.IsNullOrWhiteSpace(path) ? null : path.Trim();
+        }
+    }
+
+    private (string Path, string? Verified)? _ffmpegVerification;
+
+    /// <summary>
+    /// Ayardaki ffmpeg yolu ilk kullanımda <c>-version</c> ile doğrulanır (sonuç önbellekte); doğrulanamazsa null → bulucu kurulum klasörü ve PATH'e bakar.
+    /// Bulucu enjekte edilmişse (testler) doğrulama atlanır ve yol olduğu gibi geçer.
+    /// </summary>
+    private async Task<string?> VerifiedFfmpegPathAsync(CancellationToken token)
+    {
+        string? configured;
+        lock (_lock)
+        {
+            configured = _ffmpegPath;
+            if (configured is not null && _ffmpegVerification is { } cached && cached.Path == configured)
+            {
+                return cached.Verified;
+            }
+        }
+
+        if (configured is null || _options.FindFfmpeg is not null)
+        {
+            return configured;
+        }
+
+        var verified = await FfmpegLocator.FindVerifiedAsync(configured, _options.ProcessRunner ?? new ProcessRunner(), token).ConfigureAwait(false);
+        var accepted = verified is not null && string.Equals(verified, Path.GetFullPath(configured), StringComparison.OrdinalIgnoreCase) ? configured : null;
+        lock (_lock)
+        {
+            _ffmpegVerification = (configured, accepted);
+        }
+
+        return accepted;
+    }
 
     /// <summary>
     /// HLS öğesini çalıştırır. Duraklat/iptal <c>run.Cts</c> ile gelir (<see cref="OperationCanceledException"/>; tamamlanan segmentler ve
@@ -166,6 +225,7 @@ public sealed partial class DownloadManager
     /// </summary>
     private async Task<DownloadResult> RunHlsAsync(Entry e, Run run)
     {
+        var ffmpegPath = await VerifiedFfmpegPathAsync(run.Cts.Token).ConfigureAwait(false);
         HlsDownloadRequest request;
         lock (_lock)
         {
@@ -181,6 +241,7 @@ public sealed partial class DownloadManager
                 OutputPath = finalPath ?? string.Empty,
                 Connections = Math.Clamp(run.Granted, 1, 16),
                 MaxHeight = item.MaxHeight,
+                FfmpegPath = ffmpegPath,
                 Headers = secrets is null ? [] : [.. secrets.Headers.Select(static h => new KeyValuePair<string, string>(h.Name, h.Value))],
                 Cookie = secrets?.Cookie,
                 UserAgent = e.UserAgent,
@@ -190,7 +251,7 @@ public sealed partial class DownloadManager
                 OwnerId = item.Id.ToString("N"),
                 RateBucket = run.HlsBucket = CreateHlsBucket(item.MaxBytesPerSecond),
                 GlobalBucket = _globalBucket,
-                ResolveOutputBase = finalPath is null ? suggested => ResolveHlsBase(folder, categories, requestedName ?? suggested) : null,
+                ResolveOutputBase = finalPath is null ? suggested => ResolveHlsBase(folder, categories, StreamFileName(requestedName, suggested)) : null,
                 OutputSelected = path => ApplyTargetSelected(e, run, item => item with
                 {
                     FinalPath = path,
@@ -209,7 +270,59 @@ public sealed partial class DownloadManager
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw MapHlsException(ex);
+            throw MapMediaException(ex);
+        }
+    }
+
+    /// <summary>DASH öğesini çalıştırır; HLS ile aynı kurallar (sabit pay, öğe hız kovası, yalnız kendi parçaları, devam <c>.dash.json</c>'dan).</summary>
+    private async Task<DownloadResult> RunDashAsync(Entry e, Run run)
+    {
+        var ffmpegPath = await VerifiedFfmpegPathAsync(run.Cts.Token).ConfigureAwait(false);
+        DashDownloadRequest request;
+        lock (_lock)
+        {
+            var item = e.Item;
+            var secrets = e.Secrets;
+            var finalPath = item.FinalPath;
+            var folder = item.TargetFolder;
+            var requestedName = item.FileName;
+            var categories = finalPath is null && item.ApplyCategory ? _categories : default;
+            request = new DashDownloadRequest
+            {
+                ManifestUri = item.Url,
+                OutputPath = finalPath ?? string.Empty,
+                Connections = Math.Clamp(run.Granted, 1, 16),
+                MaxHeight = item.MaxHeight,
+                FfmpegPath = ffmpegPath,
+                Headers = secrets is null ? [] : [.. secrets.Headers.Select(static h => new KeyValuePair<string, string>(h.Name, h.Value))],
+                Cookie = secrets?.Cookie,
+                UserAgent = e.UserAgent,
+                Proxy = e.Proxy,
+                KeepHeadersOnRedirect = e.KeepHeadersOnRedirect,
+                HttpVersion = e.HttpVersion,
+                OwnerId = item.Id,
+                RateBucket = run.HlsBucket = CreateHlsBucket(item.MaxBytesPerSecond),
+                GlobalBucket = _globalBucket,
+                ResolveOutputBase = finalPath is null ? suggested => ResolveHlsBase(folder, categories, StreamFileName(requestedName, suggested)) : null,
+                OutputSelected = path => ApplyTargetSelected(e, run, item => item with
+                {
+                    FinalPath = path,
+                    CanResume = true,
+                    State = item.State == DownloadState.Starting ? DownloadState.Downloading : item.State,
+                }),
+            };
+        }
+
+        run.Cts.Token.ThrowIfCancellationRequested();
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            var result = await _dash.DownloadAsync(request, new DashProgressSink(this, e, run), run.Cts.Token).ConfigureAwait(false);
+            return new DownloadResult(result.OutputPath, result.BytesWritten, watch.Elapsed, null, Resumed: false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw MapMediaException(ex);
         }
     }
 
@@ -220,6 +333,22 @@ public sealed partial class DownloadManager
         return bucket;
     }
 
+    /// <summary>
+    /// İstenen ad (uzantı ya da sayfa başlığı gibi uzantısız, ör. "Film Example") akış dosyası için tamamlanır: bilinen bir medya uzantısı
+    /// yoksa önerilen adın uzantısı (<c>.ts</c>/<c>.mp4</c>) eklenir. Ayrı ses birleştirilecekse nihai uzantı indiricide <c>.mp4</c>'e zorlanır.
+    /// </summary>
+    internal static string StreamFileName(string? requested, string suggested)
+    {
+        if (string.IsNullOrWhiteSpace(requested))
+        {
+            return suggested;
+        }
+
+        return Path.GetExtension(requested).ToLowerInvariant() is ".ts" or ".mp4" or ".mkv" or ".webm" or ".mov" or ".m4v" or ".m4a" or ".flv"
+            ? requested
+            : requested + Path.GetExtension(suggested);
+    }
+
     private static string ResolveHlsBase(string folder, System.Collections.Immutable.ImmutableArray<DownloadCategory> categories, string name)
     {
         var target = categories.IsDefaultOrEmpty
@@ -228,18 +357,31 @@ public sealed partial class DownloadManager
         return PathHelper.CombineSafe(target, name);
     }
 
-    /// <summary>HLS hatalarını kuyruğun kullandığı <see cref="BoltFetchException"/> kodlarına çevirir (iptal burada gelmez).</summary>
-    private static Exception MapHlsException(Exception ex) => ex switch
+    /// <summary>
+    /// HLS/DASH hatalarını (ffmpeg birleştirme hatası dahil: HLS yolunda da <see cref="DashException"/> gelir) kuyruğun kullandığı
+    /// <see cref="BoltFetchException"/> kodlarına çevirir (iptal burada gelmez).
+    /// </summary>
+    private static Exception MapMediaException(Exception ex) => ex switch
     {
         BoltFetchException => ex,
         HlsException hls => new BoltFetchException(hls.Code switch
         {
             HlsErrorCode.LiveStreamNotSupported => BoltFetchErrorCode.MediaLiveStreamNotSupported,
             HlsErrorCode.EncryptionNotSupported or HlsErrorCode.InvalidEncryption => BoltFetchErrorCode.MediaEncrypted,
-            HlsErrorCode.SeparateAudioRequiresMuxer => BoltFetchErrorCode.MediaSeparateAudio,
+            HlsErrorCode.SeparateAudioRequiresMuxer => BoltFetchErrorCode.MediaMuxerRequired,
             HlsErrorCode.RangeNotHonored => BoltFetchErrorCode.RangeNotHonored,
             _ => BoltFetchErrorCode.MediaMalformed, // NotPlaylist, Malformed, TooLarge, UnsupportedMapChange, NoMatchingVariant
         }, hls.Message, inner: hls),
+        DashException dash => new BoltFetchException(dash.Code switch
+        {
+            DashErrorCode.LiveNotSupported => BoltFetchErrorCode.MediaLiveStreamNotSupported,
+            DashErrorCode.EncryptionNotSupported => BoltFetchErrorCode.MediaEncrypted,
+            DashErrorCode.MuxerRequired => BoltFetchErrorCode.MediaMuxerRequired,
+            DashErrorCode.MediaMuxFailed => BoltFetchErrorCode.MediaMuxFailed,
+            DashErrorCode.RangeNotHonored => BoltFetchErrorCode.RangeNotHonored,
+            DashErrorCode.ResumeConflict => BoltFetchErrorCode.DownloadInProgress, // devam bilgisi başka bir indirmeye ait
+            _ => BoltFetchErrorCode.MediaMalformed, // Malformed, TooLarge, MultiPeriodNotSupported, NoMatchingRepresentation
+        }, dash.Message, inner: dash),
         HttpRequestException { StatusCode: { } status } http => new BoltFetchException(BoltFetchErrorCode.HttpStatus, http.Message, status, http),
         HttpRequestException or TimeoutException => new BoltFetchException(BoltFetchErrorCode.RetriesExhausted, ex.Message, inner: ex),
         IOException io when io.HResult is unchecked((int)0x80070070) or unchecked((int)0x80070027) or 28 =>
@@ -251,6 +393,13 @@ public sealed partial class DownloadManager
     private sealed class HlsProgressSink(DownloadManager manager, Entry entry, Run run) : IProgress<HlsProgress>
     {
         public void Report(HlsProgress value) => manager.OnProgress(entry, run, ToProgress(value, run.Granted));
+    }
+
+    private sealed class DashProgressSink(DownloadManager manager, Entry entry, Run run) : IProgress<DashProgress>
+    {
+        public void Report(DashProgress value) => manager.OnProgress(entry, run, ToProgress(
+            new HlsProgress(value.SegmentsDone, value.SegmentsTotal, value.BytesDownloaded, value.EstimatedTotalBytes, value.BytesPerSecond),
+            run.Granted));
     }
 
     private static DownloadProgress ToProgress(HlsProgress p, int connections)
@@ -274,11 +423,11 @@ public sealed partial class DownloadManager
             }
 
             id = e.Item.Id;
-            // HLS toplam boyutu bir tahmindir ve segmentler indikçe düzelir; dosya indirmede ilk bilinen değer korunur.
+            // HLS/DASH toplam boyutu bir tahmindir ve segmentler indikçe düzelir; dosya indirmede ilk bilinen değer korunur.
             e.Item = e.Item with
             {
                 PersistedBytes = progress.PersistedBytes,
-                TotalBytes = e.Item.Media == MediaKind.Hls ? progress.TotalBytes ?? e.Item.TotalBytes : e.Item.TotalBytes ?? progress.TotalBytes,
+                TotalBytes = e.Item.Media != MediaKind.File ? progress.TotalBytes ?? e.Item.TotalBytes : e.Item.TotalBytes ?? progress.TotalBytes,
             };
 
             // İlerleme baytları en çok ProgressPersistInterval'de bir yazılır (durum değişimleri zaten hemen yazılır).
@@ -441,31 +590,20 @@ public sealed partial class DownloadManager
                 return ([], ExistingHlsCandidates(finalPath, completed));
             }
 
-            var parts = finalPath + ".hlsparts";
-            if (Directory.Exists(parts) && (File.GetAttributes(parts) & FileAttributes.ReparsePoint) == 0)
+            DeleteHlsParts(finalPath, state, skipped);
+
+            // Ayrı ses izi (varsa): kendi durum dosyası/parça dizini; bize ait değilse dokunulmaz.
+            var audioBase = finalPath + HlsDownloader.AudioSuffix;
+            if (File.Exists(audioBase + ".hls.json") || Directory.Exists(audioBase + ".hlsparts"))
             {
-                var names = new List<string> { "init.seg", "init.seg.tmp", "assembly.tmp" };
-                for (var i = 1; i <= Math.Min(state?.SegmentCount ?? 0, 100_000); i++)
+                var audioState = HlsCheckpoint.ReadState(audioBase);
+                if (File.Exists(audioBase + ".hls.json") && !HlsCheckpoint.StateBelongsTo(audioState, url, id.ToString("N")))
                 {
-                    names.Add(i.ToString("D5", System.Globalization.CultureInfo.InvariantCulture) + ".seg");
-                    names.Add(i.ToString("D5", System.Globalization.CultureInfo.InvariantCulture) + ".seg.tmp");
+                    skipped.AddRange(ExistingHlsCandidates(audioBase, completed: false));
                 }
-
-                foreach (var name in names)
+                else
                 {
-                    TryDeleteFile(Path.Combine(parts, name));
-                }
-
-                try
-                {
-                    Directory.Delete(parts); // özyinelemesiz: yabancı dosya varsa kalır
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    if (Directory.Exists(parts) && Directory.EnumerateFileSystemEntries(parts).Any(entry => !names.Contains(Path.GetFileName(entry))))
-                    {
-                        skipped.Add(parts); // içinde bize ait olmayan dosya var: dokunulmadı
-                    }
+                    DeleteHlsParts(audioBase, audioState, skipped);
                 }
             }
 
@@ -474,9 +612,6 @@ public sealed partial class DownloadManager
             {
                 TryDeleteFile(finalPath);
             }
-
-            TryDeleteFile(statePath + ".tmp");
-            TryDeleteFile(statePath);
         }
         catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.DownloadInProgress)
         {
@@ -490,11 +625,120 @@ public sealed partial class DownloadManager
         return ([.. ExistingHlsCandidates(finalPath, completed).Where(path => !skipped.Contains(path))], skipped);
     }
 
+    /// <summary>Bir HLS izinin parça dosyaları (yalnız indiricinin adları) ve durum dosyası; dizin yalnız boşsa silinir.</summary>
+    private static void DeleteHlsParts(string output, HlsDownloadState? state, List<string> skipped)
+    {
+        var parts = output + ".hlsparts";
+        if (Directory.Exists(parts) && (File.GetAttributes(parts) & FileAttributes.ReparsePoint) == 0)
+        {
+            var names = new List<string> { "init.seg", "init.seg.tmp", "assembly.tmp", HlsCheckpoint.MuxStagingName };
+            for (var i = 1; i <= Math.Min(state?.SegmentCount ?? 0, 100_000); i++)
+            {
+                names.Add(i.ToString("D5", System.Globalization.CultureInfo.InvariantCulture) + ".seg");
+                names.Add(i.ToString("D5", System.Globalization.CultureInfo.InvariantCulture) + ".seg.tmp");
+            }
+
+            foreach (var name in names)
+            {
+                TryDeleteFile(Path.Combine(parts, name));
+            }
+
+            try
+            {
+                Directory.Delete(parts); // özyinelemesiz: yabancı dosya varsa kalır
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (Directory.Exists(parts) && Directory.EnumerateFileSystemEntries(parts).Any(entry => !names.Contains(Path.GetFileName(entry))))
+                {
+                    skipped.Add(parts); // içinde bize ait olmayan dosya var: dokunulmadı
+                }
+            }
+        }
+
+        TryDeleteFile(output + ".hls.json.tmp");
+        TryDeleteFile(output + ".hls.json");
+    }
+
     private static List<string> ExistingHlsCandidates(string finalPath, bool completed)
     {
         var candidates = new List<string>
         {
             finalPath + ".hls.json", finalPath + ".hls.json.tmp", ResumeJournal.PartPathFor(finalPath), finalPath + ".hlsparts",
+            finalPath + HlsDownloader.AudioSuffix + ".hls.json",
+            finalPath + HlsDownloader.AudioSuffix + ".hls.json.tmp", finalPath + HlsDownloader.AudioSuffix + ".hlsparts",
+        };
+        if (completed)
+        {
+            candidates.Add(finalPath);
+        }
+
+        return [.. candidates.Where(static path => File.Exists(path) || Directory.Exists(path))];
+    }
+
+    /// <summary>
+    /// DASH öğesinin dosyaları. Sahiplik: <c>.dash.json</c> bu öğenin kimliğine (sahipsizse MPD adresine) ait değilse hiçbir şeye dokunulmaz.
+    /// <c>.dashparts</c> altında yalnız indiricinin adlandırdığı dosyalar (<c>video.00000.seg</c>…, iz dosyaları) silinir, joker yok; dizin yalnız
+    /// boşsa silinir. Ardından yarım ffmpeg çıktısı, <c>.part</c> ve tamamlandıysa nihai dosya.
+    /// </summary>
+    private static (List<string> Failed, List<string> Skipped) DeleteDashItemFiles(string finalPath, Uri url, Guid id, bool completed)
+    {
+        var skipped = new List<string>();
+        try
+        {
+            using var targetLock = ResumeJournal.Acquire(finalPath);
+            var statePath = finalPath + ".dash.json";
+            if (File.Exists(statePath) && !DashCheckpoint.StateBelongsTo(DashCheckpoint.ReadState(finalPath), url, id))
+            {
+                return ([], ExistingDashCandidates(finalPath, completed));
+            }
+
+            var parts = finalPath + ".dashparts";
+            if (Directory.Exists(parts) && (File.GetAttributes(parts) & FileAttributes.ReparsePoint) == 0)
+            {
+                foreach (var file in Directory.EnumerateFiles(parts).Where(static path => DashCheckpoint.IsOwnPartName(Path.GetFileName(path))))
+                {
+                    TryDeleteFile(file);
+                }
+
+                try
+                {
+                    Directory.Delete(parts); // özyinelemesiz: yabancı dosya varsa kalır
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (Directory.Exists(parts))
+                    {
+                        skipped.Add(parts); // içinde bize ait olmayan dosya var: dokunulmadı
+                    }
+                }
+            }
+
+            TryDeleteFile(ResumeJournal.PartPathFor(finalPath));
+            if (completed)
+            {
+                TryDeleteFile(finalPath);
+            }
+
+            TryDeleteFile(statePath);
+        }
+        catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.DownloadInProgress)
+        {
+            // Başka bir indirme bu hedefi kullanıyor: dokunulmaz, ama kullanıcıya silinmediği bildirilir.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // En iyi çaba: aşağıda varlık denetimiyle raporlanır.
+        }
+
+        return ([.. ExistingDashCandidates(finalPath, completed).Where(path => !skipped.Contains(path))], skipped);
+    }
+
+    private static List<string> ExistingDashCandidates(string finalPath, bool completed)
+    {
+        var candidates = new List<string>
+        {
+            finalPath + ".dash.json", ResumeJournal.PartPathFor(finalPath), finalPath + ".dashparts",
         };
         if (completed)
         {

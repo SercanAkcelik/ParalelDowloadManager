@@ -77,16 +77,9 @@ function initMedia() {
       button.type = "button";
       button.className = "media-download";
       button.textContent = "BoltFetch ile indir";
-      button.disabled = entry.kind === "dash" || sending;
+      button.disabled = sending;
       row.append(title, url, button);
-      if (entry.kind === "dash") {
-        var note = document.createElement("p");
-        note.className = "hint";
-        note.textContent = "DASH desteği sonraki sürümde";
-        row.append(note);
-      } else {
-        button.addEventListener("click", send.bind(null, result.tabId, entry.url));
-      }
+      button.addEventListener("click", send.bind(null, result.tabId, entry.url));
       list.append(row);
     }
   }

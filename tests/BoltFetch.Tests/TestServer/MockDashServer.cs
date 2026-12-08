@@ -69,6 +69,10 @@ internal sealed class MockDashServer : IAsyncDisposable
 
         switch (path)
         {
+            case "/stream-dash": // uzantısız ama DASH içerik türü (içerik türüyle algılama testi)
+                response.ContentType = "application/dash+xml";
+                await response.WriteAsync(CustomManifest ?? CreateManifest());
+                return;
             case "/redirect":
                 response.Redirect("/media/manifest.mpd");
                 return;

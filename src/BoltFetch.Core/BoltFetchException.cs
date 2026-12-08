@@ -84,6 +84,12 @@ public enum BoltFetchErrorCode
 
     /// <summary>HLS listesi geçersiz, çok büyük ya da desteklenmeyen bir yapıda.</summary>
     MediaMalformed,
+
+    /// <summary>Ses ve görüntü ayrı akışlarda; birleştirmek için ffmpeg gerekli ama bulunamadı.</summary>
+    MediaMuxerRequired,
+
+    /// <summary>ffmpeg ses ile görüntüyü birleştiremedi.</summary>
+    MediaMuxFailed,
 }
 
 public sealed class BoltFetchException : Exception

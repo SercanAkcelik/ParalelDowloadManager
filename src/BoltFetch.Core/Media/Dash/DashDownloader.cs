@@ -37,19 +37,29 @@ public sealed class DashDownloader(IProcessRunner? processRunner = null, Func<st
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var output = Path.GetFullPath(string.IsNullOrEmpty(request.OutputPath) ? SuggestFileName(request.ManifestUri) : request.OutputPath);
-        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-        using var targetLock = ResumeJournal.Acquire(output);
-        if (Path.Exists(output) || Path.Exists(ResumeJournal.PartPathFor(output)))
+        using var targetLock = AcquireTarget(request, out var output, out var recovered);
+        request.OutputSelected?.Invoke(output);
+        var videoCount = video?.Segments.Count ?? 0;
+        var audioCount = audio?.Segments.Count ?? 0;
+        var segmentCount = videoCount + audioCount;
+        if (recovered is { } publishedLength)
         {
-            throw new IOException($"Hedef veya .part dosyası zaten var: {output}");
+            // Önceki çalıştırma birleştirmeyi yayımlamış ama bitirememiş: dosya zaten tam, yalnız artıklar temizlenir.
+            var leftovers = new List<string>();
+            try
+            {
+                DashCheckpoint.RemoveFilesFor(output);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                leftovers.Add($"DASH geçici dosyaları temizlenemedi: {ex.Message}");
+            }
+
+            return new DashDownloadResult(output, segmentCount, publishedLength) { Warnings = leftovers.AsReadOnly() };
         }
 
         var checkpoint = new DashCheckpoint(output, request.ManifestUri, manifest.Uri, request.OwnerId, video, audio);
         using var session = DashHttpSession.OpenSegments(request);
-        var videoCount = video?.Segments.Count ?? 0;
-        var audioCount = audio?.Segments.Count ?? 0;
-        var segmentCount = videoCount + audioCount;
         await DownloadSegmentsAsync(request.Connections, video, audio, checkpoint, session, progress, cancellationToken)
             .ConfigureAwait(false);
 
@@ -66,14 +76,18 @@ public sealed class DashDownloader(IProcessRunner? processRunner = null, Func<st
         var warnings = new List<string>();
         if (muxer is not null)
         {
-            await muxer.MuxAsync(checkpoint.TrackPath(true), checkpoint.TrackPath(false), output, MarkOutput, cancellationToken)
-                .ConfigureAwait(false);
+            await muxer.MuxAsync(checkpoint.TrackPath(true), checkpoint.TrackPath(false), output, staging =>
+            {
+                MarkOutput(staging);
+                checkpoint.MarkAssembling(new FileInfo(staging).Length); // yayımdan hemen önce: kesinti olursa devam tamamlanmayı tanır
+            }, cancellationToken, checkpoint.StagingPath).ConfigureAwait(false);
         }
         else
         {
             var track = checkpoint.TrackPath(video is not null);
             MarkOutput(track);
             cancellationToken.ThrowIfCancellationRequested();
+            checkpoint.MarkAssembling(new FileInfo(track).Length);
             File.Move(track, output, overwrite: false);
         }
 
@@ -96,6 +110,109 @@ public sealed class DashDownloader(IProcessRunner? processRunner = null, Func<st
                 warnings.Add(warning);
             }
         }
+    }
+
+    /// <summary>
+    /// Hedefi seçer ve kilidini alır. Açık <see cref="DashDownloadRequest.OutputPath"/> (ya da çözücü yok) → tek aday: dolu ise hata, yalnız
+    /// bu indirmenin yayımlanmış-ama-temizlenmemiş çıktısı (<c>recovered</c>) kabul edilir. <see cref="DashDownloadRequest.ResolveOutputBase"/> →
+    /// <c>ad</c>, <c>ad (1)</c>... adayları sırayla kilitlenip doğrulanır; dolu ya da başkasına ait devam bilgisi olan aday atlanır.
+    /// </summary>
+    private static ResumeJournal AcquireTarget(DashDownloadRequest request, out string output, out long? recovered)
+    {
+        recovered = null;
+        if (string.IsNullOrEmpty(request.OutputPath) && request.ResolveOutputBase is { } resolver)
+        {
+            var basePath = Path.GetFullPath(HlsDownloader.ForceMp4(resolver(SuggestFileName(request.ManifestUri)), muxed: true));
+            var directory = Path.GetDirectoryName(basePath)!;
+            Directory.CreateDirectory(directory);
+            var stem = Path.GetFileNameWithoutExtension(basePath);
+            var extension = Path.GetExtension(basePath);
+            for (var i = 0; i < 10_000; i++)
+            {
+                var candidate = i == 0 ? basePath : Path.Combine(directory, $"{stem} ({i}){extension}");
+                ResumeJournal journal;
+                try
+                {
+                    journal = ResumeJournal.Acquire(candidate);
+                }
+                catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.DownloadInProgress)
+                {
+                    continue;
+                }
+
+                if (IsAvailable(candidate, request.ManifestUri, request.OwnerId))
+                {
+                    output = candidate;
+                    return journal;
+                }
+
+                journal.Dispose();
+            }
+
+            throw new IOException($"'{basePath}' için benzersiz ad bulunamadı.");
+        }
+
+        output = Path.GetFullPath(string.IsNullOrEmpty(request.OutputPath) ? SuggestFileName(request.ManifestUri) : request.OutputPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        var targetLock = ResumeJournal.Acquire(output);
+        try
+        {
+            var state = DashCheckpoint.ReadState(output);
+            if (state is { Assembling: true, ExpectedLength: > 0 }
+                && DashCheckpoint.StateBelongsTo(state, request.ManifestUri, request.OwnerId)
+                && TryRecoverPublished(output, state.ExpectedLength))
+            {
+                recovered = state.ExpectedLength;
+                return targetLock;
+            }
+
+            if (Path.Exists(output) || Path.Exists(ResumeJournal.PartPathFor(output)))
+            {
+                throw new IOException($"Hedef veya .part dosyası zaten var: {output}");
+            }
+
+            return targetLock;
+        }
+        catch
+        {
+            targetLock.Dispose();
+            throw;
+        }
+    }
+
+    private static bool IsAvailable(string candidate, Uri manifestUri, Guid? ownerId)
+    {
+        if (Path.Exists(candidate) || Path.Exists(ResumeJournal.PartPathFor(candidate)))
+        {
+            return false;
+        }
+
+        var hasState = Path.Exists(candidate + ".dash.json") || Path.Exists(candidate + ".dashparts");
+        return !hasState || DashCheckpoint.StateBelongsTo(DashCheckpoint.ReadState(candidate), manifestUri, ownerId);
+    }
+
+    /// <summary>Hedef (ya da yarım kalan ffmpeg çıktısı) beklenen uzunlukta ise yayım tamamlanmıştır.</summary>
+    private static bool TryRecoverPublished(string output, long expectedLength)
+    {
+        var staging = DashCheckpoint.StagingPathFor(output);
+        try
+        {
+            if (File.Exists(output))
+            {
+                return new FileInfo(output).Length == expectedLength;
+            }
+
+            if (File.Exists(staging) && new FileInfo(staging).Length == expectedLength)
+            {
+                File.Move(staging, output, overwrite: false);
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        return false;
     }
 
     private static async Task DownloadSegmentsAsync(int connections, DashRepresentation? video, DashRepresentation? audio,

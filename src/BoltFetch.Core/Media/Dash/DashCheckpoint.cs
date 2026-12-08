@@ -8,7 +8,16 @@ using System.Text.Json.Serialization;
 namespace BoltFetch.Media.Dash;
 
 internal sealed record DashDownloadState(
-    int Version, Guid? OwnerId, string Fingerprint, Dictionary<int, long> Video, Dictionary<int, long> Audio);
+    int Version, Guid? OwnerId, string Fingerprint, Dictionary<int, long> Video, Dictionary<int, long> Audio)
+{
+    /// <summary>İstenen MPD adresinin SHA-256 özeti (adres düz yazılmaz); sahipsiz (CLI) durumun eşlemesi için.</summary>
+    public string? ManifestHash { get; set; }
+
+    /// <summary>Birleştirilmiş dosya yayımlanmak üzere: <see cref="ExpectedLength"/> bayt olmalı (kesinti kurtarması).</summary>
+    public bool Assembling { get; set; }
+
+    public long ExpectedLength { get; set; }
+}
 
 [JsonSerializable(typeof(DashDownloadState))]
 internal sealed partial class DashJsonContext : JsonSerializerContext;
@@ -28,25 +37,41 @@ internal sealed class DashCheckpoint
         var fingerprint = Fingerprint(requestedUri, effectiveUri, video, audio);
         if (Path.Exists(_statePath))
         {
-            using var file = File.OpenRead(_statePath);
-            if (file.Length > DashManifestParser.MaxManifestBytes)
+            using (var file = File.OpenRead(_statePath))
+            {
+                if (file.Length > DashManifestParser.MaxManifestBytes)
+                {
+                    throw Conflict();
+                }
+
+                try
+                {
+                    State = JsonSerializer.Deserialize(file, DashJsonContext.Default.DashDownloadState) ?? throw Conflict();
+                }
+                catch (JsonException)
+                {
+                    throw Conflict();
+                }
+            }
+
+            if (State.Version != Version || State.OwnerId != ownerId || State.Video is null || State.Audio is null)
             {
                 throw Conflict();
             }
 
-            try
+            if (State.Fingerprint != fingerprint)
             {
-                State = JsonSerializer.Deserialize(file, DashJsonContext.Default.DashDownloadState) ?? throw Conflict();
-            }
-            catch (JsonException)
-            {
-                throw Conflict();
-            }
+                // Kuyruk (sahipli) durumunda MPD'nin segment adresleri (imzalı sorgu vb.) değişmiş olabilir: kendi eski parçalarımız atılıp baştan başlanır.
+                // Sahipsiz (CLI) durumda sessizce atmayız.
+                if (ownerId is null)
+                {
+                    throw Conflict();
+                }
 
-            if (State.Version != Version || State.OwnerId != ownerId || State.Fingerprint != fingerprint ||
-                State.Video is null || State.Audio is null)
-            {
-                throw Conflict();
+                // Kesintiye dayanıklı sıra: önce sahiplik kaydını koruyan yeni (boş) durum yazılır, sonra eski parçalar silinir.
+                State = NewState(ownerId, fingerprint, requestedUri);
+                Save();
+                RemovePartFiles(output);
             }
         }
         else
@@ -56,7 +81,7 @@ internal sealed class DashCheckpoint
                 throw Conflict();
             }
 
-            State = new DashDownloadState(Version, ownerId, fingerprint, [], []);
+            State = NewState(ownerId, fingerprint, requestedUri);
             Save();
         }
 
@@ -70,9 +95,107 @@ internal sealed class DashCheckpoint
         ValidateParts(State.Audio, false, audio?.Segments.Count ?? 0);
     }
 
-    public DashDownloadState State { get; }
+    public DashDownloadState State { get; private set; }
+
+    private static DashDownloadState NewState(Guid? ownerId, string fingerprint, Uri requestedUri) =>
+        new(Version, ownerId, fingerprint, [], []) { ManifestHash = Hash(requestedUri) };
+
+    public static string Hash(Uri uri) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri.AbsoluteUri)));
+
+    /// <summary>Hedefteki <c>.dash.json</c>; yok/okunamıyorsa null.</summary>
+    public static DashDownloadState? ReadState(string output)
+    {
+        try
+        {
+            using var file = File.OpenRead(output + ".dash.json");
+            return file.Length <= DashManifestParser.MaxManifestBytes
+                ? JsonSerializer.Deserialize(file, DashJsonContext.Default.DashDownloadState)
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Devam bilgisi bu indirmeye ait mi (hedef seçimi, devralma ve silme için tek kural). Kuyruk öğesi (sahip kimliği var) yalnız kendi
+    /// kimliğiyle yazılmış durumu; CLI (sahipsiz) yalnız sahipsiz ve aynı MPD adresli durumu benimser.
+    /// </summary>
+    public static bool StateBelongsTo(DashDownloadState? state, Uri manifestUri, Guid? ownerId)
+    {
+        if (state is null)
+        {
+            return false;
+        }
+
+        var sameManifest = state.ManifestHash == Hash(manifestUri);
+        return ownerId is null ? state.OwnerId is null && sameManifest : state.OwnerId == ownerId;
+    }
+
+    /// <summary>Birleştirilmiş dosya yayımlanmadan hemen önce: kesinti olursa devamda hedefin tamamlandığı anlaşılsın.</summary>
+    public void MarkAssembling(long length)
+    {
+        State.Assembling = true;
+        State.ExpectedLength = length;
+        Save();
+    }
+
+    /// <summary>
+    /// Durum dosyası ve indiricinin kendi adlandırdığı parçalar (<c>video.00000.seg</c>, <c>audio.00000.seg</c> ve <c>.tmp</c>, iki iz dosyası);
+    /// joker yok. Dizin yalnız boşsa silinir.
+    /// </summary>
+    public static void RemoveFilesFor(string output)
+    {
+        RemovePartFiles(output);
+        File.Delete(output + ".dash.json");
+    }
+
+    /// <summary>Yalnız indiricinin adlandırdığı parça dosyaları; dizin yalnız boşsa silinir. Durum dosyasına dokunmaz.</summary>
+    private static void RemovePartFiles(string output)
+    {
+        var parts = output + ".dashparts";
+        if (Directory.Exists(parts) && !File.GetAttributes(parts).HasFlag(FileAttributes.ReparsePoint))
+        {
+            foreach (var file in Directory.EnumerateFiles(parts))
+            {
+                if (IsOwnPartName(Path.GetFileName(file)))
+                {
+                    File.Delete(file);
+                }
+            }
+
+            if (!Directory.EnumerateFileSystemEntries(parts).Any())
+            {
+                Directory.Delete(parts);
+            }
+        }
+    }
+
+    internal static bool IsOwnPartName(string name)
+    {
+        var stem = name.EndsWith(".tmp", StringComparison.Ordinal) ? name[..^4] : name;
+        if (stem is "video.mp4.track" or "audio.m4a.track")
+        {
+            return true;
+        }
+
+        if (name is "mux.part.mp4")
+        {
+            return true;
+        }
+
+        return stem.Length == 15 && stem.EndsWith(".seg", StringComparison.Ordinal)
+            && (stem.StartsWith("video.", StringComparison.Ordinal) || stem.StartsWith("audio.", StringComparison.Ordinal))
+            && stem.AsSpan(6, 5).IndexOfAnyExceptInRange('0', '9') < 0;
+    }
     public string SegmentPath(bool video, int index) => Path.Combine(_partsDirectory,
         (video ? "video." : "audio.") + index.ToString("D5", CultureInfo.InvariantCulture) + ".seg");
+
+    /// <summary>ffmpeg'in geçici çıktısı: öğenin kendi parça dizininde (başka indirmenin olası hedeflerine dokunulmaz).</summary>
+    public string StagingPath => StagingPathFor(_statePath[..^".dash.json".Length]);
+
+    public static string StagingPathFor(string output) => Path.Combine(output + ".dashparts", "mux.part.mp4");
 
     public string TrackPath(bool video) => Path.Combine(_partsDirectory, video ? "video.mp4.track" : "audio.m4a.track");
 

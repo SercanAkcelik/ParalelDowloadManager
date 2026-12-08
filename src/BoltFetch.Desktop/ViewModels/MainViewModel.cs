@@ -48,11 +48,13 @@ public sealed partial class MainViewModel : ObservableObject
 
     private IReadOnlyList<DownloadItemViewModel> _selected = [];
     private bool _initialized;
+    private readonly FfmpegSetupService _ffmpegSetup;
 
     public MainViewModel(
         DownloadManager manager, IChangeUrlDialogService dialogs, Dispatcher dispatcher, SettingsStore settingsStore, SettingsLoadResult settings,
-        IRunValueStore runStore, QueueAutomationViewModel queueAutomation)
+        IRunValueStore runStore, QueueAutomationViewModel queueAutomation, FfmpegSetupService? ffmpegSetup = null)
     {
+        _ffmpegSetup = ffmpegSetup ?? FfmpegSetupService.Default;
         _runStore = runStore;
         _manager = manager;
         _dialogs = dialogs;
@@ -427,7 +429,8 @@ public sealed partial class MainViewModel : ObservableObject
             UserAgent = _settings.UserAgent,
             HttpVersion = _settings.EffectiveHttpVersion,
             ComputeHash = _settings.ComputeHash,
-            Media = capture?.Media == MediaKind.Hls || MediaDetector.IsHlsUrl(url) ? MediaKind.Hls : MediaKind.File, // en yüksek varyant (MaxHeight boş)
+            Media = capture?.Media == MediaKind.Hls || MediaDetector.IsHlsUrl(url) ? MediaKind.Hls
+                : capture?.Media == MediaKind.Dash || MediaDetector.IsDashUrl(url) ? MediaKind.Dash : MediaKind.File, // en yüksek kalite (MaxHeight boş)
         };
         AddRequests([request]);
     }
@@ -871,9 +874,23 @@ public sealed partial class MainViewModel : ObservableObject
             case SuggestedAction.ChooseOtherFolder or SuggestedAction.CheckUrl:
                 AddUrlCore(item.Url.AbsoluteUri); // yeni klasör/adresle yeni öğe; eski öğe kullanıcıda kalır
                 break;
+            case SuggestedAction.InstallTool:
+                return InstallFfmpegAndRetryAsync(item.Id);
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// "ffmpeg'i kur": onay diyaloğu ve indirme (<see cref="FfmpegSetupService"/>); onay yoksa ağ isteği yapılmaz. Kurulursa öğe yeniden denenir.
+    /// </summary>
+    private async Task InstallFfmpegAndRetryAsync(Guid id)
+    {
+        if (await _ffmpegSetup.InstallAsync(_dialogs) is not null && !IsClosing)
+        {
+            _settings.ApplyTo(_manager); // ayardaki yol ve kurulum klasörü sonraki başlatmada aranır
+            Restart(id);
+        }
     }
 
     private void Restart(Guid id)

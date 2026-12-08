@@ -177,7 +177,7 @@ public sealed class Phase21bTests : IDisposable
     {
         await using var server = await MockHlsServer.StartAsync();
         var request = Request(server, profile);
-        var error = await Assert.ThrowsAsync<HlsException>(() => new HlsDownloader().DownloadAsync(request));
+        var error = await Assert.ThrowsAsync<HlsException>(() => new HlsDownloader(findFfmpeg: _ => null).DownloadAsync(request)); // ffmpeg bulunamaz: gerçek ffmpeg asla çalışmaz
         Assert.Equal(expected, error.Code);
         Assert.False(File.Exists(request.OutputPath));
     }

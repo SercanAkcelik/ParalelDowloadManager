@@ -120,6 +120,30 @@
                     </Grid>
                 </GroupBox>
 
+                <GroupBox Header="ffmpeg (ses ve görüntü birleştirme)">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="ffmpeg.exe yolu:" VerticalAlignment="Center" Margin="0,0,12,6" />
+                        <TextBox Grid.Row="0" Grid.Column="1" Padding="2,3" Margin="0,0,6,6" Text="{Binding FfmpegPath, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="Boş bırakılırsa kurulum klasörü ve PATH aranır." AutomationProperties.Name="ffmpeg yolu" />
+                        <Button Grid.Row="0" Grid.Column="2" Padding="12,3" Margin="0,0,0,6" Content="Gözat…" Command="{Binding BrowseFfmpegCommand}" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" Style="{StaticResource Hint}" Text="{Binding FfmpegStatus}" />
+                        <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" Orientation="Horizontal">
+                            <Button Padding="12,3" Content="İndir ve kur…" Command="{Binding InstallFfmpegCommand}"
+                                    ToolTip="Onayınızla ffmpeg'i GitHub'daki BtbN/FFmpeg-Builds sürümünden indirir (GPL)." />
+                        </StackPanel>
+                    </Grid>
+                </GroupBox>
+
                 <GroupBox Header="İndirme kategorileri">
                     <StackPanel>
                         <CheckBox Content="Kategorilere göre klasörle" IsChecked="{Binding CategorizeDownloads}" Margin="0,2,0,6" />

@@ -125,5 +125,7 @@ internal static class DashHttpSession
         HttpVersion = request.HttpVersion,
         Connections = request.Connections,
         MaxBytesPerSecond = request.MaxBytesPerSecond,
+        RateBucket = request.RateBucket,
+        GlobalBucket = request.GlobalBucket,
     });
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using BoltFetch.Desktop.Services;
 using BoltFetch.Engine;
+using BoltFetch.Media.Tools;
 using BoltFetch.Models;
 using BoltFetch.Settings;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -14,10 +15,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly AppSettings _original;
     private readonly IDialogService _dialogs;
     private readonly BrowserIntegration? _browser;
+    private readonly FfmpegSetupService _ffmpegSetup;
 
-    public SettingsViewModel(AppSettings current, IDialogService dialogs, BrowserIntegration? browser = null)
+    public SettingsViewModel(
+        AppSettings current, IDialogService dialogs, BrowserIntegration? browser = null, FfmpegSetupService? ffmpegSetup = null)
     {
         _browser = browser;
+        _ffmpegSetup = ffmpegSetup ?? FfmpegSetupService.Default;
+        _ffmpegPath = current.FfmpegPath ?? string.Empty;
         _browserStatus = browser?.StatusText ?? string.Empty;
         _original = current.Clone();
         _dialogs = dialogs;
@@ -184,6 +189,37 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorText;
 
+    /// <summary>ffmpeg.exe tam yolu (isteğe bağlı; boşsa kurulum klasörü ve PATH aranır).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FfmpegStatus))]
+    private string _ffmpegPath;
+
+    /// <summary>
+    /// Şu an kullanılacak ffmpeg: bulunan yol ya da "bulunamadı". Yalnız dosya varlığına bakar; ffmpeg çalıştırılmaz.
+    /// </summary>
+    public string FfmpegStatus => FfmpegLocator.Find(string.IsNullOrWhiteSpace(FfmpegPath) ? null : FfmpegPath.Trim().Trim('"')) is { } found
+        ? "Bulundu: " + found
+        : "Bulunamadı (ses ve görüntü ayrı akışlardaysa birleştirilemez).";
+
+    [RelayCommand]
+    private void BrowseFfmpeg()
+    {
+        if (_dialogs.PickFile("ffmpeg.exe dosyasını seçin", "ffmpeg|ffmpeg.exe", FfmpegPath) is { } path)
+        {
+            FfmpegPath = path;
+        }
+    }
+
+    /// <summary>Onay diyaloğu → indirme (ilerleme penceresi) → kurulum klasörüne yerleştirme. Onaysız ağ isteği yok.</summary>
+    [RelayCommand]
+    private async Task InstallFfmpegAsync()
+    {
+        if (await _ffmpegSetup.InstallAsync(_dialogs) is not null)
+        {
+            OnPropertyChanged(nameof(FfmpegStatus));
+        }
+    }
+
     public bool IsManualProxy => ProxyModeIndex == (int)ProxyMode.Manual;
 
     [RelayCommand]
@@ -232,6 +268,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             _ => HttpVersionPreference.Http2,
         };
         draft.UserAgent = UserAgent;
+        draft.FfmpegPath = FfmpegPath;
         draft.ComputeHash = ComputeHash;
         draft.MonitorClipboard = MonitorClipboard;
         draft.StartWithWindows = StartWithWindows;
