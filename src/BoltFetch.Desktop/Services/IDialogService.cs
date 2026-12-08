@@ -1,3 +1,5 @@
+using BoltFetch.Desktop.ViewModels;
+using BoltFetch.Ipc;
 using BoltFetch.Queue;
 using BoltFetch.Settings;
 
@@ -8,6 +10,11 @@ public interface IDialogService
 {
     /// <summary>"URL ekle" penceresini açar (<paramref name="initialUrl"/> ön doldurulur); iptalde null.</summary>
     IReadOnlyList<AddDownloadRequest>? ShowAddUrl(string? initialUrl = null);
+
+    IReadOnlyList<AddDownloadRequest>? ShowAddUrl(string? initialUrl, CaptureOptions? capture, Uri? captureOrigin) =>
+        ShowAddUrl(initialUrl);
+
+    bool ShowCredentials(CredentialsViewModel viewModel) => false;
 
     /// <summary>Ayarlar penceresini açar; kaydedilirse yeni ayarlar, iptalde null.</summary>
     AppSettings? ShowSettings(AppSettings current);

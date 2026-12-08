@@ -29,6 +29,8 @@
   <!-- Masaüstü ViewModel mantığı WPF'siz; test için kaynak olarak bağlanır (net10.0-windows projesine başvuru gerekmez). -->
   <ItemGroup>
     <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\AddUrlViewModel.cs" Link="Desktop\AddUrlViewModel.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\CredentialsViewModel.cs" Link="Desktop\CredentialsViewModel.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\MainViewModel.SuggestedActions.cs" Link="Desktop\MainViewModel.SuggestedActions.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\Services\IDialogService.cs" Link="Desktop\IDialogService.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\CompletionViewModel.cs" Link="Desktop\CompletionViewModel.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\Services\Formatting.cs" Link="Desktop\Formatting.cs" />

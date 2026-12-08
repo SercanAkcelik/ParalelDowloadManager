@@ -15,6 +15,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
@@ -68,12 +69,38 @@
             </TextBlock>
         </StackPanel>
 
-        <Border Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,12,0,0" Padding="10" BorderBrush="#CCCCCC" BorderThickness="1" CornerRadius="3">
+        <Expander Grid.Row="5" Grid.ColumnSpan="3" Header="Kimlik bilgisi ve başlıklar" Margin="0,12,0,0">
+            <StackPanel Margin="12,4,0,0">
+                <Label Content="Kullanıcı adı (Basic)" Target="{Binding ElementName=BasicUserBox}" />
+                <TextBox x:Name="BasicUserBox" Text="{Binding BasicUser, UpdateSourceTrigger=PropertyChanged}" />
+                <Label Content="Parola" Target="{Binding ElementName=BasicPasswordBox}" />
+                <PasswordBox x:Name="BasicPasswordBox" PasswordChanged="OnPasswordChanged" />
+                <Label Content="Cookie" Target="{Binding ElementName=CookieBox}" />
+                <TextBox x:Name="CookieBox" Text="{Binding Cookie, UpdateSourceTrigger=PropertyChanged}" />
+                <Label Content="Ek başlıklar (satır başına Ad: Değer)" Target="{Binding ElementName=HeadersBox}" />
+                <TextBox x:Name="HeadersBox" MinHeight="60" MaxHeight="120" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                         Text="{Binding OtherHeaders, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBlock Text="Girilen bilgiler listedeki tüm adreslere uygulanır." Margin="0,4,0,0" TextWrapping="Wrap"
+                           Visibility="{Binding IsBatch, Converter={StaticResource BoolToVis}}" />
+            </StackPanel>
+        </Expander>
+        <Border Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,12,0,0" Padding="10" BorderBrush="#CCCCCC" BorderThickness="1" CornerRadius="3">
             <StackPanel>
                 <TextBlock Text="Ön izleme" FontWeight="SemiBold" />
                 <ProgressBar IsIndeterminate="True" Height="4" Margin="0,4,0,0"
                              Visibility="{Binding IsProbing, Converter={StaticResource BoolToVis}}" />
                 <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding PreviewText}" />
+                <TextBlock Foreground="#B45309" TextWrapping="Wrap" Text="{Binding CredentialError}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CredentialError}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
                 <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding CategorySuggestion}"
                            ToolTip="URL veya girilen ada göre tahmini klasör. Kesin hedef indirme başlarken belirlenir.">
                     <TextBlock.Style>
@@ -101,12 +128,12 @@
             </StackPanel>
         </Border>
 
-        <StackPanel Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,12,0,0" Orientation="Horizontal">
+        <StackPanel Grid.Row="7" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,12,0,0" Orientation="Horizontal">
             <RadioButton Content="Hemen başlat" Margin="0,0,16,0" IsChecked="{Binding StartImmediately}" />
             <RadioButton Content="Kuyruğa ekle (duraklatılmış)" IsChecked="{Binding StartImmediately, Converter={x:Static local:InvertBoolConverter.Instance}}" />
         </StackPanel>
 
-        <StackPanel Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,16,0,0" Orientation="Horizontal" HorizontalAlignment="Right">
+        <StackPanel Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,16,0,0" Orientation="Horizontal" HorizontalAlignment="Right">
             <Button Content="Ekle" IsDefault="False" Padding="20,5" Margin="0,0,8,0" Command="{Binding AddCommand}" />
             <Button Content="İptal" IsCancel="True" Padding="20,5" />
         </StackPanel>

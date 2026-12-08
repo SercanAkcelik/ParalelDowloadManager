@@ -65,7 +65,7 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
 
 - [ ] **Ayarlar > Tarayıcı entegrasyonu**: Kaydet/Kaldır düğmeleri çalışır, durum metni güncellenir.
   - Nasıl: Ayarlar'da Kaydet'e, sonra Kaldır'a basın; registry anahtarlarına bakın.
-  - Beklenen: Durum metni "kayıtlı"/"kayıtlı değil" olarak değişir; iki HKCU anahtarı ve manifest dosyası eklenip silinir.
+  - Beklenen: Durum metni "kayıtlı"/"kayıtlı değil" olarak değişir. Chrome ve Edge'in HKCU anahtarları ve ortak manifesti eklenip silinir. Firefox kaydı da eklenip silinir (Faz 20).
 
 - [ ] **Ekle penceresinde köken değişimi (isteğe bağlı)**: Cookie'li gelen istekte URL başka bir kökene değiştirilince cookie gitmez.
   - Nasıl: "Sormadan başlat" kapalı, cookie açık; menüden gönderin, Ekle penceresinde URL'yi başka bir siteye çevirip ekleyin; sunucu logunda Cookie başlığına bakın.
@@ -109,6 +109,22 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
 - [ ] **Hata ve iptal.** Geçersiz veya erişilemeyen bir adres girin. Pencere satır içi hatayla açık kalmalı. Yanıtı geciken bir sunucuda kontrol sırasında düğmeler pasif olmalı ve İptal sonrasında öğenin adresi korunmalı.
 - [ ] **Masaüstünden tarayıcı yakalama.** “Tarayıcıdan yakala”ya basın. Tarayıcıdan önce adı ve boyutu uymayan, sonra adı ya da boyutu uyan bir indirme gönderin. İlk istek normal ekleme akışına girmeli. İkinci istek yalnızca adres kutusunu doldurmalı. URL’yi düzenlediğinizde yakalanan cookie ve Referer yeni isteğe taşınmamalı. Bir yakalamadan sonra, iki dakika dolduğunda veya pencere kapanınca bekleme sona ermeli.
 - [ ] **Uzantının tek kullanımlık modu.** Açılır penceredeki güncelleme seçeneğini işaretleyin. Bir indirme veya bağlam menüsü isteği gönderin. Masaüstü yakalama bekliyorsa adres o pencereye gelmeli ve bilinen boyut farklıysa uyarı çıkmalı. Bekleme yoksa yalnız tek eşleşmede diyalog açılmalı. Eşleşme yoksa veya birden çoksa bilgi gösterilmeli ve yeni öğe eklenmemeli. Seçenek bir gönderimden sonra veya iki dakika sonunda kapanmalı.
+
+## Faz 18b — Kimlik bilgisi ve başlıklar
+
+- [ ] **Basic ile ön izleme ve indirme.** Kimlik bilgisi olmadan 401 döndüren bir test adresini Ekle penceresine yazın. “Kimlik bilgisi ve başlıklar” bölümünde doğru kullanıcı adını ve parolayı girin. Ön izlemede dosya adı ve boyutu görünmeli, indirme tamamlanmalı. Ek başlıklara `X-Api-Key: deneme` ekleyin, ardından `Range: bytes=1-` girerek hata metninin çıktığını ve Ekle düğmesinin pasif olduğunu doğrulayın.
+- [ ] **401 sonrası yeniden deneme.** Aynı test adresini farklı bir hedef klasöre kimlik bilgisi olmadan ekleyin. 401 hata kutusundaki eylemden kimlik bilgisi penceresini açın. Doğru bilgileri yazıp varsayılan yeniden deneme seçeneğiyle kaydedin. İndirme tamamlanmalı. Bağlam menüsü ve ayrıntı paneli aynı pencereyi açmalı, aktif indirmede komut pasif olmalı.
+- [ ] **Duraklatılmış öğe.** Kısmen inmiş bir öğeyi duraklatın. Kimlik bilgisi penceresinde kullanıcı adının ve kayıtlı parola/Cookie ipuçlarının gösterildiğini, parola ve Cookie kutularının boş olduğunu doğrulayın. Cookie’yi değiştirerek kaydedin. Devam seçeneği açıksa indirme mevcut ilerlemeden sürmeli, kapalıysa duraklatılmış kalmalı.
+- [ ] **Kuyruk dosyası.** Deneme kullanıcı adı, parola, Cookie ve `X-Api-Key` kullanın. Kaydedip uygulamayı normal yoldan kapatın. `queue.json` içinde `ProtectedSecrets` alanını kontrol edin. Kullanıcı adı, parola, Basic için Base64 kodlanmış kullanıcı adı/parola, Cookie ve ek başlık değeri düz metin olarak görünmemeli.
+
+## Faz 20 — Firefox uzantısı
+
+- [ ] Depo kökünde `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\extension\Package-Firefox.ps1` komutunu çalıştırın. `publish/extension-firefox/` ve `publish/boltfetch-firefox.zip` oluşmalı.
+- [ ] Firefox 128 veya sonrasında `about:debugging#/runtime/this-firefox` adresini açın. **Geçici Eklenti Yükle** ile `publish/extension-firefox/manifest.json` dosyasını seçin. Uzantı kimliği `boltfetch@boltfetch.app` olmalı.
+- [ ] BoltFetch'te **Ayarlar → Tarayıcı entegrasyonu → Kaydet** düğmesine basın. `HKCU\Software\Mozilla\NativeMessagingHosts\com.boltfetch.host` anahtarının varsayılan değeri, `%LOCALAPPDATA%\BoltFetch\native-host\com.boltfetch.host.firefox.json` dosyasına işaret etmeli.
+- [ ] Uzantının açılır penceresinde **Sormadan başlat** seçeneğini açın. Firefox'ta bir HTTP(S) dosya bağlantısına sağ tıklayıp **BoltFetch ile indir** seçeneğini kullanın. İndirme BoltFetch'te başlamalı.
+- [ ] Açılır pencerede **Cookie'leri aktar** seçeneğine tıklayın. Firefox'un site erişimi istemi gelmeli. İzin verilirse seçenek açık kalmalı, istem reddedilirse seçenek kapanmalı. Seçeneği kapattığınızda verilen izin geri alınmalı.
+- [ ] **Kalıcı kurulum (kullanıcı işi).** Firefox paketini kendi AMO hesabınızla `web-ext sign --channel=unlisted` veya AMO'nun **kendi dağıtımın (unlisted)** akışı üzerinden imzalayın.
 
 ## Bilinen gözlemler
 

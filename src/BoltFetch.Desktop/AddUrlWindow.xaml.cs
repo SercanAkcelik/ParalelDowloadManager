@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using BoltFetch.Desktop.ViewModels;
 
 namespace BoltFetch.Desktop;
@@ -13,5 +14,13 @@ public partial class AddUrlWindow : Window
         DataContext = viewModel;
         viewModel.CloseRequested += accepted => DialogResult = accepted;
         Loaded += (_, _) => UrlBox.Focus();
+    }
+
+    private void OnPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is AddUrlViewModel viewModel)
+        {
+            viewModel.BasicPassword = ((PasswordBox)sender).Password;
+        }
     }
 }

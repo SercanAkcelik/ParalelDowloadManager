@@ -370,6 +370,7 @@ public sealed partial class MainViewModel : ObservableObject
         StartCommand.NotifyCanExecuteChanged();
         PauseCommand.NotifyCanExecuteChanged();
         ChangeUrlCommand.NotifyCanExecuteChanged();
+        EditCredentialsCommand.NotifyCanExecuteChanged();
         RemoveFromListCommand.NotifyCanExecuteChanged();
         DeleteWithFilesCommand.NotifyCanExecuteChanged();
         OpenFileCommand.NotifyCanExecuteChanged();
@@ -385,21 +386,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void AddUrlCore(string? initialUrl, CaptureOptions? capture = null, Uri? captureOrigin = null)
     {
-        if (_dialogs.ShowAddUrl(initialUrl) is not { Count: > 0 } requests)
+        if (_dialogs.ShowAddUrl(initialUrl, capture, captureOrigin) is not { Count: > 0 } requests)
         {
             return;
-        }
-
-        if (capture is not null && captureOrigin is not null && (capture.Referer is not null || capture.Cookie is not null))
-        {
-            // Kullanıcı URL'yi başka bir köke (host/şema/port) değiştirdiyse tarayıcıdan gelen referer/cookie o isteğe EKLENMEZ (cookie başka siteye sızmasın).
-            // Kategorili öğelerde hedef adı motor belirler; kullanıcı Ekle penceresinde ayrıca bir ad verebilir.
-            requests =
-            [
-                .. requests.Select(r => CaptureOptions.IsSameOrigin(r.Uri, captureOrigin)
-                    ? r.WithSecrets(HeadersFor(capture), capture.Cookie, requests.Count == 1 && r.FileName is null && !r.ApplyCategory ? capture.FileName : null)
-                    : r),
-            ];
         }
 
         AddRequests(requests);
@@ -488,7 +477,38 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    public AddUrlViewModel CreateAddUrlViewModel(string? initialUrl = null) => new(_probeEngine, _dialogs, _settings.Clone(), initialUrl);
+    public AddUrlViewModel CreateAddUrlViewModel(string? initialUrl = null, CaptureOptions? capture = null, Uri? captureOrigin = null) =>
+        new(_probeEngine, _dialogs, _settings.Clone(), initialUrl, capture, captureOrigin);
+
+    private static bool IsCredentialEditable(DownloadItem item) =>
+        item.State is not (DownloadState.Starting or DownloadState.Downloading or DownloadState.Pausing);
+
+    private bool CanEditCredentials() =>
+        IsInteractive && _selected is [var row] && IsCredentialEditable(row.Item);
+
+    [RelayCommand(CanExecute = nameof(CanEditCredentials))]
+    private void EditCredentials()
+    {
+        if (_selected is [var row])
+        {
+            OpenCredentials(row.Id);
+        }
+    }
+
+    private void OpenCredentials(Guid id)
+    {
+        if (_manager.Get(id) is not { } item || !IsCredentialEditable(item) || _manager.GetCredentials(id) is not { } summary)
+        {
+            return;
+        }
+
+        var dialog = new CredentialsViewModel(DownloadItemViewModel.GetName(item), summary,
+            update => _manager.UpdateCredentials(id, update));
+        if (_dialogs.ShowCredentials(dialog) && dialog.ResumeImmediately)
+        {
+            Restart(id);
+        }
+    }
 
     private bool CanChangeUrl() =>
         IsInteractive && _changeUrlDialog is null && _selected is [var row] && ChangeUrlViewModel.CanChange(row.Item);
@@ -794,9 +814,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     // ---- Hata eylemleri ----
 
-    /// <summary>Arayüzde gerçek bir komuta bağlı olan eylemler (diğerleri için düğme gösterilmez).</summary>
-    internal static bool IsActionSupported(SuggestedAction action) => action is not (SuggestedAction.None or SuggestedAction.ReenterCredentials);
-
     private Task RunSuggestedActionAsync(DownloadItemViewModel row)
     {
         if (IsClosing || row.Item.ErrorCode is not { } code)
@@ -825,6 +842,9 @@ public sealed partial class MainViewModel : ObservableObject
                     _dialogs.ShowMessage("Baştan indir", "Bu hata için otomatik baştan başlatma yok; öğeyi silip yeniden ekleyin.");
                 }
 
+                break;
+            case SuggestedAction.ReenterCredentials:
+                OpenCredentials(item.Id);
                 break;
             case SuggestedAction.CheckSettings:
                 OpenSettings();

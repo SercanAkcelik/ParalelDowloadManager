@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using BoltFetch.Desktop.ViewModels;
+using BoltFetch.Ipc;
 using BoltFetch.Queue;
 using BoltFetch.Settings;
 using Microsoft.Win32;
@@ -24,9 +25,11 @@ public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IChang
         }
     }
 
-    public IReadOnlyList<AddDownloadRequest>? ShowAddUrl(string? initialUrl = null)
+    public IReadOnlyList<AddDownloadRequest>? ShowAddUrl(string? initialUrl = null) => ShowAddUrl(initialUrl, null, null);
+
+    public IReadOnlyList<AddDownloadRequest>? ShowAddUrl(string? initialUrl, CaptureOptions? capture, Uri? captureOrigin)
     {
-        using var vm = mainViewModel().CreateAddUrlViewModel(initialUrl);
+        using var vm = mainViewModel().CreateAddUrlViewModel(initialUrl, capture, captureOrigin);
         var window = new AddUrlWindow(vm) { Owner = Owner };
         return window.ShowDialog() == true ? vm.Result : null;
     }
@@ -40,6 +43,9 @@ public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IChang
 
     public bool ShowChangeUrl(ChangeUrlViewModel viewModel) =>
         new ChangeUrlWindow(viewModel) { Owner = Owner }.ShowDialog() == true;
+
+    public bool ShowCredentials(CredentialsViewModel viewModel) =>
+        new CredentialsWindow(viewModel) { Owner = Owner }.ShowDialog() == true;
 
     public bool Confirm(string title, string message) =>
         Show(title, message, MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;

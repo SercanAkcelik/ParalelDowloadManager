@@ -250,6 +250,14 @@ public sealed class MockDownloadServer : IAsyncDisposable
 
         var path = ctx.Request.Path.Value ?? "/";
         var response = ctx.Response;
+        if (ctx.Request.Method is "HEAD" or "GET"
+            && Options.RequiredAuthorization is { Length: > 0 } authorization
+            && !string.Equals(ctx.Request.Headers.Authorization.ToString(), authorization, StringComparison.Ordinal))
+        {
+            response.StatusCode = StatusCodes.Status401Unauthorized;
+            response.Headers.WWWAuthenticate = "Basic realm=\"mock\"";
+            return;
+        }
 
         if (path == "/file")
         {

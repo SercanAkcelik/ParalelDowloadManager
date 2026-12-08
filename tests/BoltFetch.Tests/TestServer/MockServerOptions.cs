@@ -6,6 +6,8 @@ public sealed class MockServerOptions
     /// <summary>İçerik üretim seed'i.</summary>
     public int Seed { get; set; } = 42;
 
+    public string? RequiredAuthorization { get; set; }
+
     /// <summary>İçeriğin bayt cinsinden boyutu.</summary>
     public long Size { get; set; } = 256 * 1024;
 

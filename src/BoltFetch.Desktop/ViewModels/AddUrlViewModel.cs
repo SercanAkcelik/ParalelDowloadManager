@@ -22,15 +22,20 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     private readonly IDialogService _dialogs;
     private readonly AppSettings _settings;
     private readonly string _defaultTargetFolder;
+    private readonly CaptureOptions? _capture;
+    private readonly Uri? _captureOrigin;
     private CancellationTokenSource? _probeCts;
     private bool _nameEditedByUser;
     private bool _settingNameFromProbe;
 
-    public AddUrlViewModel(DownloadEngine engine, IDialogService dialogs, AppSettings settings, string? initialUrl = null)
+    public AddUrlViewModel(DownloadEngine engine, IDialogService dialogs, AppSettings settings, string? initialUrl = null,
+        CaptureOptions? capture = null, Uri? captureOrigin = null)
     {
         _engine = engine;
         _dialogs = dialogs;
         _settings = settings;
+        _capture = capture;
+        _captureOrigin = captureOrigin;
         _defaultTargetFolder = string.IsNullOrWhiteSpace(settings.DefaultFolder) ? DefaultFolder() : settings.DefaultFolder.Trim();
         _targetFolder = _defaultTargetFolder;
         if (!string.IsNullOrWhiteSpace(initialUrl))
@@ -72,6 +77,81 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private string? _categorySuggestion;
+
+    [ObservableProperty]
+    private string _basicUser = string.Empty;
+
+    [ObservableProperty]
+    private string _basicPassword = string.Empty;
+
+    [ObservableProperty]
+    private string _cookie = string.Empty;
+
+    [ObservableProperty]
+    private string _otherHeaders = string.Empty;
+
+    [ObservableProperty]
+    private string? _credentialError;
+
+    partial void OnBasicUserChanged(string value) => RefreshCredentials();
+    partial void OnBasicPasswordChanged(string value) => RefreshCredentials();
+    partial void OnCookieChanged(string value) => RefreshCredentials();
+    partial void OnOtherHeadersChanged(string value) => RefreshCredentials();
+
+    private void RefreshCredentials()
+    {
+        _ = RefreshPreviewAsync(ParseUrls(UrlText).Valid);
+        AddCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool TryGetHeaders(out List<KeyValuePair<string, string>> headers)
+    {
+        if (!HeaderInput.TryParse(OtherHeaders, out headers, out var error))
+        {
+            CredentialError = error;
+            return false;
+        }
+
+        try
+        {
+            if (BasicUser.Length > 0)
+            {
+                headers.Add(new("Authorization", HeaderInput.Basic(BasicUser, BasicPassword)));
+            }
+            else if (BasicPassword.Length > 0)
+            {
+                throw new ArgumentException("Parola için kullanıcı adı girin.");
+            }
+
+            if (Cookie.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
+            {
+                throw new ArgumentException("Cookie satır sonu veya NUL içeremez.");
+            }
+        }
+        catch (ArgumentException ex)
+        {
+            CredentialError = ex.Message;
+            return false;
+        }
+
+        CredentialError = null;
+        return true;
+    }
+
+    private CaptureOptions? CaptureFor(Uri url) =>
+        _captureOrigin is not null && CaptureOptions.IsSameOrigin(url, _captureOrigin) ? _capture : null;
+
+    private (IReadOnlyList<KeyValuePair<string, string>> Headers, string? Cookie) CredentialsFor(
+        Uri url, IReadOnlyList<KeyValuePair<string, string>> headers)
+    {
+        var capture = CaptureFor(url);
+        if (capture?.Referer is { } referer && !headers.Any(h => h.Key.Equals("Referer", StringComparison.OrdinalIgnoreCase)))
+        {
+            headers = [.. headers, new("Referer", referer.AbsoluteUri)];
+        }
+
+        return (headers, Cookie.Length == 0 ? capture?.Cookie : Cookie);
+    }
 
     /// <summary>Pencereyi kapatma isteği (true: ekle).</summary>
     public event Action<bool>? CloseRequested;
@@ -223,6 +303,7 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         CancelProbe(); // eski görev kendi CTS'sini finally'de dispose eder
         _probeCts = null;
         ResumeWarning = null;
+        var credentialsValid = TryGetHeaders(out var headers);
 
         if (valid.Count == 0)
         {
@@ -238,6 +319,14 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (!credentialsValid)
+        {
+            IsProbing = false;
+            PreviewText = "Ön izleme için kimlik bilgisi alanlarını düzeltin.";
+            return;
+        }
+
+        var credentials = CredentialsFor(valid[0], headers);
         var cts = new CancellationTokenSource();
         _probeCts = cts;
         IsProbing = true;
@@ -252,6 +341,8 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
                     Uri = valid[0],
                     HttpVersion = _settings.EffectiveHttpVersion,
                     Connections = 1,
+                    Headers = credentials.Headers,
+                    Cookie = credentials.Cookie,
                     Proxy = _settings.CreateProxySettings(),
                     UserAgent = _settings.UserAgent,
                 }, cts.Token);
@@ -312,13 +403,19 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
 
     private bool CanAdd() =>
         !string.IsNullOrWhiteSpace(TargetFolder) && Path.IsPathFullyQualified(TargetFolder.Trim()) && ParseUrls(UrlText).Valid.Count > 0
-        && (ExpectedHash.Trim().Length == 0 || IsBatch || IsExpectedHashValid());
+        && (ExpectedHash.Trim().Length == 0 || IsBatch || IsExpectedHashValid())
+        && CredentialError is null;
 
     [RelayCommand(CanExecute = nameof(CanAdd))]
     private void Add()
     {
+        if (!TryGetHeaders(out var headers))
+        {
+            return;
+        }
+
         var urls = ParseUrls(UrlText).Valid;
-        var single = urls.Count == 1 && _nameEditedByUser;
+        var single = urls.Count == 1;
         var applyCategory = ShouldApplyCategory();
         string? expected = null;
         if (urls.Count == 1 && ExpectedHash.Trim().Length > 0 && HashVerifier.TryParse(ExpectedHash, HashKind.Sha256, out var parsed))
@@ -328,19 +425,38 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
 
         Result =
         [
-            .. urls.Select(u => new AddDownloadRequest
+            .. urls.Select(url =>
             {
-                Uri = u,
-                TargetFolder = TargetFolder.Trim(),
-                ApplyCategory = applyCategory,
-                FileName = single ? FileName.Trim() : null,
-                StartImmediately = StartImmediately,
-                Connections = _settings.DefaultConnections,
-                Proxy = _settings.CreateProxySettings(),
-                UserAgent = _settings.UserAgent,
-                HttpVersion = _settings.EffectiveHttpVersion,
-                ComputeHash = _settings.ComputeHash,
-                ExpectedHash = expected,
+                var credentials = CredentialsFor(url, headers);
+                string? fileName = null;
+                if (single)
+                {
+                    if (_nameEditedByUser)
+                    {
+                        fileName = FileName.Trim();
+                    }
+                    else if (!applyCategory && CaptureFor(url) is { } capture && (capture.Referer is not null || capture.Cookie is not null))
+                    {
+                        fileName = capture.FileName;
+                    }
+                }
+
+                return new AddDownloadRequest
+                {
+                    Uri = url,
+                    TargetFolder = TargetFolder.Trim(),
+                    ApplyCategory = applyCategory,
+                    FileName = fileName,
+                    StartImmediately = StartImmediately,
+                    Connections = _settings.DefaultConnections,
+                    Proxy = _settings.CreateProxySettings(),
+                    UserAgent = _settings.UserAgent,
+                    HttpVersion = _settings.EffectiveHttpVersion,
+                    ComputeHash = _settings.ComputeHash,
+                    ExpectedHash = expected,
+                    Headers = credentials.Headers,
+                    Cookie = credentials.Cookie,
+                };
             }),
         ];
         CloseRequested?.Invoke(true);
