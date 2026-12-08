@@ -8,7 +8,7 @@ using Microsoft.Win32;
 namespace BoltFetch.Desktop.Services;
 
 /// <summary>WPF iletişim kutuları ve pencereleri.</summary>
-public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IDialogService
+public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IChangeUrlDialogService
 {
     /// <summary>Sahip ana pencere; tepsideyse (gizli/küçültülmüş) diyalogdan önce geri getirilir.</summary>
     private static Window? Owner
@@ -37,6 +37,9 @@ public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IDialo
         var window = new SettingsWindow(vm) { Owner = Owner };
         return window.ShowDialog() == true ? vm.Result : null;
     }
+
+    public bool ShowChangeUrl(ChangeUrlViewModel viewModel) =>
+        new ChangeUrlWindow(viewModel) { Owner = Owner }.ShowDialog() == true;
 
     public bool Confirm(string title, string message) =>
         Show(title, message, MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;

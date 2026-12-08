@@ -24,7 +24,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     private readonly DownloadManager _manager;
     private readonly DownloadEngine _probeEngine = new();
-    private readonly IDialogService _dialogs;
+    private readonly IChangeUrlDialogService _dialogs;
+    private ChangeUrlViewModel? _changeUrlDialog;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _timer;
     private readonly Dictionary<Guid, DownloadItemViewModel> _byId = [];
@@ -48,7 +49,7 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _initialized;
 
     public MainViewModel(
-        DownloadManager manager, IDialogService dialogs, Dispatcher dispatcher, SettingsStore settingsStore, SettingsLoadResult settings,
+        DownloadManager manager, IChangeUrlDialogService dialogs, Dispatcher dispatcher, SettingsStore settingsStore, SettingsLoadResult settings,
         IRunValueStore runStore)
     {
         _runStore = runStore;
@@ -368,6 +369,7 @@ public sealed partial class MainViewModel : ObservableObject
         AddUrlCommand.NotifyCanExecuteChanged();
         StartCommand.NotifyCanExecuteChanged();
         PauseCommand.NotifyCanExecuteChanged();
+        ChangeUrlCommand.NotifyCanExecuteChanged();
         RemoveFromListCommand.NotifyCanExecuteChanged();
         DeleteWithFilesCommand.NotifyCanExecuteChanged();
         OpenFileCommand.NotifyCanExecuteChanged();
@@ -487,6 +489,67 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     public AddUrlViewModel CreateAddUrlViewModel(string? initialUrl = null) => new(_probeEngine, _dialogs, _settings.Clone(), initialUrl);
+
+    private bool CanChangeUrl() =>
+        IsInteractive && _changeUrlDialog is null && _selected is [var row] && ChangeUrlViewModel.CanChange(row.Item);
+
+    [RelayCommand(CanExecute = nameof(CanChangeUrl))]
+    private void ChangeUrl()
+    {
+        if (_selected is [var row] && _manager.Get(row.Id) is { } item && ChangeUrlViewModel.CanChange(item))
+        {
+            OpenChangeUrl(item);
+        }
+    }
+
+    /// <summary>Açık diyalog yakalama bekliyorsa istek ekleme kuyruğuna girmeden burada işlenir.</summary>
+    public bool TryCaptureChangeUrl(Uri url, CaptureOptions? capture) =>
+        _changeUrlDialog is { } dialog && _manager.Get(dialog.ItemId) is { } item
+        && ChangeUrlViewModel.CanChange(item) && dialog.TryAcceptCapture(url, capture);
+
+    public void OpenRefreshDialog(Uri url, CaptureOptions capture)
+    {
+        var candidates = _manager.Items
+            .Where(item => ChangeUrlViewModel.CanChange(item)
+                && ChangeUrlViewModel.MatchesCapture(DownloadItemViewModel.GetName(item), item.TotalBytes, url, capture, requireName: true))
+            .Take(2)
+            .ToArray();
+        if (candidates is [var target])
+        {
+            RevealItem(target.Id);
+            OpenChangeUrl(target, url, capture);
+        }
+        else
+        {
+            _dialogs.ShowMessage("Adresi değiştir", "Güncellenecek öğe bulunamadı. Tarayıcıdan yakalamak için ilgili öğede “Adresi değiştir…” penceresini açın.");
+        }
+    }
+
+    private void OpenChangeUrl(DownloadItem item, Uri? capturedUrl = null, CaptureOptions? capture = null)
+    {
+        var dialog = new ChangeUrlViewModel(item, DownloadItemViewModel.GetName(item),
+            (url, mode, credentials, token) => _manager.ChangeUrlAsync(item.Id, url, mode, credentials, token));
+        if (capturedUrl is not null)
+        {
+            dialog.SetCapture(capturedUrl, capture);
+        }
+
+        _changeUrlDialog = dialog;
+        ChangeUrlCommand.NotifyCanExecuteChanged();
+        try
+        {
+            if (_dialogs.ShowChangeUrl(dialog) && dialog.IsApplied && dialog.ResumeImmediately)
+            {
+                _manager.Resume(item.Id);
+            }
+        }
+        finally
+        {
+            dialog.StopCapture();
+            _changeUrlDialog = null;
+            ChangeUrlCommand.NotifyCanExecuteChanged();
+        }
+    }
 
     private bool CanStart() => IsInteractive && Selected.Any(static r => r.State is DownloadState.Paused or DownloadState.Failed);
 

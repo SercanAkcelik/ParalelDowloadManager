@@ -71,6 +71,9 @@ public sealed partial class DownloadManager : IAsyncDisposable
         public bool ForceResume { get; set; }
 
         public Run? Run { get; set; }
+
+        /// <summary><see cref="ChangeUrlAsync"/> sürüyor: zamanlayıcı öğeyi başlatmaz, ikinci değiştirme reddedilir.</summary>
+        public bool ChangingUrl { get; set; }
     }
 
     /// <summary>Kilit altında toplanan, kilit bırakıldıktan sonra yapılacak işler.</summary>
@@ -225,15 +228,9 @@ public sealed partial class DownloadManager : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(request.Uri);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.TargetFolder);
         ArgumentOutOfRangeException.ThrowIfLessThan(request.Connections, 1);
-        if (!request.Uri.IsAbsoluteUri || (request.Uri.Scheme != Uri.UriSchemeHttp && request.Uri.Scheme != Uri.UriSchemeHttps))
+        if (CheckUrl(request.Uri) is { } urlError)
         {
-            throw new ArgumentException("URL http:// veya https:// ile başlayan mutlak bir adres olmalı.", nameof(request));
-        }
-
-        if (request.Uri.UserInfo.Length > 0)
-        {
-            // Motor URL'deki user:pass'i hiç göndermez; üstelik journal'a düz yazılırdı. Açıkça reddedilir.
-            throw new ArgumentException("URL içinde kullanıcı adı/parola desteklenmiyor; Authorization başlığı kullanın.", nameof(request));
+            throw new ArgumentException(urlError, nameof(request));
         }
 
         string? fileName = null;
@@ -872,6 +869,26 @@ public sealed partial class DownloadManager : IAsyncDisposable
         return false;
     }
 
+    /// <summary>
+    /// <see cref="Add(AddDownloadRequest)"/> ve <see cref="ChangeUrlAsync"/> ortak URL kuralı: http/https mutlak adres, kullanıcı bilgisi yok.
+    /// Geçerliyse null, değilse hata iletisi.
+    /// </summary>
+    private static string? CheckUrl(Uri uri)
+    {
+        if (!uri.IsAbsoluteUri || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return "URL http:// veya https:// ile başlayan mutlak bir adres olmalı.";
+        }
+
+        if (uri.UserInfo.Length > 0)
+        {
+            // Motor URL'deki user:pass'i hiç göndermez; üstelik journal'a düz yazılırdı. Açıkça reddedilir.
+            return "URL içinde kullanıcı adı/parola desteklenmiyor; Authorization başlığı kullanın.";
+        }
+
+        return null;
+    }
+
     private static string HostKeyOf(Uri url) => $"{url.IdnHost.ToLowerInvariant()}:{url.Port}";
 
     private int UsedBudgetLocked(string hostKey, Run? except)
@@ -916,7 +933,7 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 break;
             }
 
-            if (e.Item.State != DownloadState.Queued || e.Run is not null || e.Item.CredentialsRequired)
+            if (e.Item.State != DownloadState.Queued || e.Run is not null || e.Item.CredentialsRequired || e.ChangingUrl)
             {
                 continue;
             }

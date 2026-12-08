@@ -90,7 +90,71 @@ public sealed class IpcTests
         Assert.Equal(CommandKind.Add, add.Kind);
         Assert.Equal("https://example.com/a?b=c", add.Url!.AbsoluteUri);
         Assert.True(add.Start);
+        Assert.Null(add.Capture);
         Assert.Equal(CommandKind.Show, (await IpcProtocol.ReadMessageAsync(ms)).Kind);
+    }
+
+    [Fact]
+    public async Task Protocol_RoundTripsRefreshAndSize()
+    {
+        using var stream = new MemoryStream();
+        var capture = new CaptureOptions { Refresh = true, TotalBytes = 5_000_000_001, Cookie = "secret=sentinel" };
+        var request = new CommandLineRequest(CommandKind.Add, new Uri("https://example.com/a"), false, Capture: capture);
+        await IpcProtocol.WriteMessageAsync(stream, request);
+        stream.Position = 0;
+
+        Assert.Equal(capture, (await IpcProtocol.ReadMessageAsync(stream)).Capture);
+        Assert.DoesNotContain("5000000001", capture.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("sentinel", capture.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("\"refresh\":true", true, null)]
+    [InlineData("\"size\":123", false, 123L)]
+    public async Task Protocol_CaptureFieldsWorkIndependently(string fields, bool refresh, long? size)
+    {
+        var request = await Read(Frame("{\"v\":1,\"kind\":\"add\",\"url\":\"https://example.com/a\"," + fields + "}"));
+        Assert.NotNull(request.Capture);
+        Assert.False(request.Capture.IsEmpty);
+        Assert.Equal(refresh, request.Capture.Refresh);
+        Assert.Equal(size, request.Capture.TotalBytes);
+    }
+
+    [Theory]
+    [InlineData("\"refresh\":\"sentinel\"")]
+    [InlineData("\"refresh\":1")]
+    [InlineData("\"size\":0")]
+    [InlineData("\"size\":-1")]
+    [InlineData("\"size\":1.5")]
+    [InlineData("\"size\":9223372036854775808")]
+    [InlineData("\"size\":\"sentinel\"")]
+    public async Task Protocol_RejectsInvalidCaptureFieldsWithoutEchoingInput(string fields)
+    {
+        var frame = Frame("{\"v\":1,\"kind\":\"add\",\"url\":\"https://example.com/a\"," + fields + "}");
+        var error = await Assert.ThrowsAsync<IpcProtocolException>(() => Read(frame));
+        Assert.DoesNotContain("sentinel", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("{\"v\":1,\"url\":\"https://example.com/a\"}", false, null)]
+    [InlineData("{\"refresh\":true,\"size\":5000000001}", true, 5_000_000_001L)]
+    public void NativeCaptureMetadata_AcceptsOptionalFields(string body, bool refresh, long? size)
+    {
+        Assert.True(NativeCaptureMetadata.TryParse(Encoding.UTF8.GetBytes(body), out var metadata, out _));
+        Assert.Equal(refresh, metadata.Refresh);
+        Assert.Equal(size, metadata.TotalBytes);
+    }
+
+    [Theory]
+    [InlineData("{\"refresh\":\"sentinel\"}")]
+    [InlineData("{\"refresh\":null}")]
+    [InlineData("{\"size\":0}")]
+    [InlineData("{\"size\":1.5}")]
+    [InlineData("{\"size\":9223372036854775808}")]
+    public void NativeCaptureMetadata_RejectsInvalidFieldsWithoutEchoingInput(string body)
+    {
+        Assert.False(NativeCaptureMetadata.TryParse(Encoding.UTF8.GetBytes(body), out _, out var error));
+        Assert.DoesNotContain("sentinel", error, StringComparison.Ordinal);
     }
 
     [Theory]

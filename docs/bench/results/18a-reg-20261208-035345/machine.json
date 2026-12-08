@@ -1,0 +1,79 @@
+{
+    "createdAt":  "2026-12-08T03:57:05",
+    "cpu":  {
+                "name":  "13th Gen Intel(R) Core(TM) i7-13620H",
+                "cores":  10,
+                "logical":  16
+            },
+    "ramGB":  15.6,
+    "os":  {
+               "caption":  "Microsoft Windows 11 Pro",
+               "version":  "10.0.26300",
+               "build":  "26300"
+           },
+    "dotnetSdk":  "10.0.404",
+    "gitCommit":  "ec26949",
+    "boltfetchCli":  {
+                         "lastWrite":  "2026-12-08T03:52:47",
+                         "version":  "1.0.0",
+                         "sizeBytes":  9393152
+                     },
+    "boltfetchDesktop":  {
+                             "lastWrite":  "2026-12-08T03:53:21",
+                             "version":  "1.0.0",
+                             "sizeBytes":  159666986
+                         },
+    "idm":  {
+                "idmvers":  "v6.43b06 Trial",
+                "exe":  {
+                            "lastWrite":  "2026-07-18T20:10:22",
+                            "version":  "6, 43, 6, 2",
+                            "sizeBytes":  6064496
+                        }
+            },
+    "mdm":  {
+                "cliVersion":  "mdm-cli 0.5.2",
+                "app":  {
+                            "lastWrite":  "2026-12-06T00:12:36",
+                            "version":  "0.5.2",
+                            "sizeBytes":  40224256
+                        }
+            },
+    "parameters":  {
+                       "rounds":  5,
+                       "warmup":  1,
+                       "clients":  [
+                                       "BoltFetchCli",
+                                       "BoltFetchDesktop",
+                                       "BoltFetchCliBase"
+                                   ],
+                       "scenarios":  [
+                                         "perconn2m",
+                                         "tiny",
+                                         "slow1of3",
+                                         "max2"
+                                     ],
+                       "configs":  [
+                                       "default"
+                                   ],
+                       "internet":  false,
+                       "timeoutScale":  1,
+                       "basePort":  18080
+                   },
+    "skippedClients":  {
+
+                       },
+    "notes":  [
+
+              ],
+    "boltfetchCliBase":  {
+                             "lastWrite":  "2026-12-08T03:14:50",
+                             "version":  "1.0.0",
+                             "sizeBytes":  9393152
+                         },
+    "stopped":  false,
+    "stopFile":  "C:\\dev\\BoltFetch\\docs\\bench\\results\\18a-reg-20261208-035345\\STOP",
+    "internetSkipped":  {
+
+                        }
+}

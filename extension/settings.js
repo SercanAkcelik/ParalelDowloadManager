@@ -3,6 +3,7 @@
 "use strict";
 
 var BOLTFETCH_HOST = "com.boltfetch.host";
+var REFRESH_WINDOW_MS = 2 * 60 * 1000;
 
 var DEFAULT_SETTINGS = {
   autoCapture: false,

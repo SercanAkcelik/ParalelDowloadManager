@@ -12,6 +12,10 @@ public sealed record CaptureOptions
 
     public string? FileName { get; init; }
 
+    public bool Refresh { get; init; }
+
+    public long? TotalBytes { get; init; }
+
     /// <summary>
     /// Tarayıcıdan gelen referer/cookie yalnız aynı köken (şema + host + port) için taşınır: farklı host, https→http düşüşü
     /// ya da farklı port'ta cookie/referer verilmez.
@@ -19,11 +23,11 @@ public sealed record CaptureOptions
     public static bool IsSameOrigin(Uri a, Uri b) =>
         Uri.Compare(a, b, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) == 0;
 
-    public bool IsEmpty => Referer is null && Cookie is null && FileName is null;
+    public bool IsEmpty => Referer is null && Cookie is null && FileName is null && !Refresh && TotalBytes is null;
 
     /// <summary>Değerler (özellikle cookie) hiçbir metne sızmasın diye yalnız hangi alanların dolu olduğu yazılır.</summary>
     public override string ToString() =>
-        $"CaptureOptions {{ Referer = {(Referer is null ? "-" : "set")}, Cookie = {(Cookie is null ? "-" : "set")}, FileName = {(FileName is null ? "-" : "set")} }}";
+        $"CaptureOptions {{ Referer = {(Referer is null ? "-" : "set")}, Cookie = {(Cookie is null ? "-" : "set")}, FileName = {(FileName is null ? "-" : "set")}, Refresh = {(Refresh ? "set" : "-")}, TotalBytes = {(TotalBytes is null ? "-" : "set")} }}";
 }
 
 /// <summary>Referer/cookie/dosya adı doğrulaması (pipe ve native host ortak). Hata metinleri alan DEĞERİ içermez.</summary>
@@ -33,10 +37,18 @@ public static class CaptureValidator
     public const int MaxCookieLength = 32 * 1024;
     public const int MaxFileNameLength = 255;
 
-    /// <summary>Üç alan da boş/null ise <c>options</c> null döner. Geçersizse false ve değer içermeyen hata.</summary>
-    public static bool TryValidate(string? referer, string? cookie, string? fileName, out CaptureOptions? options, out string error)
+    /// <summary>Alanlar boşsa <c>options</c> null döner. Geçersizse false ve değer içermeyen hata.</summary>
+    public static bool TryValidate(
+        string? referer, string? cookie, string? fileName, out CaptureOptions? options, out string error,
+        bool refresh = false, long? totalBytes = null)
     {
         options = null;
+        if (totalBytes is <= 0)
+        {
+            error = "İndirme boyutu sıfırdan büyük olmalı.";
+            return false;
+        }
+
         Uri? refererUri = null;
         if (!string.IsNullOrEmpty(referer))
         {
@@ -105,9 +117,11 @@ public static class CaptureValidator
         }
 
         error = string.Empty;
-        options = refererUri is null && cookie is null && fileName is null
-            ? null
-            : new CaptureOptions { Referer = refererUri, Cookie = cookie, FileName = fileName?.Trim() };
+        var capture = new CaptureOptions
+        {
+            Referer = refererUri, Cookie = cookie, FileName = fileName?.Trim(), Refresh = refresh, TotalBytes = totalBytes,
+        };
+        options = capture.IsEmpty ? null : capture;
         return true;
     }
 

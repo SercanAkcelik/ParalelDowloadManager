@@ -101,6 +101,15 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
   - Nasıl: Kutuyu işaretleyin, Ayarlar'da durumu görün, uygulamayı yeniden başlatıp indirme bitirin; bir indirmeyi hata ile bitirin.
   - Beklenen: Ayar kapalı kalır, pencere çıkmaz; hatada pencere çıkmaz, mevcut hata gösterimi sürer.
 
+## Faz 18a — Adresi değiştir
+
+- [ ] **Uyumlu adres.** Kısmen inmiş bir öğeyi duraklatın. Satırın bağlam menüsünden veya ayrıntı panelinden “Adresi değiştir…” penceresini açın. Mevcut adresi kopyalayın ve aynı dosyanın uyumlu yeni adresini uygulayın. Korunan ilerleme gösterilmeli. “Hemen devam et” seçiliyken Tamam ile indirme kaldığı yerden sürmeli, seçim kaldırıldığında öğe duraklatılmış kalmalı. Başka durumdaki satırlarda komut pasif olmalı.
+- [ ] **Doğrulayıcı uyuşmazlığı.** Aynı boyutta, farklı ETag sunan bir adres girin. Dosya bozulması uyarısıyla “Yine de devam et” ve “Baştan indir” seçenekleri görünmeli. “Yine de devam et” ile ilerleme korunmalı.
+- [ ] **Boyut uyuşmazlığı veya devam desteği yok.** Farklı boyutta bir dosya ya da Range desteği olmayan bir adres girin. Mevcut ve yeni boyutla kaybolacak ilerleme gösterilmeli. Devam için tek seçenek “Baştan indir” olmalı ve indirme aynı hedefte sıfırdan başlamalı.
+- [ ] **Hata ve iptal.** Geçersiz veya erişilemeyen bir adres girin. Pencere satır içi hatayla açık kalmalı. Yanıtı geciken bir sunucuda kontrol sırasında düğmeler pasif olmalı ve İptal sonrasında öğenin adresi korunmalı.
+- [ ] **Masaüstünden tarayıcı yakalama.** “Tarayıcıdan yakala”ya basın. Tarayıcıdan önce adı ve boyutu uymayan, sonra adı ya da boyutu uyan bir indirme gönderin. İlk istek normal ekleme akışına girmeli. İkinci istek yalnızca adres kutusunu doldurmalı. URL’yi düzenlediğinizde yakalanan cookie ve Referer yeni isteğe taşınmamalı. Bir yakalamadan sonra, iki dakika dolduğunda veya pencere kapanınca bekleme sona ermeli.
+- [ ] **Uzantının tek kullanımlık modu.** Açılır penceredeki güncelleme seçeneğini işaretleyin. Bir indirme veya bağlam menüsü isteği gönderin. Masaüstü yakalama bekliyorsa adres o pencereye gelmeli ve bilinen boyut farklıysa uyarı çıkmalı. Bekleme yoksa yalnız tek eşleşmede diyalog açılmalı. Eşleşme yoksa veya birden çoksa bilgi gösterilmeli ve yeni öğe eklenmemeli. Seçenek bir gönderimden sonra veya iki dakika sonunda kapanmalı.
+
 ## Bilinen gözlemler
 
 - `--add` ve `--start` olmadan çalıştırıldığında URL ekle diyalogu açılır.

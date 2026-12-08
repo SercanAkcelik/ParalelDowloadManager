@@ -1,5 +1,38 @@
 # REVIEW arşivi (kapatılmış bölümler)
 
+# REVIEW — Faz 18a (revize 1) — ✅ Kapatıldı
+
+### Faz 18a — Bölüm A (Core) revize 1 (kaynak: Codex incelemesi `docs/briefs/18a-codex-inceleme.md` + Opus)
+
+1. **Probe ↔ uygulama arası yarış** (`DownloadManager.ChangeUrl.cs` ~296). Journal kilidi ile `_lock` arasına Resume/Retry girerse
+   motor `AcquireTarget`'ta kilitli + aynı URL journal görüp `DownloadInProgress` ile öğeyi Failed yapar. Ayrıca probe sırasında
+   başlayıp yeniden Paused/Failed olan öğe denetimden geçiyor.
+   Düzeltme: `Entry`'ye "URL değişiyor" bayrağı (ör. `ChangingUrl`); ilk kilit bölümünde kurulur, `finally`'de kalkar.
+   Bayrak varken `ScheduleLocked` öğeyi başlatmaz (Resume/Retry Queued yapabilir ama başlatma bayrak kalkınca olur — kalkınca
+   `ScheduleLocked` çağır), ikinci `ChangeUrlAsync` `InvalidState` döner. Ek olarak ilk anlık görüntüdeki `DownloadItem` örneğini
+   (ya da bir sürüm sayacını) sakla; ikinci denetimde `FinalPath`/`Url`/durum değişmişse `InvalidState`.
+2. **`Rewrite` sonucu yok sayılıyor** (~355). Sahiplik + uyum denetimi ve yeniden yazım tek okuma üzerinden yapılsın;
+   `Rewrite` `Ok` dönmezse (Missing/Corrupt/başka URL) kuyruk değişmez, `InvalidState` (açıklayıcı ileti).
+3. **Restart'ta silme doğrulanmıyor** (~383). `DiscardFiles` hataları yutar; meta (ya da .part) silinemediyse `AppliedRestart`
+   dönülmez: dosya varlığını denetle, kalmışsa kuyruk değişmez, `InvalidState` + "dosya silinemedi (kilitli?)".
+4. **Kimlik bilgisi kökeni Core'da denetlensin** (`ChangeUrlModels.cs` ~76, ~247). `ChangeUrlCredentials`'a geriye uyumlu üçüncü
+   alan ekle: `record ChangeUrlCredentials(string? Cookie, Uri? Referer, Uri? Source = null)` — `Source` yakalanan indirmenin URL'si.
+   Cookie yalnız `Source` verilmiş ve `CaptureOptions.IsSameOrigin(Source, newUrl)` ise uygulanır/gönderilir; aksi halde yok sayılır
+   (eski kuraldaki gibi). Referer köken denetimsiz kalabilir (sayfa→CDN meşru) ama http/https mutlak olmalı. XML doc'u güncelle.
+   (Bölüm B şu an iki alanlı çağrıyla yazılıyor; Opus B'yi `Source` geçirecek şekilde düzeltecek — sen B dosyalarına dokunma.)
+5. **Testler** (`Phase18aTests.cs` ~190, ~238, ~445):
+   - Kuyruk dosyasını `FlushAsync` **öncesi** oku (senkron yazımı doğrula).
+   - Ayna testi B'nin Range yanıtlarının **206** olduğunu doğrulasın (yanıt durumu kaydı yoksa: B'ye giden içerik isteklerinin
+     hepsinde Range + If-Range=B ETag'i olduğu ve indirilen toplam baytın kalan bayta yakın olduğu; hangi yolu seçtiğini raporla).
+   - Başarılı probe sürerken (probe'u bekleten kapı: `ContentGetHeadersGate` ya da HEAD için benzeri) `Resume` ve `Retry` yarış testleri:
+     uygulama tutarlı (ya Applied + öğe yeni URL'yle sonra başlar, ya InvalidState + hiçbir şey değişmez), öğe asla `DownloadInProgress` ile Failed olmaz,
+     `(1)` dosyası oluşmaz. Madde 4 için Cookie/Source testi.
+
+Kabul: `dotnet build BoltFetch.sln -warnaserror` temiz, tam `dotnet test` yeşil. Not: Codex aynı anda Desktop/Ipc tarafını yazıyor
+(senin dosyalarına dokunmuyor); build'de "dosya kullanımda" türü kilit hatası alırsan biraz bekleyip yeniden dene.
+
+Uygulandı (Sonnet); Bölüm B Opus incelemesiyle onaylandı (revize gerekmedi).
+
 # REVIEW — Faz 17c (revize 1–2) — ✅ Kapatıldı
 
 ### Faz 17c — revize 1 (Codex: `docs/briefs/17c-codex-inceleme.md`, Opus onayladı)

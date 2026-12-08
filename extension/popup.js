@@ -9,7 +9,43 @@ function save(patch) {
   return chrome.storage.local.set(patch);
 }
 
+function initRefresh() {
+  var box = el("refreshNext");
+  var hint = el("refreshHint");
+  var timer;
+  function render(until) {
+    clearTimeout(timer);
+    var remaining = until - Date.now();
+    box.checked = remaining > 0;
+    box.disabled = false;
+    hint.textContent = box.checked
+      ? "Sonraki indirme bekleniyor. BoltFetch yeni adresi uygulamak için onay isteyecek."
+      : "Tek kullanımlık, 2 dakika açık kalır.";
+    if (remaining > 0) { timer = setTimeout(sync, remaining); }
+  }
+  async function sync(message) {
+    try {
+      var result = await chrome.runtime.sendMessage(message || { kind: "refreshStatus" });
+      if (!result || result.error) { throw new Error(); }
+      render(result.until);
+    } catch (e) {
+      box.checked = false;
+      box.disabled = false;
+      hint.textContent = "Güncelleme modu okunamadı.";
+    }
+  }
+  box.addEventListener("change", function () {
+    box.disabled = true;
+    sync({ kind: "setRefresh", enabled: box.checked });
+  });
+  chrome.storage.onChanged.addListener(function (changes, area) {
+    if (area === "session" && changes.refreshUntil) { sync(); }
+  });
+  sync();
+}
+
 async function init() {
+  initRefresh();
   var s = await loadSettings();
   el("autoCapture").checked = s.autoCapture;
   el("extensions").value = s.extensions;

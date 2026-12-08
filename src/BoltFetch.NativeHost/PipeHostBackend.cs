@@ -8,12 +8,24 @@ namespace BoltFetch.NativeHost;
 
 /// <summary>Üretim arka ucu: tek örnek pipe istemcisi + <c>BoltFetch.exe --minimized</c> başlatıcı.</summary>
 [SupportedOSPlatform("windows")]
-internal sealed class PipeHostBackend(string baseDirectory) : INativeHostBackend
+internal sealed class PipeHostBackend(string baseDirectory, NativeCaptureMetadata metadata = default) : INativeHostBackend
 {
     public const string AppExeName = "BoltFetch.exe";
 
-    public Task<PipeSendResult> SendAsync(CommandLineRequest request, TimeSpan connectTimeout, CancellationToken cancellationToken) =>
-        SingleInstancePipeClient.SendAsync(SingleInstancePipe.DefaultPipeName(), request, connectTimeout, null, cancellationToken);
+    public Task<PipeSendResult> SendAsync(CommandLineRequest request, TimeSpan connectTimeout, CancellationToken cancellationToken)
+    {
+        if (metadata.Refresh || metadata.TotalBytes.HasValue)
+        {
+            var capture = (request.Capture ?? new CaptureOptions()) with
+            {
+                Refresh = metadata.Refresh,
+                TotalBytes = metadata.TotalBytes,
+            };
+            request = request with { Capture = capture };
+        }
+
+        return SingleInstancePipeClient.SendAsync(SingleInstancePipe.DefaultPipeName(), request, connectTimeout, null, cancellationToken);
+    }
 
     public bool PipeExists() => SingleInstancePipeClient.PipeExists(SingleInstancePipe.DefaultPipeName());
 

@@ -26,9 +26,11 @@ public sealed class DownloadItemViewModel : ObservableObject
     /// <summary>Canlı ilerleme yalnız bu durumlarda geçerlidir (geç gelen ilerleme yok sayılır).</summary>
     public bool AcceptsProgress => _item.State is DownloadState.Starting or DownloadState.Downloading;
 
-    public string Name => _item.FinalPath is { } path
+    public string Name => GetName(_item);
+
+    internal static string GetName(DownloadItem item) => item.FinalPath is { } path
         ? Path.GetFileName(path)
-        : _item.FileName ?? LastSegment(_item.Url);
+        : item.FileName ?? LastSegment(item.Url);
 
     public string Tooltip => _item.ErrorMessage is { Length: > 0 } error
         ? $"{_item.Url}\n{error}"

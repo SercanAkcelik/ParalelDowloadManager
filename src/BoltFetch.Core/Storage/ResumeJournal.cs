@@ -243,6 +243,32 @@ public sealed class ResumeJournal : IDownloadStateSink, IDisposable
         }
     }
 
+    /// <summary>
+    /// Mevcut meta dosyasını TEK okumayla okuyup <paramref name="mutate"/> ile değiştirir ve atomik (.tmp → fsync → replace) yazar; segmentler
+    /// olduğu gibi kalır. <paramref name="mutate"/> false dönerse (sahiplik/uyum reddi) hiçbir şey yazılmaz. Meta okunamıyor/bozuksa hiçbir şey
+    /// yazılmaz ve durum <see cref="JournalLoadStatus"/> olarak döner. Çağıran <see cref="Acquire"/> kilidini tutmalıdır;
+    /// yazım hatası (G/Ç) çağırana ulaşır, dosya bu durumda değişmemiştir.
+    /// </summary>
+    /// <returns><c>Written</c>: dosya gerçekten yeniden yazıldı (yalnız Status Ok iken ve mutate true döndüyse).</returns>
+    public static (JournalLoadStatus Status, bool Written) Rewrite(string finalPath, Func<DownloadMetadata, bool> mutate, TimeProvider? time = null)
+    {
+        ArgumentNullException.ThrowIfNull(mutate);
+        var (status, meta) = TryLoad(finalPath);
+        if (status != JournalLoadStatus.Ok)
+        {
+            return (status, false);
+        }
+
+        if (!mutate(meta!))
+        {
+            return (JournalLoadStatus.Ok, false);
+        }
+
+        meta!.UpdatedAt = (time ?? TimeProvider.System).GetUtcNow();
+        WriteMetaFile(MetaPathFor(finalPath), JsonSerializer.SerializeToUtf8Bytes(meta, BoltFetchJsonContext.Default.DownloadMetadata));
+        return (JournalLoadStatus.Ok, true);
+    }
+
     /// <summary>Bu hedefin meta/tmp (ve istenirse .part) dosyalarını siler. Çağıran kilidi tutmalıdır.</summary>
     public static void DiscardFiles(string finalPath, bool includePart)
     {
@@ -306,8 +332,13 @@ public sealed class ResumeJournal : IDownloadStateSink, IDisposable
         meta.Segments = [.. copy];
         meta.UpdatedAt = _time.GetUtcNow();
         var json = JsonSerializer.SerializeToUtf8Bytes(meta, BoltFetchJsonContext.Default.DownloadMetadata);
+        WriteMetaFile(MetaPath, json);
+        _lastWritten = copy;
+    }
 
-        var metaPath = PathHelper.ToLongPath(MetaPath);
+    private static void WriteMetaFile(string metaFilePath, byte[] json)
+    {
+        var metaPath = PathHelper.ToLongPath(metaFilePath);
         var tmpPath = metaPath + TmpSuffix;
         using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
         {
@@ -328,7 +359,5 @@ public sealed class ResumeJournal : IDownloadStateSink, IDisposable
                 Thread.Sleep(10 * attempt);
             }
         }
-
-        _lastWritten = copy;
     }
 }

@@ -286,8 +286,15 @@ public partial class App : Application
 
         if (request is { Kind: CommandKind.Add, Url: { } url })
         {
-            _pending.Enqueue(new PendingAdd([url], request.Start, request.Capture)); // sayaç Pump'ta kuyruktan çıkarılınca düşer
-            if (request.Start)
+            if (_viewModel.TryCaptureChangeUrl(url, request.Capture))
+            {
+                Interlocked.Decrement(ref _outstanding);
+                return;
+            }
+
+            var start = request.Start && request.Capture?.Refresh != true;
+            _pending.Enqueue(new PendingAdd([url], start, request.Capture)); // sayaç Pump'ta kuyruktan çıkarılınca düşer
+            if (start)
             {
                 Pump(); // indirme önce başlar; pencereyi Pump öne getirir
                 if (_pending.Count > 0)
@@ -343,6 +350,13 @@ public partial class App : Application
                 Interlocked.Decrement(ref _outstanding);
                 if (request.Urls.Count == 0)
                 {
+                    continue;
+                }
+
+                if (request.Capture is { Refresh: true } capture)
+                {
+                    BringToFront();
+                    _viewModel.OpenRefreshDialog(request.Urls[0], capture);
                     continue;
                 }
 

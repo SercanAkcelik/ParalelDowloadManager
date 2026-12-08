@@ -9,6 +9,32 @@ var MAX_COOKIE_LENGTH = 32 * 1024;
 var MAX_REFERER_LENGTH = 8 * 1024;
 var MAX_URL_LENGTH = 8 * 1024;
 var MAX_FILENAME_LENGTH = 255;
+var refreshStateQueue = Promise.resolve();
+
+// Tek kullanımlık modu okuma ve tüketme aynı servis çalışanında sıraya alınır.
+function withRefreshState(action) {
+  var result = refreshStateQueue.then(async function () {
+    var stored = await chrome.storage.session.get("refreshUntil");
+    return action(stored.refreshUntil > Date.now() ? stored.refreshUntil : 0);
+  });
+  refreshStateQueue = result.catch(function () {});
+  return result;
+}
+
+chrome.runtime.onMessage.addListener(function (message, sender, respond) {
+  if (sender.url !== chrome.runtime.getURL("popup.html")
+      || (message?.kind !== "refreshStatus" && message?.kind !== "setRefresh")) {
+    return;
+  }
+  withRefreshState(async function (until) {
+    if (message.kind === "setRefresh") {
+      until = message.enabled === true ? Date.now() + REFRESH_WINDOW_MS : 0;
+      await chrome.storage.session.set({ refreshUntil: until });
+    }
+    return until;
+  }).then(function (until) { respond({ until: until }); }, function () { respond({ error: true }); });
+  return true;
+});
 
 function isHttpUrl(text) {
   if (typeof text !== "string" || text.length === 0 || text.length > MAX_URL_LENGTH) {
@@ -128,8 +154,13 @@ function isValidFileName(name) {
     && !/[\x00-\x1F\x7F-\x9F:<>|?*"\/\\]/.test(t);
 }
 
-async function sendDownload(url, referer, fileName, settings) {
+async function sendDownload(url, referer, fileName, settings, refresh, size) {
   var msg = { v: 1, url: url, start: !!settings.autoStart };
+  if (refresh) {
+    msg.refresh = true;
+    msg.start = false;
+  }
+  if (Number.isSafeInteger(size) && size > 0) { msg.size = size; }
   var creds = await buildCredentials(settings, url, referer);
   if (creds.cookie) { msg.cookie = creds.cookie; }
   if (creds.referer) { msg.referer = creds.referer; }
@@ -162,8 +193,13 @@ chrome.contextMenus.onClicked.addListener(async function (info) {
     return;
   }
   try {
+    var refresh = await withRefreshState(async function (until) {
+      if (!until) { return false; }
+      await chrome.storage.session.remove("refreshUntil");
+      return true;
+    });
     var settings = await loadSettings();
-    var result = await sendDownload(url, info.frameUrl || info.pageUrl, null, settings);
+    var result = await sendDownload(url, info.frameUrl || info.pageUrl, null, settings, refresh);
     if (result.ok) {
       clearError();
     } else {
@@ -190,6 +226,10 @@ function urlPathExtension(url) {
   }
 }
 
+function downloadSize(item) {
+  return item.totalBytes > 0 ? item.totalBytes : item.fileSize;
+}
+
 function shouldCapture(item, settings) {
   var exts = parseExtensions(settings.extensions);
   if (exts.length === 0) {
@@ -199,7 +239,7 @@ function shouldCapture(item, settings) {
   if (!candidates.some(function (e) { return e !== "" && exts.indexOf(e) >= 0; })) {
     return false;
   }
-  var size = item.totalBytes > 0 ? item.totalBytes : (item.fileSize > 0 ? item.fileSize : 0);
+  var size = downloadSize(item);
   var minBytes = Math.max(0, Number(settings.minSizeMb) || 0) * 1024 * 1024;
   if (size > 0 && size < minBytes) {
     return false;
@@ -212,23 +252,41 @@ chrome.downloads.onCreated.addListener(async function (item) {
     if (item.byExtensionId || item.state !== "in_progress" || !isHttpUrl(item.url)) {
       return;
     }
-    var settings = await loadSettings();
-    if (!settings.autoCapture || !shouldCapture(item, settings)) {
+    var capture = await withRefreshState(async function (until) {
+      var settings = await loadSettings();
+      if (!until && (!settings.autoCapture || !shouldCapture(item, settings))) {
+        return null;
+      }
+      try {
+        await chrome.downloads.pause(item.id);
+      } catch (e) {
+        return null; // duraklatılamadı: modu sonraki indirme için sakla
+      }
+      if (until) {
+        try {
+          await chrome.storage.session.remove("refreshUntil");
+        } catch (e) {
+          await chrome.downloads.resume(item.id);
+          throw e;
+        }
+      }
+      return { refresh: !!until, settings: settings };
+    });
+    if (!capture) {
       return;
-    }
-    var paused = false;
-    try {
-      await chrome.downloads.pause(item.id);
-      paused = true;
-    } catch (e) {
-      paused = false;
-    }
-    if (!paused) {
-      return; // duraklatılamadı: tarayıcı indirmesine dokunma
     }
     var result = { ok: false, error: "BoltFetch'e gönderilemedi." };
     try {
-      result = await sendDownload(item.url, item.referrer, baseName(item.filename), settings);
+      var current = item;
+      try {
+        var matches = await chrome.downloads.search({ id: item.id });
+        current = matches[0] || item;
+      } catch (e) {
+        // İlk indirme kaydındaki bilgileri kullan.
+      }
+      var size = downloadSize(current);
+      result = await sendDownload(item.url, item.referrer, baseName(current.filename || item.filename), capture.settings,
+        capture.refresh, size > 0 ? size : downloadSize(item));
     } catch (e) {
       // result varsayılan hata
     }

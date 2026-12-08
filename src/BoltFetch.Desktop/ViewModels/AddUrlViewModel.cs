@@ -1,6 +1,7 @@
 using System.IO;
 using BoltFetch.Desktop.Services;
 using BoltFetch.Engine;
+using BoltFetch.Ipc;
 using BoltFetch.Models;
 using BoltFetch.Queue;
 using BoltFetch.Security;
@@ -361,5 +362,236 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     {
         CancelProbe(); // sahibi görev dispose eder
         _probeCts = null;
+    }
+}
+
+// Adres düzenleme ViewModel'leri, WPF gerektirmeden aynı test kaynak bağlantısı üzerinden sınanır.
+public sealed partial class ChangeUrlViewModel(
+    DownloadItem item,
+    string fileName,
+    Func<Uri, ChangeUrlMode, ChangeUrlCredentials?, CancellationToken, Task<ChangeUrlResult>> changeUrl,
+    TimeProvider? timeProvider = null) : ObservableObject
+{
+    private static readonly TimeSpan CaptureTimeout = TimeSpan.FromMinutes(2);
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private CancellationTokenSource? _captureWait;
+    private long _captureStarted;
+    private CancellationTokenSource? _operation;
+    private string? _capturedUrl;
+    private ChangeUrlCredentials? _credentials;
+
+    public Guid ItemId => item.Id;
+    public string FileName => fileName;
+    public string CurrentUrl => item.Url.AbsoluteUri;
+
+    [ObservableProperty]
+    private string _newUrl = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEdit))]
+    [NotifyCanExecuteChangedFor(nameof(CheckCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ForceResumeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RestartDownloadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(WaitForCaptureCommand))]
+    private bool _isBusy;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEdit))]
+    [NotifyCanExecuteChangedFor(nameof(CheckCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ForceResumeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RestartDownloadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(WaitForCaptureCommand))]
+    private bool _isApplied;
+
+    public bool CanEdit => !IsBusy && !IsApplied;
+
+    [ObservableProperty]
+    private bool _resumeImmediately = true;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ForceResumeCommand))]
+    private bool _canForceResume;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RestartDownloadCommand))]
+    private bool _canRestart;
+
+    [ObservableProperty]
+    private string? _message;
+
+    [ObservableProperty]
+    private string? _captureMessage;
+
+    partial void OnNewUrlChanged(string value)
+    {
+        _capturedUrl = null;
+        _credentials = null;
+        if (_captureWait is null)
+        {
+            CaptureMessage = null;
+        }
+        ClearResult();
+    }
+
+    public static bool CanChange(DownloadItem item) => item.State is DownloadState.Paused or DownloadState.Failed;
+
+    public static bool MatchesCapture(string fileName, long? existingSize, Uri url, CaptureOptions? capture, bool requireName)
+    {
+        var segment = url.Segments[^1].Trim('/');
+        var candidate = capture?.FileName ?? Uri.UnescapeDataString(segment);
+        var sameName = string.Equals(fileName, candidate, StringComparison.OrdinalIgnoreCase);
+        var size = capture?.TotalBytes;
+        var sameSize = size is > 0 && size == existingSize;
+        return requireName ? sameName && (size is null || sameSize) : sameName || sameSize;
+    }
+
+    public void SetCapture(Uri url, CaptureOptions? capture)
+    {
+        NewUrl = url.AbsoluteUri;
+        ClearResult();
+        _capturedUrl = NewUrl;
+        _credentials = capture is { Cookie: not null } or { Referer: not null }
+            ? new ChangeUrlCredentials(capture.Cookie, capture.Referer, Source: url)
+            : null;
+        CaptureMessage = capture?.TotalBytes is > 0 and var size && item.TotalBytes is > 0 and var current && size != current
+            ? $"Tarayıcının bildirdiği boyut farklı. Mevcut dosya {Formatting.Bytes(current)}, yakalanan dosya {Formatting.Bytes(size)}."
+            : "Adres tarayıcıdan alındı. Uygulamak için adresi kontrol edin.";
+    }
+
+    public bool TryAcceptCapture(Uri url, CaptureOptions? capture)
+    {
+        if (_captureWait is null || !CanEdit || _time.GetElapsedTime(_captureStarted) >= CaptureTimeout
+            || (capture?.Refresh != true && !MatchesCapture(FileName, item.TotalBytes, url, capture, requireName: false)))
+        {
+            return false;
+        }
+
+        StopCapture();
+        SetCapture(url, capture);
+        return true;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanEdit))]
+    private async Task WaitForCaptureAsync()
+    {
+        using var wait = new CancellationTokenSource();
+        _captureWait = wait;
+        _captureStarted = _time.GetTimestamp();
+        CaptureMessage = "Tarayıcıdan bağlantıyı gönderin. Yakalama 2 dakika açık kalır.";
+        try
+        {
+            await Task.Delay(CaptureTimeout, _time, wait.Token);
+            if (ReferenceEquals(_captureWait, wait))
+            {
+                _captureWait = null;
+                CaptureMessage = "Tarayıcıdan yakalama süresi doldu.";
+            }
+        }
+        catch (OperationCanceledException) when (wait.IsCancellationRequested)
+        {
+        }
+    }
+
+    public void StopCapture()
+    {
+        var wait = _captureWait;
+        _captureWait = null;
+        wait?.Cancel();
+    }
+
+    public void CancelOperation() => _operation?.Cancel();
+
+    [RelayCommand(CanExecute = nameof(CanEdit))]
+    private Task CheckAsync() => ApplyAsync(ChangeUrlMode.ResumeIfCompatible);
+
+    private bool CanApplyIgnoringValidators() => CanEdit && CanForceResume;
+    private bool CanApplyRestart() => CanEdit && CanRestart;
+
+    [RelayCommand(CanExecute = nameof(CanApplyIgnoringValidators))]
+    private Task ForceResumeAsync() => ApplyAsync(ChangeUrlMode.ResumeIgnoringValidators);
+
+    [RelayCommand(CanExecute = nameof(CanApplyRestart))]
+    private Task RestartDownloadAsync() => ApplyAsync(ChangeUrlMode.Restart);
+
+    private async Task ApplyAsync(ChangeUrlMode mode)
+    {
+        if (!CanEdit)
+        {
+            return;
+        }
+
+        if (_captureWait is not null)
+        {
+            StopCapture();
+            CaptureMessage = null;
+        }
+
+        ClearResult();
+        if (!UrlValidator.TryValidate(NewUrl.Trim(), out var url, out var error))
+        {
+            Message = error;
+            return;
+        }
+
+        var credentials = string.Equals(NewUrl, _capturedUrl, StringComparison.Ordinal) ? _credentials : null;
+        using var operation = new CancellationTokenSource();
+        _operation = operation;
+        IsBusy = true;
+        try
+        {
+            var result = await Task.Run(() => changeUrl(url, mode, credentials, operation.Token), operation.Token);
+            ShowResult(result);
+        }
+        catch (OperationCanceledException) when (operation.IsCancellationRequested)
+        {
+            Message = "Adres kontrolü iptal edildi.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Message = "Adres değiştirilemedi. Öğenin durumunu ve hedef klasöre erişimi kontrol edin.";
+        }
+        finally
+        {
+            _operation = null;
+            IsBusy = false;
+        }
+    }
+
+    private void ClearResult()
+    {
+        CanForceResume = false;
+        CanRestart = false;
+        Message = null;
+    }
+
+    private void ShowResult(ChangeUrlResult result)
+    {
+        var previous = Formatting.Bytes(result.ExistingTotalBytes);
+        var next = Formatting.Bytes(result.Preview?.TotalBytes);
+        var progress = Formatting.Bytes(result.ExistingPersistedBytes);
+        var sizes = $"Mevcut boyut {previous}, yeni boyut {next}.";
+        var restart = result.ExistingPersistedBytes.HasValue
+            ? $" Baştan indirirseniz {progress} ilerleme silinir."
+            : " Baştan indirirseniz mevcut ilerleme silinir.";
+
+        CanForceResume = result.Status == ChangeUrlStatus.ValidatorMismatch;
+        CanRestart = CanForceResume || result.Status is ChangeUrlStatus.SizeMismatch or ChangeUrlStatus.NotResumable;
+        IsApplied = result.Status is ChangeUrlStatus.Applied or ChangeUrlStatus.AppliedRestart;
+        Message = result.Status switch
+        {
+            ChangeUrlStatus.Applied when result.ExistingTotalBytes.HasValue => $"Adres değiştirildi. {progress} / {previous} korunuyor.",
+            ChangeUrlStatus.Applied => "Adres değiştirildi. Korunacak indirme ilerlemesi yok.",
+            ChangeUrlStatus.AppliedRestart => $"Adres değiştirildi. {progress} ilerleme silindi ve indirme baştan başlayacak.",
+            ChangeUrlStatus.ValidatorMismatch => "Boyut aynı ama sunucu dosyanın aynı olduğunu doğrulayamıyor. Dosya farklıysa devam etmek bozuk bir dosya oluşturur." + restart,
+            ChangeUrlStatus.SizeMismatch => $"Yeni adresteki dosyanın boyutu farklı. {sizes}" + restart,
+            ChangeUrlStatus.NotResumable => $"Yeni adres kaldığı yerden devam etmeyi desteklemiyor. {sizes}" + restart,
+            ChangeUrlStatus.InvalidUrl => result.Message ?? "Yeni adres geçersiz.",
+            ChangeUrlStatus.SameUrl => "Yeni adres mevcut adresle aynı.",
+            ChangeUrlStatus.Conflict => "Aynı klasörde bu adresle başka bir indirme var.",
+            ChangeUrlStatus.ProbeFailed => result.Message ?? "Yeni adres kontrol edilemedi.",
+            ChangeUrlStatus.InvalidState => result.Message ?? "Yalnız duraklatılmış veya başarısız bir öğenin adresi değiştirilebilir.",
+            ChangeUrlStatus.NotFound => "İndirme artık listede yok.",
+            _ => "Adres değiştirilemedi.",
+        };
     }
 }

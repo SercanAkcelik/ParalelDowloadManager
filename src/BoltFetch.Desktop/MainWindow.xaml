@@ -166,6 +166,8 @@
                                 <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding ResultHashText, Mode=OneWay}" />
                             </Grid>
 
+                            <Button Content="Adresi değiştir…" HorizontalAlignment="Left" Padding="8,3" Margin="0,6,0,0"
+                                    Command="{Binding DataContext.ChangeUrlCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -190,6 +192,7 @@
                     <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                         <MenuItem Header="Başlat" Command="{Binding StartCommand}" />
                         <MenuItem Header="Duraklat" Command="{Binding PauseCommand}" />
+                        <MenuItem Header="Adresi değiştir…" Command="{Binding ChangeUrlCommand}" />
                         <Separator />
                         <MenuItem Header="Dosyayı aç" Command="{Binding OpenFileCommand}" />
                         <MenuItem Header="Klasörde göster" Command="{Binding ShowInFolderCommand}" />
