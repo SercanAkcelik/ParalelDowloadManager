@@ -1,4 +1,5 @@
 using System.Net.Http;
+using BoltFetch.Media.Hls;
 
 namespace BoltFetch.Cli;
 
@@ -47,6 +48,8 @@ internal static class ExitCodes
     public static int FromException(Exception ex) => ex switch
     {
         BoltFetchException b => FromErrorCode(b.Code),
+        HlsException { Code: HlsErrorCode.NoMatchingVariant } => Usage,
+        HlsException => Network,
         OperationCanceledException => Cancelled,
         HttpRequestException => Network,
         TimeoutException => Network,
@@ -78,6 +81,7 @@ internal static class ExitCodes
 
         return ex switch
         {
+            HlsException hls => (hls.Message, null),
             OperationCanceledException => ("İşlem iptal edildi.", null),
             HttpRequestException h => ($"Ağ hatası: {h.Message}", null),
             UnauthorizedAccessException u => ($"Erişim reddedildi: {u.Message}", null),
