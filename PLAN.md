@@ -374,10 +374,12 @@ Not: süresi dolan imzalı URL'nin **otomatik** yenilenmesi zaten var (G2, `UrlR
 - **Kabul:** kayıt testleri, `about:debugging` ile geçici yüklemede tık → indirme. **Kullanıcı işi:** kalıcı kurulum için AMO imzası kullanıcının hesabıyla yapılır.
 
 ### Faz 21 — Video/akış yakalama (DRM'siz HLS/DASH)
-- **Kapsam dışı:** DRM'li içerik (Widevine/PlayReady — Netflix vb.) ve siteye özel çıkarıcılar (YouTube vb.).
+- **Kapsam dışı:** DRM'li içerik (Widevine/PlayReady — Netflix, YouTube'daki kiralık/satın alınan filmler vb.).
+- **YouTube (kullanıcı kararı 2026-12-08: olsun):** kendi çıkarıcımızı yazmıyoruz (YouTube imza/oynatıcı değişikliklerini sürekli takip etmek gerekir); **yt-dlp** isteğe bağlı dış bileşen olarak kullanılır — ilk kullanımda kullanıcı izniyle indirilir/güncellenir, BoltFetch yalnız format listesi + seçim + ilerleme arayüzü sağlar (21d). Not: YouTube kullanım şartları indirmeyi kısıtlar; kullanım sorumluluğu kullanıcıda.
 - **Tasarım kararı (başlamadan):** medya URL'lerini görmek için `webRequest` + geniş site izni gerekir; bugünkü site başına izin modelini değiştirir.
 - **21a** uzantıda `.m3u8`/`.mpd` algılama + popup'ta "videoyu indir" listesi (Codex). **21b** Core HLS indirici: playlist çözümleme, varyant seçimi, segmentlerin paralel indirilmesi, standart AES-128 çözme, birleştirme, devam (Codex yazar, Opus + Sonnet inceler). **21c** DASH + ayrı ses/görüntü birleştirme — ffmpeg gerekir; **indirmek kullanıcı iznine bağlı** (Codex).
-- **Kabul:** yerel test sunucusunda HLS (düz + AES-128) ve DASH örnekleri bayt/oynatma doğru; yarıda kesip devam.
+- **21d** YouTube: uzantıda YouTube sayfasında "videoyu indir" düğmesi → masaüstü yt-dlp ile format listesini alır, seçilen kalite indirilir (ses+görüntü birleştirme ffmpeg ile, 21c'deki izinle). yt-dlp yoksa/eskiyse kullanıcıya sorup indirir/günceller (Codex).
+- **Kabul:** yerel test sunucusunda HLS (düz + AES-128) ve DASH örnekleri bayt/oynatma doğru; yarıda kesip devam. 21d: sahte yt-dlp ile süreç/ilerleme/hata testleri; gerçek YouTube elle kontrol listesinde.
 
 ### İsteğe bağlı (faz değil)
 - FTP desteği · site taraması (sayfadaki tüm dosyalar) · indirme sonrası virüs taraması (Defender) · kurulum boyutu (~155 MB; R2R + sıkıştırmasız).
