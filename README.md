@@ -231,6 +231,7 @@ PATH'te bulunmayan araç tabloda "bulunamadı" olarak görünür. Hız MiB/s (1 
 | 6 | Hash uyuşmazlığı | `HashMismatch` |
 | 7 | Resume mümkün değil / güvenli değil | `ResumeNotSafe`, `NothingToResume`, `CorruptJournal` |
 | 8 | Hedef meşgul | `DownloadInProgress` (aynı hedefte başka süreç) |
+| 9 | Harici araç bulunamadı | yt-dlp bulunamadı |
 | 130 | İptal (Ctrl+C) | |
 
 Hata mesajları tek satır Türkçe özet (+ gerekirse "İpucu") şeklindedir; yığın izi yalnızca `--verbose` ile yazılır.
