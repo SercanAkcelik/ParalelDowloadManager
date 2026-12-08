@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using BoltFetch.Models;
@@ -64,7 +65,10 @@ public sealed class SettingsStore
 
             try
             {
-                var file = JsonSerializer.Deserialize(bytes, SettingsJsonContext.Default.SettingsFile);
+                ReadOnlySpan<byte> json = bytes;
+                var bom = Encoding.UTF8.Preamble;
+                var file = JsonSerializer.Deserialize(
+                    json.StartsWith(bom) ? json[bom.Length..] : json, SettingsJsonContext.Default.SettingsFile);
                 if (file is { FormatVersion: 1 or SettingsFile.CurrentFormatVersion })
                 {
                     if (file is { FormatVersion: 1, DefaultConnections: 4 })

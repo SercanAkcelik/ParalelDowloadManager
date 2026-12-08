@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using BoltFetch.Media;
 using BoltFetch.Media.YtDlp;
@@ -204,7 +205,10 @@ public sealed partial class DownloadManager
         List<Entry>? loaded = null;
         try
         {
-            var file = JsonSerializer.Deserialize(bytes, QueueJsonContext.Default.QueueFile);
+            ReadOnlySpan<byte> json = bytes;
+            var bom = Encoding.UTF8.Preamble;
+            var file = JsonSerializer.Deserialize(
+                json.StartsWith(bom) ? json[bom.Length..] : json, QueueJsonContext.Default.QueueFile);
             if (file is { FormatVersion: QueueFile.CurrentFormatVersion, Items: not null })
             {
                 loaded = [];

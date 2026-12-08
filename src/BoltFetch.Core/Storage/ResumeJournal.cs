@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using BoltFetch.Engine;
 using BoltFetch.Models;
@@ -138,7 +139,10 @@ public sealed class ResumeJournal : IDownloadStateSink, IDisposable
 
         try
         {
-            var meta = JsonSerializer.Deserialize(bytes, BoltFetchJsonContext.Default.DownloadMetadata);
+            ReadOnlySpan<byte> json = bytes;
+            var bom = Encoding.UTF8.Preamble;
+            var meta = JsonSerializer.Deserialize(
+                json.StartsWith(bom) ? json[bom.Length..] : json, BoltFetchJsonContext.Default.DownloadMetadata);
             return meta is not null && IsConsistent(meta) ? (JournalLoadStatus.Ok, meta) : (JournalLoadStatus.Corrupt, null);
         }
         catch (JsonException)
