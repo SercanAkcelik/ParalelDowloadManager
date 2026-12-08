@@ -351,6 +351,38 @@ Sıra trace + Codex + danışman görüşüyle uzlaştırıldı. Her adım eşle
 ### 17e — Tam matris yeniden ölçüm + RAPOR güncellemesi — ✅
 - `results/final17e-20261208-015815` (5 istemci, default, 1+5), RAPOR.md "Ek: Faz 17 sonrası". IDM her senaryoda geride. CLI 7 senaryoda birinci; slow1of3 0,22, max2 0,24, drop2m 0,17 ile MDM yakalandı. Hâlâ geride: max5reject (CLI 0,28 / masaüstü 0,37 vs MDM uyg. 0,19), tiny (0,09 vs 0,06), masaüstü kısa senaryolarda CLI'dan ~0,1 sn geride (`--add` devri). 17c fazla aktarım 1,00–1,03 (≤ 1,25 ✓). Temizlik: yalnız IDM'in kendi sayaç/liste dosyaları farklı (Faz 15 ekiyle aynı desen). Push yapılmadı.
 
+## Faz 18–21 — Özellik açıkları (IDM'ye göre) — planlandı (2026-12-08)
+
+**Kapsam ve son:** Planlı iş Faz 21'de biter. Aşağıdaki "İsteğe bağlı" maddeler faz değildir; kullanıcı isterse ayrıca açılır.
+
+**İş bölümü (kullanıcı 2026-12-08: "yazılım tarafında Codex'e daha fazla rol"):** Varsayılan yazar **Codex**; brief `docs/briefs/<adım>.md`, Codex commit atmaz, Opus `git diff` inceler + commit atar. **Sonnet** yalnız motor/kuyruk durum makinesine ya da WPF görünüm modeline iç içe dokunan adımlarda yazar; o zaman Codex inceler. Codex yazdığında Opus inceler (gerekirse Sonnet ikinci göz). İki işçi aynı dosyaya aynı anda dokunmaz. Codex arka planda `< /dev/null` ile ya da görünür terminal sekmesinde çalışır.
+
+Genel kabul (her adım): `dotnet build -warnaserror` temiz, tüm testler yeşil, Core'da trim/AOT uyarısı yok, gerileme bench'i (perconn2m, tiny, slow1of3, max2) tolerans içinde.
+
+### Faz 18 — Linki değiştir + kimlik bilgisi ekranı
+Not: süresi dolan imzalı URL'nin **otomatik** yenilenmesi zaten var (G2, `UrlRefresher`, `signed` senaryosu geçiyor). Eksik olan **elle** link değiştirme ve masaüstünde kimlik bilgisi girişi (Faz 10 "Sonraya" notları). Gizli veriler zaten `ProtectedSecrets` (DPAPI) ile saklanıyor.
+- **18a — Öğenin linkini değiştir** (Core: Sonnet — kuyruk + journal URL eşleşmesi; WPF diyalog + uzantıdan "yeni link yakala": Codex). Paused/Failed öğede "Adresi değiştir": yeni URL probe edilir; boyut aynı ve (varsa) ETag/Last-Modified uyumluysa journal URL'si güncellenir ve kaldığı yerden devam; uyumsuzsa açık uyarı + "baştan indir" seçeneği. Uzantıda "bu indirmeyi güncelle" modu: sonraki yakalanan aynı adlı/boyutlu indirme seçili öğeye bağlanır. **Kabul:** devam testi (aynı dosya, farklı URL → kalan baytlardan devam, hash eşit), boyut/ETag uyumsuzluğu testi, journal'da eski URL kalmaz.
+- **18b — Kimlik bilgisi ve başlık girişi** (Codex). Ekle penceresi + öğe düzenlemede kullanıcı adı/parola (Basic), Cookie ve ek başlık alanları; `ReenterCredentials` hatasına düğme. Saklama mevcut `ProtectedSecrets` yolundan. **Kabul:** queue.json'da düz metin yok (test), 401 → diyalog → devam testi, yönlendirmede başlık kuralları değişmez.
+
+### Faz 19 — Zamanlayıcı ve bitince eylem (Codex; Desktop tarafı gerekirse Sonnet)
+- Kuyruk için başlama/durma saati + gün seçimi; "kuyruk bitince": hiçbir şey / uygulamadan çık / uyku / bilgisayarı kapat. İndirme sürerken uyku engelleme (`SetThreadExecutionState`; şu an yok).
+- Güç eylemleri `IPowerActions` arkasında; testlerde sahte uygulama. **Gerçek kapatma/uyku testlerde ve geliştirmede asla tetiklenmez**; gerçek eylem öncesi iptal edilebilir 60 sn geri sayım penceresi.
+- **Kabul:** saat/gün hesap testleri (gece yarısı geçişi, yaz saati), sahte güç eylemiyle uçtan uca test, geri sayım iptali testi.
+
+### Faz 20 — Firefox uzantısı (Codex)
+- Mevcut MV3 uzantısının Firefox uyarlaması (`browser_specific_settings.gecko`; arka plan biçimi — service worker mı `background.scripts` mi — Firefox belgesinden doğrulanacak). `BrowserRegistration`'a `Software\Mozilla\NativeMessagingHosts\...` + `allowed_extensions` manifesti.
+- **Kabul:** kayıt testleri, `about:debugging` ile geçici yüklemede tık → indirme. **Kullanıcı işi:** kalıcı kurulum için AMO imzası kullanıcının hesabıyla yapılır.
+
+### Faz 21 — Video/akış yakalama (DRM'siz HLS/DASH)
+- **Kapsam dışı:** DRM'li içerik (Widevine/PlayReady — Netflix vb.) ve siteye özel çıkarıcılar (YouTube vb.).
+- **Tasarım kararı (başlamadan):** medya URL'lerini görmek için `webRequest` + geniş site izni gerekir; bugünkü site başına izin modelini değiştirir.
+- **21a** uzantıda `.m3u8`/`.mpd` algılama + popup'ta "videoyu indir" listesi (Codex). **21b** Core HLS indirici: playlist çözümleme, varyant seçimi, segmentlerin paralel indirilmesi, standart AES-128 çözme, birleştirme, devam (Codex yazar, Opus + Sonnet inceler). **21c** DASH + ayrı ses/görüntü birleştirme — ffmpeg gerekir; **indirmek kullanıcı iznine bağlı** (Codex).
+- **Kabul:** yerel test sunucusunda HLS (düz + AES-128) ve DASH örnekleri bayt/oynatma doğru; yarıda kesip devam.
+
+### İsteğe bağlı (faz değil)
+- FTP desteği · site taraması (sayfadaki tüm dosyalar) · indirme sonrası virüs taraması (Defender) · kurulum boyutu (~155 MB; R2R + sıkıştırmasız).
+- Kalan teknik notlar: 17d3 adayı (motoru pencere oluşturulmadan başlat, ~285 ms soğuk açılış), 17b sayaç taşıma için deterministik test, yük altı dalgalanan iki test (`TraceTests…observed_capacity(5)`, 17a `Immediate_rate_limits_…`), 11b "Sonraya" listesi.
+
 ## Açık konular / notlar
 - Spectre.Console'un trim/AOT uyarıları Faz 6'da kontrol edilecek; sorun çıkarsa yalnız CLI projesinde bastırma veya sade renderer'a düşüş.
 - Yayımlamadan önce "BoltFetch" adının GitHub/NuGet uygunluğu kontrol edilecek.
