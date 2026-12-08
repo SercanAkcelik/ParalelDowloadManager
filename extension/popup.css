@@ -9,3 +9,11 @@ input[type="number"] { width: 100px; }
 .hint.warn { color: #8a4b00; }
 .error { background: #fdecea; color: #8c1d18; border: 1px solid #f5c2be; padding: 6px 8px; margin-bottom: 8px; }
 .status { margin: 12px 0 0; color: #5f5f5f; font-size: 12px; border-top: 1px solid #ddd; padding-top: 8px; }
+.media { border-bottom: 1px solid #ddd; padding-bottom: 9px; }
+.media h2 { font-size: 14px; margin: 0; }
+.media .row { margin-top: 5px; }
+.media-list { list-style: none; padding: 0; margin: 0; max-height: 210px; overflow: auto; }
+.media-list li { border-top: 1px solid #ddd; margin-top: 6px; padding: 5px 2px 2px; }
+.media-title, .media-url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-url { color: #5f5f5f; font-size: 12px; }
+.media-download { font: inherit; margin-top: 3px; }

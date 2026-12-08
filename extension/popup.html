@@ -9,6 +9,17 @@
   <h1>BoltFetch</h1>
   <div id="error" class="error" hidden></div>
 
+  <section class="media" aria-labelledby="mediaHeading">
+    <h2 id="mediaHeading">Bu sayfadaki videolar</h2>
+    <label class="row">
+      <input type="checkbox" id="detectMedia" disabled aria-describedby="mediaHint">
+      <span>Sayfadaki videoları algıla</span>
+    </label>
+    <p class="hint" id="mediaHint" aria-live="polite"></p>
+    <ul id="mediaList" class="media-list"></ul>
+    <p id="mediaStatus" class="hint" role="status" hidden></p>
+  </section>
+
   <label class="row">
     <input type="checkbox" id="refreshNext" disabled>
     <span>Sonraki indirmeyi BoltFetch'teki öğeyi güncellemek için gönder</span>
@@ -42,7 +53,7 @@
     <input type="checkbox" id="sendCookies">
     <span>Cookie'leri aktar</span>
   </label>
-  <p class="hint warn">Varsayılan kapalıdır. Açılırsa yalnız indirilen adresin cookie'leri ve Referer BoltFetch'e gönderilir; tarayıcı tüm sitelere erişim izni ister. Cookie'ler oturum bilgisi içerebilir.</p>
+  <p class="hint warn">Varsayılan kapalıdır. Açılırsa tarayıcı tüm sitelere erişim izni ister. BoltFetch'e indirilen adresin cookie'leri ve Referer gönderilir. Video indirmelerinde sayfa adresi her zaman Referer olarak gönderilir. Cookie'ler oturum bilgisi içerebilir.</p>
 
   <p class="status" id="status">BoltFetch bağlantısı ilk indirme isteğinde denenir.</p>
 

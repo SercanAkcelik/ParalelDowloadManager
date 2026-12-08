@@ -135,6 +135,13 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
 - [ ] Açılır pencerede **Cookie'leri aktar** seçeneğine tıklayın. Firefox'un site erişimi istemi gelmeli. İzin verilirse seçenek açık kalmalı, istem reddedilirse seçenek kapanmalı. Seçeneği kapattığınızda verilen izin geri alınmalı.
 - [ ] **Kalıcı kurulum (kullanıcı işi).** Firefox paketini kendi AMO hesabınızla `web-ext sign --channel=unlisted` veya AMO'nun **kendi dağıtımın (unlisted)** akışı üzerinden imzalayın.
 
+## Faz 21a — Uzantıda video algılama
+
+- [ ] Chrome/Edge'de güncel uzantıyı yükleyin veya Firefox'ta Faz 20'deki paketleme adımlarını izleyin. **Bu sayfadaki videolar** bölümünde algılama kapalı görünmeli. **Sayfadaki videoları algıla** seçeneğini açıp erişim istemini reddedin. Liste boş kalmalı. Tekrar açıp erişim verin.
+- [ ] Seçtiğiniz DRM'siz HLS test akışını bir oynatıcı sayfasında başlatın. Örneğin [hls.js demo oynatıcısı](https://hlsjs.video-dev.org/demo/) hazır akışlar sunar. İzni oynatma sırasında verdiyseniz sayfayı yenileyin. Açılır pencerede HLS etiketi, kısaltılmış adres ve sayfa başlığı görünmeli. Ana liste varyantların üstünde yer almalı ve rozet liste sayısını göstermeli. `.ts` ve `.m4s` parçaları ayrı satır olarak görünmemeli.
+- [ ] HLS ana listesinin yanındaki **BoltFetch ile indir** düğmesine basın. Masaüstünde HLS öğesi açılmalı veya **Sormadan başlat** ayarına göre doğrudan başlamalı. Önerilen ad sayfa başlığından türemeli. Bir DASH test akışında DASH etiketi ve “DASH desteği sonraki sürümde” notu görünmeli, indirme düğmesi pasif olmalı.
+- [ ] İkinci bir sekmeye geçin, ilk sekmeye dönün ve başka bir adrese gidin. İlk listenin ve sayının yalnız ilk sayfa için göründüğünü doğrulayın. Algılamayı kapatınca liste ve sayı silinmeli, tarayıcı site iznini geri almalı. Cookie aktarımı açıksa o da kapanmalı.
+
 ## Bilinen gözlemler
 
 - `--add` ve `--start` olmadan çalıştırıldığında URL ekle diyalogu açılır.

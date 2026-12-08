@@ -8,9 +8,10 @@ $destination = Join-Path $publish 'extension-firefox'
 $archive = Join-Path $publish 'boltfetch-firefox.zip'
 $firefoxManifest = Join-Path $source 'manifest.firefox.json'
 
-# Firefox loads a classic event page script. Prepend the shared settings so
+# Firefox loads a classic event page script. Prepend the shared scripts so
 # listeners can register synchronously when the event page starts.
 $settings = [IO.File]::ReadAllText((Join-Path $source 'settings.js'))
+$media = [IO.File]::ReadAllText((Join-Path $source 'media.js'))
 $background = [IO.File]::ReadAllText((Join-Path $source 'background.js'))
 if (-not (Test-Path -LiteralPath $firefoxManifest -PathType Leaf)) {
     throw "Firefox manifest not found: $firefoxManifest"
@@ -36,7 +37,7 @@ Get-ChildItem -LiteralPath $source -Force | Where-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $destination -Recurse -Force
 }
 Copy-Item -LiteralPath $firefoxManifest -Destination (Join-Path $destination 'manifest.json')
-[IO.File]::WriteAllText((Join-Path $destination 'background.js'), $settings + "`n" + $background)
+[IO.File]::WriteAllText((Join-Path $destination 'background.js'), ($settings, $media, $background -join "`n"))
 Compress-Archive -Path (Join-Path $destination '*') -DestinationPath $archive -Force
 
 # Windows PowerShell can store backslashes in nested entry names. Firefox uses

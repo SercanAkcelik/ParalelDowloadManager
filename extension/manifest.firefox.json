@@ -9,6 +9,7 @@
     "128": "icons/icon128.png"
   },
   "permissions": ["contextMenus", "downloads", "nativeMessaging", "storage", "cookies"],
+  "optional_permissions": ["webRequest"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "scripts": ["background.js"]

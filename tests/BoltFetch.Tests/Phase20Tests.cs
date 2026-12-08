@@ -117,7 +117,7 @@ public sealed class Phase20Tests
         using var chrome = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(extension, "manifest.json")));
         using var firefox = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(extension, "manifest.firefox.json")));
         var root = firefox.RootElement;
-        foreach (var field in new[] { "manifest_version", "name", "description", "version", "icons", "permissions", "optional_host_permissions", "action" })
+        foreach (var field in new[] { "manifest_version", "name", "description", "version", "icons", "permissions", "optional_permissions", "optional_host_permissions", "action" })
         {
             Assert.True(JsonElement.DeepEquals(chrome.RootElement.GetProperty(field), root.GetProperty(field)), field);
         }

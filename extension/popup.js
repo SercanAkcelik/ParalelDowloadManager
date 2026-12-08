@@ -1,8 +1,6 @@
 // Açılır pencere ayarları. Hiçbir değer loglanmaz.
 "use strict";
 
-var ALL_SITES = { origins: ["http://*/*", "https://*/*"] };
-
 function el(id) { return document.getElementById(id); }
 
 function save(patch) {
@@ -44,8 +42,119 @@ function initRefresh() {
   sync();
 }
 
+function initMedia() {
+  var box = el("detectMedia");
+  var hint = el("mediaHint");
+  var list = el("mediaList");
+  var status = el("mediaStatus");
+  var changing = false;
+  var sending = false;
+  var revision = 0;
+
+  function setStatus(message) {
+    status.textContent = message;
+    status.hidden = !message;
+  }
+
+  function render(result) {
+    box.checked = result.enabled;
+    hint.textContent = result.enabled
+      ? (result.entries.length ? "Algılamayı kapatmak site iznini ve cookie aktarımını da kapatır."
+        : "Henüz video algılanmadı. Videoyu oynatın veya sayfayı yenileyin. Kapatırsanız site izni ve cookie aktarımı da kapanır.")
+      : "Algılama kapalı. Açmak için tüm sitelere erişim izni verin.";
+
+    list.replaceChildren();
+    for (var entry of result.entries) {
+      var row = document.createElement("li");
+      var title = document.createElement("strong");
+      title.className = "media-title";
+      var address = new URL(entry.url);
+      title.textContent = entry.kind.toUpperCase() + " · " + (result.pageTitle || address.hostname);
+      var url = document.createElement("span");
+      url.className = "media-url";
+      url.textContent = address.host + address.pathname;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "media-download";
+      button.textContent = "BoltFetch ile indir";
+      button.disabled = entry.kind === "dash" || sending;
+      row.append(title, url, button);
+      if (entry.kind === "dash") {
+        var note = document.createElement("p");
+        note.className = "hint";
+        note.textContent = "DASH desteği sonraki sürümde";
+        row.append(note);
+      } else {
+        button.addEventListener("click", send.bind(null, result.tabId, entry.url));
+      }
+      list.append(row);
+    }
+  }
+
+  async function sync() {
+    if (changing) { return; }
+    var reading = ++revision;
+    try {
+      var result = await extensionApi.runtime.sendMessage({ kind: "mediaStatus" });
+      if (!result || result.error) { throw new Error(); }
+      if (reading === revision) { render(result); }
+    } catch (e) {
+      if (reading === revision) {
+        box.checked = false;
+        list.replaceChildren();
+        hint.textContent = "Video algılama durumu okunamadı.";
+      }
+    } finally {
+      if (reading === revision) { box.disabled = false; }
+    }
+  }
+
+  async function send(tabId, url) {
+    sending = true;
+    list.querySelectorAll("button").forEach(function (button) { button.disabled = true; });
+    setStatus("BoltFetch'e gönderiliyor…");
+    try {
+      var result = await extensionApi.runtime.sendMessage({ kind: "sendMedia", tabId: tabId, url: url });
+      setStatus(result?.ok ? "BoltFetch'e gönderildi." : result?.error || "BoltFetch'e gönderilemedi.");
+    } catch (e) {
+      setStatus("BoltFetch'e gönderilemedi.");
+    } finally {
+      sending = false;
+      sync();
+    }
+  }
+
+  box.addEventListener("click", async function () {
+    changing = true;
+    box.disabled = true;
+    ++revision;
+    setStatus("");
+    try {
+      var enable = box.checked;
+      if (enable && !(await extensionApi.permissions.request(MEDIA_PERMISSIONS))) {
+        setStatus("Site erişimi izni verilmedi.");
+        return;
+      }
+      var result = await extensionApi.runtime.sendMessage({ kind: "setMedia", enabled: enable });
+      if (!result || result.error) { throw new Error(); }
+    } catch (e) {
+      setStatus("Video algılama ayarı değiştirilemedi.");
+    } finally {
+      changing = false;
+      sync();
+    }
+  });
+
+  extensionApi.storage.onChanged.addListener(function (changes, area) {
+    if ((area === "session" && Object.keys(changes).some(function (key) { return key.startsWith(MEDIA_TAB_PREFIX); }))
+        || (area === "local" && changes.detectMedia)) { sync(); }
+  });
+  sync();
+}
+
 async function init() {
   initRefresh();
+  initMedia();
   var s = await loadSettings();
   el("autoCapture").checked = s.autoCapture;
   el("extensions").value = s.extensions;
@@ -63,8 +172,7 @@ async function init() {
     el("error").textContent = stored.lastError;
     el("error").hidden = false;
   }
-  extensionApi.action.setBadgeText({ text: "" });
-  extensionApi.action.setTitle({ title: "BoltFetch" });
+  extensionApi.runtime.sendMessage({ kind: "acknowledgeError" }).catch(function () {});
 
   el("autoCapture").addEventListener("change", function () { save({ autoCapture: el("autoCapture").checked }); });
   el("autoStart").addEventListener("change", function () { save({ autoStart: el("autoStart").checked }); });
@@ -76,6 +184,11 @@ async function init() {
   });
 
   // permissions.request kullanıcı hareketinin (tıklama) içinde, ilk await'ten önce çağrılmalı.
+  extensionApi.storage.onChanged.addListener(function (changes, area) {
+    if (area === "local" && changes.sendCookies) {
+      el("sendCookies").checked = changes.sendCookies.newValue === true;
+    }
+  });
   el("sendCookies").addEventListener("click", function () {
     var box = el("sendCookies");
     if (box.checked) {
@@ -87,9 +200,7 @@ async function init() {
         return save({ sendCookies: false });
       });
     } else {
-      save({ sendCookies: false }).then(function () {
-        return extensionApi.permissions.remove(ALL_SITES);
-      }).catch(function () { /* izin zaten yok */ });
+      extensionApi.runtime.sendMessage({ kind: "disableCookies" }).catch(function () {});
     }
   });
 }

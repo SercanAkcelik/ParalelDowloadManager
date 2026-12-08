@@ -6,6 +6,9 @@ var extensionApi = globalThis.browser || globalThis.chrome;
 
 var BOLTFETCH_HOST = "com.boltfetch.host";
 var REFRESH_WINDOW_MS = 2 * 60 * 1000;
+var ALL_SITES = { origins: ["http://*/*", "https://*/*"] };
+var MEDIA_PERMISSIONS = { origins: ALL_SITES.origins, permissions: ["webRequest"] };
+var MEDIA_TAB_PREFIX = "mediaTab:";
 
 var DEFAULT_SETTINGS = {
   autoCapture: false,
