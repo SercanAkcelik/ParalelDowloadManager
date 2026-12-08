@@ -1,6 +1,7 @@
 using System.Net.Http;
 using BoltFetch.Media.Dash;
 using BoltFetch.Media.Hls;
+using BoltFetch.Media.YtDlp;
 
 namespace BoltFetch.Cli;
 
@@ -16,6 +17,7 @@ internal static class ExitCodes
     public const int HashMismatch = 6;
     public const int ResumeNotPossible = 7;
     public const int Busy = 8;
+    public const int ToolNotFound = 9;
     public const int Cancelled = 130;
 
     public static int FromErrorCode(BoltFetchErrorCode code) => code switch
@@ -32,6 +34,8 @@ internal static class ExitCodes
         BoltFetchErrorCode.MediaLiveStreamNotSupported => Usage,
         BoltFetchErrorCode.MediaEncrypted => Usage,
         BoltFetchErrorCode.MediaSeparateAudio => Usage,
+        BoltFetchErrorCode.MediaMuxerRequired => Usage,
+        BoltFetchErrorCode.MediaMuxFailed => Disk,
         BoltFetchErrorCode.MediaMalformed => Network,
         BoltFetchErrorCode.RateLimited => Network,
         BoltFetchErrorCode.AllStalled => Network,
@@ -53,13 +57,18 @@ internal static class ExitCodes
     public static int FromException(Exception ex) => ex switch
     {
         BoltFetchException b => FromErrorCode(b.Code),
-        HlsException { Code: HlsErrorCode.NoMatchingVariant } => Usage,
+        HlsException { Code: HlsErrorCode.NoMatchingVariant or HlsErrorCode.SeparateAudioRequiresMuxer } => Usage,
         HlsException => Network,
         DashException { Code: DashErrorCode.LiveNotSupported or DashErrorCode.MultiPeriodNotSupported or
             DashErrorCode.EncryptionNotSupported or DashErrorCode.NoMatchingRepresentation or DashErrorCode.MuxerRequired } => Usage,
         DashException { Code: DashErrorCode.ResumeConflict } => ResumeNotPossible,
         DashException { Code: DashErrorCode.MediaMuxFailed } => Unexpected,
         DashException => Network,
+        YtDlpException { Code: YtDlpErrorCode.ToolNotFound } => ToolNotFound,
+        YtDlpException { Code: YtDlpErrorCode.LiveNotSupported or
+            YtDlpErrorCode.SignInRequired or YtDlpErrorCode.DrmProtected } => Usage,
+        YtDlpException { Code: YtDlpErrorCode.Failed } => Unexpected,
+        YtDlpException => Network,
         OperationCanceledException => Cancelled,
         HttpRequestException => Network,
         TimeoutException => Network,
@@ -91,9 +100,13 @@ internal static class ExitCodes
 
         return ex switch
         {
+            HlsException { Code: HlsErrorCode.SeparateAudioRequiresMuxer } hls => (hls.Message, "ffmpeg.exe yolunu --ffmpeg ile verin."),
             HlsException hls => (hls.Message, null),
             DashException { Code: DashErrorCode.MuxerRequired } dash => (dash.Message, "ffmpeg.exe yolunu --ffmpeg ile verin."),
             DashException dash => (dash.Message, null),
+            YtDlpException { Code: YtDlpErrorCode.ToolNotFound } ytdlp =>
+                (ytdlp.Message, "Masaüstünden kurun ya da --ytdlp ile yol verin."),
+            YtDlpException ytdlp => (ytdlp.Message, null),
             OperationCanceledException => ("İşlem iptal edildi.", null),
             HttpRequestException h => ($"Ağ hatası: {h.Message}", null),
             UnauthorizedAccessException u => ($"Erişim reddedildi: {u.Message}", null),
