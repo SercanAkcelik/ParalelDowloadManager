@@ -1,4 +1,5 @@
 using System.Net.Http;
+using BoltFetch.Media.Dash;
 using BoltFetch.Media.Hls;
 
 namespace BoltFetch.Cli;
@@ -28,6 +29,10 @@ internal static class ExitCodes
         BoltFetchErrorCode.RangeNotHonored => Network,
         BoltFetchErrorCode.ContentEncodingNotIdentity => Network,
         BoltFetchErrorCode.RetriesExhausted => Network,
+        BoltFetchErrorCode.MediaLiveStreamNotSupported => Usage,
+        BoltFetchErrorCode.MediaEncrypted => Usage,
+        BoltFetchErrorCode.MediaSeparateAudio => Usage,
+        BoltFetchErrorCode.MediaMalformed => Network,
         BoltFetchErrorCode.RateLimited => Network,
         BoltFetchErrorCode.AllStalled => Network,
         BoltFetchErrorCode.ProbeTimeout => Network,
@@ -50,6 +55,11 @@ internal static class ExitCodes
         BoltFetchException b => FromErrorCode(b.Code),
         HlsException { Code: HlsErrorCode.NoMatchingVariant } => Usage,
         HlsException => Network,
+        DashException { Code: DashErrorCode.LiveNotSupported or DashErrorCode.MultiPeriodNotSupported or
+            DashErrorCode.EncryptionNotSupported or DashErrorCode.NoMatchingRepresentation or DashErrorCode.MuxerRequired } => Usage,
+        DashException { Code: DashErrorCode.ResumeConflict } => ResumeNotPossible,
+        DashException { Code: DashErrorCode.MediaMuxFailed } => Unexpected,
+        DashException => Network,
         OperationCanceledException => Cancelled,
         HttpRequestException => Network,
         TimeoutException => Network,
@@ -82,6 +92,8 @@ internal static class ExitCodes
         return ex switch
         {
             HlsException hls => (hls.Message, null),
+            DashException { Code: DashErrorCode.MuxerRequired } dash => (dash.Message, "ffmpeg.exe yolunu --ffmpeg ile verin."),
+            DashException dash => (dash.Message, null),
             OperationCanceledException => ("İşlem iptal edildi.", null),
             HttpRequestException h => ($"Ağ hatası: {h.Message}", null),
             UnauthorizedAccessException u => ($"Erişim reddedildi: {u.Message}", null),

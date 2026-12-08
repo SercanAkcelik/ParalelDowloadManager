@@ -63,6 +63,7 @@ internal static class Program
         root.Subcommands.Add(DownloadCommand.Create(ctx, verbose, isResume: true));
         root.Subcommands.Add(ProbeCommand.Create(ctx, verbose));
         root.Subcommands.Add(HlsCommand.Create(ctx, verbose));
+        root.Subcommands.Add(DashCommand.Create(ctx, verbose));
         root.Subcommands.Add(BenchmarkCommand.Create(ctx, verbose));
         return root;
     }
