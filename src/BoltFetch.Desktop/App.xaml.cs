@@ -36,6 +36,7 @@ public partial class App : Application
     private bool _pumping;
     private TrayIcon? _tray;
     private CompletionWindow? _completionWindow;
+    private PowerCountdownWindow? _powerCountdownWindow;
     private bool _showCompletionDialog = true;
     private ClipboardMonitor? _clipboard;
     private ContextMenu? _trayMenu;
@@ -119,10 +120,21 @@ public partial class App : Application
         var dialogs = new WpfDialogService(() => viewModel!);
         var settingsStore = new SettingsStore();
         var settings = settingsStore.Load(); // bozuk dosya yedeklenir, varsayılanlar; hata Initialize'da gösterilir
-        viewModel = new MainViewModel(new DownloadManager(), dialogs, Dispatcher, settingsStore, settings, new RegistryRunValueStore());
+        var manager = new DownloadManager();
+        var queueAutomation = new QueueAutomationViewModel(manager, settings.Settings, new DispatcherTimeProvider(Dispatcher),
+            TimeZoneInfo.Local, action => Dispatcher.BeginInvoke(DispatcherPriority.Normal, action),
+            new WindowsPowerActions(() => MainWindow?.Close(), message => Dispatcher.BeginInvoke(() => MessageBox.Show(message, "BoltFetch", MessageBoxButton.OK, MessageBoxImage.Error))), new WindowsExecutionStateGuard(Dispatcher));
+        viewModel = new MainViewModel(manager, dialogs, Dispatcher, settingsStore, settings, new RegistryRunValueStore(), queueAutomation);
         _viewModel = viewModel;
         var window = new MainWindow(viewModel);
         MainWindow = window;
+        queueAutomation.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(QueueAutomationViewModel.RemainingSeconds))
+            {
+                UpdatePowerCountdownWindow(queueAutomation);
+            }
+        };
         // Start=true istekleri pencere çizilmeden işlenir (aşağıda); Loaded yalnız Ekle penceresi (Start=false) isteklerini serbest bırakır.
         window.Loaded += (_, _) =>
         {
@@ -184,6 +196,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _viewModel?.QueueAutomation.Dispose();
         _retryTimer?.Stop();
         _clipboard?.Dispose();
         _tray?.Dispose(); // NIM_DELETE: hayalet simge kalmaz
@@ -198,6 +211,41 @@ public partial class App : Application
         }
 
         base.OnExit(e);
+    }
+
+    private void UpdatePowerCountdownWindow(QueueAutomationViewModel viewModel)
+    {
+        if (viewModel.RemainingSeconds == 0)
+        {
+            _powerCountdownWindow?.Close();
+            return;
+        }
+
+        if (_powerCountdownWindow is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            var window = new PowerCountdownWindow { DataContext = viewModel };
+            _powerCountdownWindow = window;
+            window.Closed += (_, _) =>
+            {
+                _powerCountdownWindow = null;
+                if (viewModel.RemainingSeconds > 0)
+                {
+                    viewModel.CancelCountdown();
+                }
+            };
+            window.Show();
+        }
+        catch
+        {
+            _powerCountdownWindow = null;
+            viewModel.CancelCountdown();
+            throw;
+        }
     }
 
     // ---- İkinci örnek ----

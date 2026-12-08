@@ -20,8 +20,10 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+        <TabControl Margin="12,10,12,0">
+        <TabItem Header="Genel"><ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="16,16,16,6">
 
                 <GroupBox Header="Yeni eklenen indirmeler için (mevcut indirmeleri etkilemez)">
@@ -211,21 +213,53 @@
                     </StackPanel>
                 </GroupBox>
 
-                <TextBlock Foreground="#B91C1C" TextWrapping="Wrap" Margin="0,0,0,6" Text="{Binding ErrorText}">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Visibility" Value="Visible" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding ErrorText}" Value="{x:Null}">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
             </StackPanel>
-        </ScrollViewer>
-        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="16,6,16,14">
+        </ScrollViewer></TabItem>
+            <TabItem Header="Zamanlayıcı">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="16" DataContext="{Binding Schedule}">
+                        <CheckBox Content="Zamanlayıcı etkin" IsChecked="{Binding Enabled}" Margin="0,0,0,8" />
+                        <WrapPanel>
+                            <Label Content="Başlama saati" Target="{Binding ElementName=ScheduleStartBox}" />
+                            <TextBox x:Name="ScheduleStartBox" Width="72" VerticalContentAlignment="Center" MaxLength="5"
+                                     Text="{Binding Start, UpdateSourceTrigger=PropertyChanged}" />
+                            <Label Content="Durma saati" Target="{Binding ElementName=ScheduleStopBox}" Margin="12,0,0,0" />
+                            <TextBox x:Name="ScheduleStopBox" Width="72" VerticalContentAlignment="Center" MaxLength="5"
+                                     Text="{Binding Stop, UpdateSourceTrigger=PropertyChanged}" />
+                        </WrapPanel>
+                        <TextBlock Style="{StaticResource Hint}" Text="24 saat biçimini kullanın (08:30). Yalnız başlama veya durma istiyorsanız diğer saati boş bırakın." />
+                        <TextBlock Text="Günler" Margin="0,8,0,4" />
+                        <ItemsControl ItemsSource="{Binding Days}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <CheckBox Content="{Binding Label}" IsChecked="{Binding Selected, Mode=TwoWay}" Margin="0,0,12,6" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Style="{StaticResource Hint}"
+                                   Text="Durma saati başlama saatine eşit veya daha erkense durma ertesi gün olur. Sunucu devamı desteklemiyorsa durdurulan indirme baştan başlar." />
+                        <CheckBox Content="İndirme sürerken otomatik uykuyu engelle" IsChecked="{Binding PreventSleep}" Margin="0,6,0,0" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+        <TextBlock Grid.Row="1" Foreground="#B91C1C" TextWrapping="Wrap" Margin="16,4,16,0" Text="{Binding ErrorText}">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ErrorText}" Value="{x:Null}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="16,6,16,14">
             <Button Content="Kaydet" Padding="20,5" Margin="0,0,8,0" IsDefault="True" Command="{Binding SaveCommand}" />
             <Button Content="İptal" Padding="20,5" IsCancel="True" />
         </StackPanel>

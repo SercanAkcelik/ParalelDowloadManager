@@ -19,6 +19,15 @@
             <Button Style="{StaticResource ToolButton}" Content="Ayarlar" Command="{Binding OpenSettingsCommand}" />
         </WrapPanel>
 
+        <WrapPanel DockPanel.Dock="Top" Margin="8,0,8,6" DataContext="{Binding QueueAutomation}">
+            <Label Content="Kuyruk bitince" Target="{Binding ElementName=QueueCompletionChoice}" VerticalAlignment="Center" />
+            <ComboBox x:Name="QueueCompletionChoice" Width="96" VerticalAlignment="Center"
+                      ItemsSource="{Binding CompletionActions}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                      SelectedValue="{Binding CompletionAction, Mode=TwoWay}" />
+            <TextBlock Text="{Binding CompletionWarning}" Foreground="#B45309" FontWeight="SemiBold"
+                       VerticalAlignment="Center" Margin="8,4,0,4" />
+        </WrapPanel>
+
         <StatusBar DockPanel.Dock="Bottom">
             <StatusBar.ItemsPanel>
                 <ItemsPanelTemplate>

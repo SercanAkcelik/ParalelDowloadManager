@@ -21,6 +21,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _browserStatus = browser?.StatusText ?? string.Empty;
         _original = current.Clone();
         _dialogs = dialogs;
+        Schedule = new ScheduleSettingsViewModel(current);
         _defaultFolder = current.DefaultFolder ?? string.Empty;
         _defaultConnections = current.DefaultConnections;
         _maxConcurrent = current.MaxConcurrentDownloads;
@@ -81,6 +82,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string DefaultUserAgent => UserAgentPolicy.Default;
 
     public string? CredentialsWarning { get; }
+
+    public ScheduleSettingsViewModel Schedule { get; }
 
     /// <summary>Kaydedilen ayarlar (<see cref="SaveCommand"/> sonrası).</summary>
     public AppSettings? Result { get; private set; }
@@ -196,6 +199,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void Save()
     {
         var draft = _original.Clone();
+        if (Schedule.ApplyTo(draft) is { } scheduleError)
+        {
+            ErrorText = scheduleError;
+            return;
+        }
+
         draft.DefaultFolder = DefaultFolder;
         draft.DefaultConnections = DefaultConnections;
         draft.MaxConcurrentDownloads = MaxConcurrent;

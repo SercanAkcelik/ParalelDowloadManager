@@ -50,7 +50,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public MainViewModel(
         DownloadManager manager, IChangeUrlDialogService dialogs, Dispatcher dispatcher, SettingsStore settingsStore, SettingsLoadResult settings,
-        IRunValueStore runStore)
+        IRunValueStore runStore, QueueAutomationViewModel queueAutomation)
     {
         _runStore = runStore;
         _manager = manager;
@@ -59,11 +59,15 @@ public sealed partial class MainViewModel : ObservableObject
         _settingsStore = settingsStore;
         _settings = settings.Settings;
         _settingsLoadWarning = settings.Warning;
+        QueueAutomation = queueAutomation;
+        QueueAutomation.CompletionActionChanged += SaveCompletionAction;
         _settings.ApplyTo(_manager);
         _timer = new DispatcherTimer(UiTick, DispatcherPriority.Background, OnTick, dispatcher) { IsEnabled = false };
     }
 
     public ObservableCollection<DownloadItemViewModel> Items { get; } = [];
+
+    public QueueAutomationViewModel QueueAutomation { get; }
 
     /// <summary>Çağıran, ekleme sonrası satırı seçip görünür kılmak için kullanır.</summary>
     public event Action<DownloadItemViewModel>? ItemRevealRequested;
@@ -175,6 +179,7 @@ public sealed partial class MainViewModel : ObservableObject
         _manager.ItemProgress += OnItemProgress;
         _manager.ItemRemoved += OnItemRemoved;
         _timer.Start();
+        QueueAutomation.ApplyScheduleSettings(_settings);
         _manager.Start();
         UpdateStatusBar();
         RaiseCommandStates();
@@ -783,10 +788,18 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         _settings.ApplyTo(_manager);
+        QueueAutomation.ApplyScheduleSettings(_settings);
         OnPropertyChanged(nameof(GlobalLimitEnabled));
         OnPropertyChanged(nameof(GlobalLimitText));
         SyncStartupRegistration(report: true);
         SettingsApplied?.Invoke(_settings.Clone());
+    }
+
+    private void SaveCompletionAction(QueueCompletionAction value)
+    {
+        var next = _settings.Clone();
+        next.OnQueueComplete = value;
+        SaveSingleSetting(next);
     }
 
     /// <summary>"Bir daha gösterme" kutusu: yalnız bu ayarı kaydeder (diğer ayarlar ve Run değeri dokunulmaz).</summary>
@@ -799,6 +812,12 @@ public sealed partial class MainViewModel : ObservableObject
 
         var next = _settings.Clone();
         next.ShowCompletionDialog = value;
+        SaveSingleSetting(next);
+        SettingsApplied?.Invoke(_settings.Clone());
+    }
+
+    private void SaveSingleSetting(AppSettings next)
+    {
         try
         {
             _settings = _settingsStore.Save(next);
@@ -808,8 +827,6 @@ public sealed partial class MainViewModel : ObservableObject
             _settings = next.Normalize();
             _dialogs.ShowMessage("Ayar kaydedilemedi", "Ayar bu oturum için uygulandı ama dosyaya yazılamadı: " + ex.Message);
         }
-
-        SettingsApplied?.Invoke(_settings.Clone());
     }
 
     // ---- Hata eylemleri ----
@@ -883,11 +900,12 @@ public sealed partial class MainViewModel : ObservableObject
     {
         IsClosing = true;
         _timer.Stop();
+        QueueAutomation.Dispose();
         Details?.Dispose(); // bekleyen kaydırıcı/hız değişiklikleri yöneticiye iletilir (kapanıştan önce)
         _manager.ItemChanged -= OnItemChanged;
         _manager.ItemProgress -= OnItemProgress;
         _manager.ItemRemoved -= OnItemRemoved;
-        var dispose = _manager.DisposeAsync().AsTask();
+        var dispose = DisposeManagerAsync();
         var finished = await Task.WhenAny(dispose, Task.Delay(TimeSpan.FromSeconds(15)));
         if (finished == dispose)
         {
@@ -897,5 +915,17 @@ public sealed partial class MainViewModel : ObservableObject
 
         _ = dispose.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default); // gözlemlenmeyen hata süreci düşürmesin
         return false;
+    }
+
+    private async Task DisposeManagerAsync()
+    {
+        try
+        {
+            await QueueAutomation.PendingPause;
+        }
+        finally
+        {
+            await _manager.DisposeAsync();
+        }
     }
 }

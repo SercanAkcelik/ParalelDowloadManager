@@ -302,3 +302,6 @@ Kaynak: Opus incelemesi. Tam test 729/729 geçti (sandbox dışı).
 1. **Dosya adı önceliği (`HttpProbe.cs:178`):** Kategori açıkken `Resolve` argümanları ters çevrilmiş (yönlendirme sonrası URL'nin adı önce). Bu, adı ilgisiz bir ayara bağlıyor ve S3/CDN'e yönlenen bağlantılarda (`.../download/app.zip` → `.../a1b2c3?X-Amz-...`) uzantısız anlamsız ad üretir. Düzeltme: ters çevirme kaldırılsın; `FilenameSanitizer.Resolve` herkes için şu kuralı uygulasın: `Content-Disposition` > özgün URL adı; **ama özgün adın uzantısı yoksa ve son URL adının uzantısı varsa** son URL adı. Böylece CLI ve masaüstü aynı ad kuralını kullanır. Mevcut testler bozulmamalı; iki yönlü test ekle (özgün uzantılı + son uzantısız → özgün; özgün uzantısız `download` + son `file.zip` → `file.zip`).
 
 Sonuç: revize 1 Opus tarafından uygulandı (Codex ilerlemedi), onaylandı (2026-12-07).
+
+## Faz 19 Bölüm 1 — Opus incelemesi (kapandı)
+1. `QueueCompletionMonitor`: çevrimde aktiften Paused'a geçen öğe varsa `QueueCompleted` yükseltilmez (durdurma saatinde "bitince kapat" tetiklenmesin). Codex Bölüm 2'de düzeltti + test. Ek Opus düzeltmesi: `WindowsPowerActions` hataları yakalanıp kullanıcıya bildirilir, `async void Shutdown` kaldırıldı.

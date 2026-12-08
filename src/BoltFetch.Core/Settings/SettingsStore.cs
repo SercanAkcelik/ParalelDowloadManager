@@ -163,6 +163,12 @@ public sealed class SettingsStore
             MonitorClipboard = s.MonitorClipboard,
             StartWithWindows = s.StartWithWindows,
             ShowCompletionDialog = s.ShowCompletionDialog,
+            ScheduleEnabled = s.ScheduleEnabled,
+            ScheduleStart = s.ScheduleStart,
+            ScheduleStop = s.ScheduleStop,
+            Days = s.Days,
+            OnQueueComplete = s.OnQueueComplete,
+            PreventSleepWhileDownloading = s.PreventSleepWhileDownloading,
             CategorizeDownloads = s.CategorizeDownloads,
             Categories = s.Categories,
         };
@@ -212,6 +218,12 @@ public sealed class SettingsStore
             MonitorClipboard = f.MonitorClipboard,
             StartWithWindows = f.StartWithWindows,
             ShowCompletionDialog = f.ShowCompletionDialog,
+            ScheduleEnabled = f.ScheduleEnabled,
+            ScheduleStart = f.ScheduleStart,
+            ScheduleStop = f.ScheduleStop,
+            Days = f.Days,
+            OnQueueComplete = f.OnQueueComplete,
+            PreventSleepWhileDownloading = f.PreventSleepWhileDownloading,
             CategorizeDownloads = f.CategorizeDownloads,
             Categories = f.Categories ?? DownloadCategories.Defaults,
             ProxyCredentialsUnavailable = f.ProxyCredentialsUnavailable,
@@ -319,6 +331,20 @@ internal sealed class SettingsFile
 
     /// <summary>Biçim sürümü artırılmadan eklendi: eski dosyada yoksa varsayılan true okunur.</summary>
     public bool ShowCompletionDialog { get; set; } = true;
+
+    public bool ScheduleEnabled { get; set; }
+
+    public TimeOnly? ScheduleStart { get; set; }
+
+    public TimeOnly? ScheduleStop { get; set; }
+
+    [JsonConverter(typeof(JsonStringEnumConverter<ScheduleDays>))]
+    public ScheduleDays Days { get; set; } = ScheduleDays.All;
+
+    [JsonConverter(typeof(JsonStringEnumConverter<QueueCompletionAction>))]
+    public QueueCompletionAction OnQueueComplete { get; set; }
+
+    public bool PreventSleepWhileDownloading { get; set; } = true;
 
     public bool CategorizeDownloads { get; set; } = true;
 

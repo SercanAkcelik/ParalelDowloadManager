@@ -1,0 +1,16 @@
+<Window x:Class="BoltFetch.Desktop.PowerCountdownWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Icon="Assets/BoltFetch.ico" Title="Kuyruk tamamlandı" Width="380" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen" ResizeMode="NoResize" Topmost="True">
+    <Window.InputBindings>
+        <KeyBinding Key="Escape" Command="{Binding CancelCountdownCommand}" />
+    </Window.InputBindings>
+    <StackPanel Margin="20">
+        <TextBlock Text="{Binding CountdownMessage}" TextWrapping="Wrap" />
+        <TextBlock Text="{Binding RemainingSeconds, StringFormat={}{0} saniye kaldı}"
+                   FontSize="24" FontWeight="SemiBold" Margin="0,8,0,12" />
+        <Button Content="İptal" Command="{Binding CancelCountdownCommand}"
+                IsDefault="True" HorizontalAlignment="Right" Padding="20,5" />
+    </StackPanel>
+</Window>

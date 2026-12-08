@@ -117,6 +117,15 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
 - [ ] **Duraklatılmış öğe.** Kısmen inmiş bir öğeyi duraklatın. Kimlik bilgisi penceresinde kullanıcı adının ve kayıtlı parola/Cookie ipuçlarının gösterildiğini, parola ve Cookie kutularının boş olduğunu doğrulayın. Cookie’yi değiştirerek kaydedin. Devam seçeneği açıksa indirme mevcut ilerlemeden sürmeli, kapalıysa duraklatılmış kalmalı.
 - [ ] **Kuyruk dosyası.** Deneme kullanıcı adı, parola, Cookie ve `X-Api-Key` kullanın. Kaydedip uygulamayı normal yoldan kapatın. `queue.json` içinde `ProtectedSecrets` alanını kontrol edin. Kullanıcı adı, parola, Basic için Base64 kodlanmış kullanıcı adı/parola, Cookie ve ek başlık değeri düz metin olarak görünmemeli.
 
+## Faz 19 — Zamanlayıcı ve kuyruk bitişi
+
+- [ ] **Ayarlar ve gün seçimi.** Ayarlar → Zamanlayıcı'da etkin kutusunu işaretleyin. Geçersiz saat, iki boş saat ve hiç gün seçilmemiş durumlarda kaydı ayrı ayrı deneyin. Her durumda hata gösterilmeli. Tek saatle ve seçili günlerle kaydedin. Uygulama yeniden açılınca saat, gün, etkinlik ve uyku engelleme tercihleri korunmalı.
+- [ ] **Başlatma ve durdurma.** Bugünü seçin, yakın bir başlama ve durma saati ayarlayın ve duraklatılmış bir indirme hazırlayın. Başlama saatinde indirme devam etmeli, durma saatinde çalışan ve sırada bekleyen öğeler duraklamalı. Kimlik bilgisi bekleyen öğe duraklatılmış kalmalı. Başlama saati durma saatinden sonraysa durma seçili başlangıç gününün ertesi günü gerçekleşmeli.
+- [ ] **Duraklatma sonrası bitiş.** İlk indirme bitince ikincisi çalışırken elle veya zamanlayıcıyla kuyruğu duraklatın. “Kuyruk bitince” seçimi açıkken geri sayım çıkmamalı. Duraklatılan indirmeyi devam ettirip tamamlayınca tek geri sayım çıkmalı.
+- [ ] **Bitiş seçimi ve iptal.** “Hiçbiri” ile başarılı bir indirmeyi tamamlayın. Geri sayım çıkmamalı. “Uyku” ve “Kapat” seçeneklerinin uyarılarını ana pencerede ve yeniden açılışta kontrol edin. “Çık” seçeneğiyle bir indirmeyi tamamlayın. Pencere 60 saniyeden saymalı ve tepsideyken de görünmeli. Ayrı denemelerde İptal düğmesi, Esc ve pencerenin kapatma düğmesini kullanın. Her iptalde 60 saniye geçtikten sonra BoltFetch açık kalmalı.
+- [ ] **Otomatik uyku engeli.** Windows otomatik uyku süresini kısa tutup uzun bir indirme başlatın. “İndirme sürerken otomatik uykuyu engelle” açıkken indirme boyunca sistem uyanık kalmalı. İndirme duraklatıldığında, tamamlandığında veya ayar kapatıldığında normal otomatik uyku davranışı geri gelmeli.
+- [ ] **Gerçek güç eylemleri yalnız kullanıcı tarafından elle denenir.** Açık belgelerinizi kaydedin. “Uyku” ve “Kapat” seçeneklerini ayrı oturumlarda, küçük bir deneme indirmesiyle seçin. Süre dolana kadar beklediğinizde seçili güç eylemi gerçekleşmeli. Deneme bitince seçimi “Hiçbiri”ne alın.
+
 ## Faz 20 — Firefox uzantısı
 
 - [ ] Depo kökünde `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\extension\Package-Firefox.ps1` komutunu çalıştırın. `publish/extension-firefox/` ve `publish/boltfetch-firefox.zip` oluşmalı.

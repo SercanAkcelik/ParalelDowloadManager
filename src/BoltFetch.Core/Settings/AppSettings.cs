@@ -63,6 +63,18 @@ public sealed class AppSettings
     /// <summary>İndirme başarıyla bitince küçük "tamamlandı" penceresi göster (varsayılan açık; dosyada alan yoksa da açık okunur).</summary>
     public bool ShowCompletionDialog { get; set; } = true;
 
+    public bool ScheduleEnabled { get; set; }
+
+    public TimeOnly? ScheduleStart { get; set; }
+
+    public TimeOnly? ScheduleStop { get; set; }
+
+    public ScheduleDays Days { get; set; } = ScheduleDays.All;
+
+    public QueueCompletionAction OnQueueComplete { get; set; }
+
+    public bool PreventSleepWhileDownloading { get; set; } = true;
+
     public bool CategorizeDownloads { get; set; } = true;
 
     public ImmutableArray<DownloadCategory> Categories { get; set; } = DownloadCategories.Defaults;
@@ -102,6 +114,16 @@ public sealed class AppSettings
         if (!Enum.IsDefined(HttpVersion))
         {
             HttpVersion = HttpVersionPreference.Http2;
+        }
+
+        if ((Days & ~ScheduleDays.All) != 0)
+        {
+            Days = ScheduleDays.All;
+        }
+
+        if (!Enum.IsDefined(OnQueueComplete))
+        {
+            OnQueueComplete = QueueCompletionAction.None;
         }
 
         ProxyAddress = string.IsNullOrWhiteSpace(ProxyAddress) ? null : ProxyAddress.Trim();
@@ -178,6 +200,16 @@ public sealed class AppSettings
         if (GlobalSpeedLimitEnabled && GlobalSpeedLimitBytesPerSecond is not > 0)
         {
             errors.Add("Küresel hız sınırı açıkken pozitif bir değer girin.");
+        }
+
+        if (ScheduleEnabled && ScheduleStart is null && ScheduleStop is null)
+        {
+            errors.Add("Başlama veya durma saati girin.");
+        }
+
+        if (ScheduleEnabled && Days == ScheduleDays.None)
+        {
+            errors.Add("En az bir gün seçin");
         }
 
         if (!string.IsNullOrWhiteSpace(DefaultFolder) && !Path.IsPathFullyQualified(DefaultFolder.Trim()))
