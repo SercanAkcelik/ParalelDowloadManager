@@ -402,7 +402,7 @@ Not: süresi dolan imzalı URL'nin **otomatik** yenilenmesi zaten var (G2, `UrlR
 
 - **Sonuç — ✅ (2026-12-09):** 22a `b77e04c` (Sonnet; Codex REVISE 1 → P0 stil hatası, tarayıcı kaynağı IPC işareti, adres değiştirme yolu, probe↔onay yarışı, çapraz köken Referer, HLS/DASH ffmpeg önerisi alındı), 22b `1b6feee` (Codex; Opus inceledi, yazı "41% · 8 bağlantı"), 22c `798700b` (Codex; Opus inceledi; ayar `AutoRegisterBrowser`). 1170/1170. Elle (kullanıcı): yayın derlemesiyle onay penceresi, parça çubuğu. Bilinen: uzantıda daha önce kaydedilmiş `autoCapture=false` korunur.
 ### Faz 23 — Koyu tema ✅ (2026-12-09)
-- Codex yazdı, Opus inceledi. Ayarlar > Genel > Tema: Sistem/Açık/Koyu (varsayılan Sistem, Windows uygulama modunu izler). Renkler `Themes/Colors.Light|Dark.xaml`, DynamicResource; koyu başlık çubuğu (DWM). Tercih `%LOCALAPPDATA%\BoltFetch	heme.json`'da (settings.json dışında). 1178/1178. Elle bakılacak: tüm pencereler koyu, menüler/açılır listeler/ipuçları, Sistem modunda Windows teması değişimi. Uzantı popup'ı koyu değil (ayrı iş).
+- Codex yazdı, Opus inceledi. Ayarlar > Genel > Tema: Sistem/Açık/Koyu (varsayılan Sistem, Windows uygulama modunu izler). Renkler `Themes/Colors.Light|Dark.xaml`, DynamicResource; koyu başlık çubuğu (DWM). Tercih `%LOCALAPPDATA%\BoltFetch\theme.json`'da (settings.json dışında). 1178/1178. Elle bakılacak: tüm pencereler koyu, menüler/açılır listeler/ipuçları, Sistem modunda Windows teması değişimi. Uzantı popup'ı koyu değil (ayrı iş).
 
 ### İsteğe bağlı (faz değil)
 - FTP desteği · site taraması (sayfadaki tüm dosyalar) · indirme sonrası virüs taraması (Defender) · kurulum boyutu (~155 MB; R2R + sıkıştırmasız).
