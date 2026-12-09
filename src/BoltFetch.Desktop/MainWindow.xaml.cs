@@ -66,7 +66,7 @@ public partial class MainWindow : Window
         if (!_viewModel.TrayHintShown && Tray?.ShowBalloon(
                 "PDM",
                 "PDM arka planda çalışmaya devam ediyor. Kapatmak için simgeye sağ tıklayıp Çık'ı seçin.",
-                isError: false, onClick: null) == true)
+                isError: false, onClick: null, useAppIcon: true) == true)
         {
             _viewModel.MarkTrayHintShown();
         }

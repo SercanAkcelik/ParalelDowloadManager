@@ -20,6 +20,7 @@ public sealed unsafe class TrayIcon : IDisposable
     private readonly uint _taskbarCreated;
     private readonly IntPtr _icon;
     private readonly bool _ownsIcon;
+    private readonly IntPtr _balloonIcon;
     private string _tip;
     private Action? _balloonAction;
     private bool _added;
@@ -31,7 +32,7 @@ public sealed unsafe class TrayIcon : IDisposable
     {
         _tip = Truncate(tip, MaxTip);
         _taskbarCreated = Win32.RegisterWindowMessage("TaskbarCreated");
-        _icon = LoadAppIcon(out _ownsIcon);
+        _icon = LoadAppIcons(out _ownsIcon, out _balloonIcon);
         var parameters = new HwndSourceParameters("BoltFetchTray")
         {
             Width = 0,
@@ -77,7 +78,7 @@ public sealed unsafe class TrayIcon : IDisposable
     }
 
     /// <summary>Balon/bildirim gösterir; tıklanırsa <paramref name="onClick"/> çalışır (son balonun eylemi saklanır).</summary>
-    public bool ShowBalloon(string title, string text, bool isError, Action? onClick)
+    public bool ShowBalloon(string title, string text, bool isError, Action? onClick, bool useAppIcon = false)
     {
         if (_disposed || !_added)
         {
@@ -88,6 +89,12 @@ public sealed unsafe class TrayIcon : IDisposable
         WriteString(data.szInfoTitle, 64, Truncate(title, MaxTitle));
         WriteString(data.szInfo, 256, Truncate(text, MaxText));
         data.dwInfoFlags = isError ? Win32.NIIF_ERROR : Win32.NIIF_INFO;
+        if (useAppIcon && !isError && _balloonIcon != IntPtr.Zero)
+        {
+            data.dwInfoFlags = Win32.NIIF_USER | Win32.NIIF_LARGE_ICON;
+            data.hBalloonIcon = _balloonIcon;
+        }
+
         if (!Win32.Shell_NotifyIcon(Win32.NIM_MODIFY, ref data))
         {
             return false;
@@ -143,19 +150,33 @@ public sealed unsafe class TrayIcon : IDisposable
         {
             Win32.DestroyIcon(_icon);
         }
+
+        if (_balloonIcon != IntPtr.Zero)
+        {
+            Win32.DestroyIcon(_balloonIcon);
+        }
     }
 
     /// <summary>
-    /// Exe'ye gömülü uygulama simgesini (ApplicationIcon, kaynak kimliği 1) tepsi boyutunda (DPI'ye göre) yükler;
-    /// bulunamazsa paylaşılan sistem simgesine düşer (o durumda yok edilmez).
+    /// Exe'ye gömülü uygulama simgesini tepsi ve bildirim boyutlarında yükler.
+    /// Tepsi simgesi bulunamazsa paylaşılan sistem simgesi kullanılır.
     /// </summary>
-    private static IntPtr LoadAppIcon(out bool owned)
+    private static IntPtr LoadAppIcons(out bool ownsTrayIcon, out IntPtr balloonIcon)
     {
-        var dpi = Win32.GetDpiForSystem();
-        var size = Win32.GetSystemMetricsForDpi(Win32.SM_CXSMICON, dpi == 0 ? 96 : dpi);
-        var icon = Win32.LoadImage(Win32.GetModuleHandle(IntPtr.Zero), (IntPtr)1, Win32.IMAGE_ICON, size, size, 0);
-        owned = icon != IntPtr.Zero;
-        return owned ? icon : Win32.LoadIcon(IntPtr.Zero, Win32.IDI_APPLICATION);
+        var trayIcon = IntPtr.Zero;
+        balloonIcon = IntPtr.Zero;
+        if (Environment.ProcessPath is { } executable)
+        {
+            var dpi = Math.Max(Win32.GetDpiForSystem(), 96u);
+            var traySize = Win32.GetSystemMetricsForDpi(Win32.SM_CXSMICON, dpi);
+            var balloonSize = Win32.GetSystemMetricsForDpi(Win32.SM_CXICON, dpi);
+            var sizes = (uint)balloonSize | ((uint)traySize << 16);
+            // İlk simgeyi al: .NET apphost'ta kaynak numarası derleyicinin ürettiği DLL'den farklıdır.
+            Win32.SHDefExtractIcon(executable, 0, 0, out balloonIcon, out trayIcon, sizes);
+        }
+
+        ownsTrayIcon = trayIcon != IntPtr.Zero;
+        return ownsTrayIcon ? trayIcon : Win32.LoadIcon(IntPtr.Zero, Win32.IDI_APPLICATION);
     }
 
     private void AddIcon()

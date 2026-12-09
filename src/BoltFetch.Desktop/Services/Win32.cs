@@ -31,8 +31,9 @@ internal static unsafe partial class Win32
     [LibraryImport("user32.dll", EntryPoint = "LoadIconW")]
     internal static partial IntPtr LoadIcon(IntPtr hInstance, IntPtr iconName);
 
-    [LibraryImport("user32.dll", EntryPoint = "LoadImageW")]
-    internal static partial IntPtr LoadImage(IntPtr hInstance, IntPtr name, uint type, int cx, int cy, uint flags);
+    [LibraryImport("shell32.dll", EntryPoint = "SHDefExtractIconW", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int SHDefExtractIcon(
+        string fileName, int index, uint flags, out IntPtr largeIcon, out IntPtr smallIcon, uint sizes);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -43,9 +44,6 @@ internal static unsafe partial class Win32
 
     [LibraryImport("user32.dll")]
     internal static partial int GetSystemMetricsForDpi(int index, uint dpi);
-
-    [LibraryImport("kernel32.dll", EntryPoint = "GetModuleHandleW")]
-    internal static partial IntPtr GetModuleHandle(IntPtr moduleName);
 
     [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial uint RegisterWindowMessage(string message);
@@ -81,6 +79,8 @@ internal static unsafe partial class Win32
 
     internal const uint NIIF_INFO = 0x01;
     internal const uint NIIF_ERROR = 0x03;
+    internal const uint NIIF_USER = 0x04;
+    internal const uint NIIF_LARGE_ICON = 0x20;
 
     internal const uint NOTIFYICON_VERSION_4 = 4;
 
@@ -95,7 +95,7 @@ internal static unsafe partial class Win32
     internal const int NIN_BALLOONUSERCLICK = 0x0405;
 
     internal const int IDI_APPLICATION = 32512;
-    internal const uint IMAGE_ICON = 1;
+    internal const int SM_CXICON = 11;
     internal const int SM_CXSMICON = 49;
 
     /// <summary>Shell_NotifyIconW için NOTIFYICONDATAW (Vista+ düzeni; x64'te 976 bayt).</summary>

@@ -17,7 +17,7 @@ Mimari kurallar için `TASARIM.md`, faz takibi için `PLAN.md` dosyalarına bak�
 - Dosya adı temizleme (path traversal, Windows ayrılmış adları), FAT32 / boş alan ön kontrolleri.
 - `probe` ile sunucu yeteneklerini inceleme, `benchmark` ile aria2c / curl karşılaştırması.
 - Canlı Spectre ilerleme çubuğu; çıktı yönlendirilmişse ya da `--quiet` ile sade çıktı.
-- Masaüstü uygulaması (WPF, yalnız Windows): kuyruk, ayrıntı paneli, sürükle-bırak, pano izleme, tepsi ve tamamlanma bildirimi. Ayrıntılar aşağıda.
+- Masaüstü uygulaması (WPF, yalnız Windows): kuyruk, tarayıcı yakalamasında onay penceresi, parça çubuğu, ayrıntı paneli, sürükle-bırak, pano izleme, tepsi, tamamlanma bildirimi ve açık/koyu tema. Ayrıntılar aşağıda.
 
 ## Derleme ve test
 
@@ -44,7 +44,7 @@ Masaüstü uygulaması aynı indirme çekirdeğini WPF arayüzüyle sunar. `Bolt
 
 ### Kurulum
 
-`BoltFetch.exe` self-contained'dir (.NET kurulumu gerekmez, yaklaşık 62 MB); tarayıcı entegrasyonu için yanındaki küçük `BoltFetch.NativeHost.exe` (Native AOT) ile birlikte aynı klasörde kalmalıdır. Üretmek için depo kökünde PowerShell ile `.\build\publish.ps1` çalıştırın.
+`BoltFetch.exe` self-contained'dir (.NET kurulumu gerekmez, yaklaşık 155 MB — hızlı açılış için ön derlenmiş (R2R) ve sıkıştırmasız); tarayıcı entegrasyonu için yanındaki küçük `BoltFetch.NativeHost.exe` (Native AOT) ile birlikte aynı klasörde kalmalıdır. Üretmek için depo kökünde PowerShell ile `.\build\publish.ps1` çalıştırın.
 
 Çıktılar `publish\` altına yazılır: masaüstü `publish\desktop\BoltFetch.exe`, CLI (Native AOT) `publish\cli\boltfetch.exe`.
 
@@ -59,7 +59,7 @@ Masaüstü uygulaması aynı indirme çekirdeğini WPF arayüzüyle sunar. `Bolt
 - **Ayrıntı paneli:** Listeden bir öğe seçildiğinde kaynak ve nihai URL, doğrulayıcı, segment haritası, sayaçlar ve hata açıklaması alt panelde görünür.
 - **Sürükle-bırak:** Explorer'dan bir `.url` dosyası, tarayıcıdan bir bağlantı ya da seçili metin ana pencereye bırakıldığında URL ekle penceresi dolu açılır.
 - **Pano izleme:** Varsayılan kapalıdır; Ayarlar'dan açılır. Açıkken panoya kopyalanan indirme URL'si bildirim ya da öneri olarak sunulur.
-- **Tepsi:** Pencere küçültülünce tepsiye gizlenir; simgeye tıklayınca geri gelir. Pencereyi kapatmak (ya da tepsi menüsünden Çıkış) uygulamadan çıkar; indirme sürüyorsa onay sorulur ve indirmeler sonraki açılışta kaldığı yerden sürer.
+- **Tepsi:** Pencereyi kapatmak (X / Alt+F4) ya da küçültmek uygulamayı tepsiye gönderir; indirmeler ve tarayıcı yakalamaları arka planda sürer, ilk seferde bir kez bilgi balonu çıkar. Simgeye tıklayınca (ya da sağ tık > "PDM'yi aç") pencere geri gelir. Uygulamadan çıkmak için tepsi simgesine sağ tık > **Çık**; indirme sürüyorsa onay sorulur ve indirmeler sonraki açılışta kaldığı yerden sürer. Ayarlar > Genel > "Kapat düğmesi PDM'yi tepsiye küçültsün" kapatılırsa X doğrudan çıkar. Windows yeni simgeleri gizli simgeler alanına koyar; görev çubuğunda kalıcı görünmesi için oradan sürükleyin.
 - **Tamamlanma bildirimi:** İndirme bittiğinde tepsi balonuyla bildirilir.
 
 ### Komut satırı (masaüstü)
@@ -118,20 +118,20 @@ Uygulamayı kapatın, ardından:
 
 ### Kurulum
 
-1. Tarayıcı ile PDM'nin konuşabilmesi için kaydı yapın: `BoltFetch.exe --register-browser` çalıştırın ya da PDM'de Ayarlar > Tarayıcı entegrasyonu > Kaydet'e basın. Yönetici hakkı gerekmez (yalnız HKCU).
-2. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasını açın, Geliştirici modu'nu açın, "Paketlenmemiş öğe yükle" ile depodaki `extension` klasörünü seçin.
+1. PDM'yi yayın klasöründen (`BoltFetch.exe` ile `BoltFetch.NativeHost.exe` yan yana) bir kez açın: tarayıcı kaydı açılışta kendiliğinden yapılır (yönetici gerekmez, yalnız HKCU). Elle yapmak için `BoltFetch.exe --register-browser` ya da Ayarlar > Tarayıcı > Kaydet. Ayarlar'dan "Kaldır" derseniz otomatik kayıt da kapanır.
+2. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` (Chromium tabanlı Opera'da `opera://extensions`) sayfasını açın, Geliştirici modu'nu açın, "Paketlenmemiş öğe yükle" ile depodaki `extension` klasörünü seçin.
 3. Uzantı kimliği `ifbafkhbhlfifffhpiihnnfaocgadlfc` olarak görünmelidir (sabittir; PDM yalnız bu kimliğe izin verir). Farklıysa uzantı PDM'ye bağlanamaz.
 
 ### Kullanım
 
+- **Onay penceresi:** uzantıdan gelen her indirme PDM'de küçük bir pencereyle sorulur: dosya adı (düzenlenebilir), boyut, kayıt klasörü (Değiştir), video ise kalite; **İndir** (hemen başlar), **Sonra indir** (kuyruğa duraklatılmış eklenir), **İptal** (hiçbir şey eklenmez).
 - **Bağlam menüsü:** bağlantı, resim, video ya da ses üzerinde sağ tık > "PDM ile indir". PDM kapalıysa otomatik açılır. Yalnız http/https adresleri desteklenir (blob:, data:, file: yok sayılır ve simgede "!" rozeti çıkar).
-- **Otomatik yakalama:** varsayılan kapalıdır. Uzantı simgesine tıklayıp açın; listedeki uzantılara uyan ve en küçük boyutu aşan tarayıcı indirmeleri duraklatılır, PDM'ye verilir ve tarayıcıdaki kopyası iptal edilir. PDM'ye ulaşılamazsa ya da istek reddedilirse tarayıcı indirmesi kaldığı yerden sürer.
+- **Otomatik yakalama:** varsayılan açıktır (uzantının önceki bir kurulumunda kapattıysanız o tercih korunur). Listedeki uzantılara uyan ve en küçük boyutu aşan tarayıcı indirmeleri duraklatılır, PDM'ye verilir ve tarayıcıdaki kopyası iptal edilir. PDM'ye ulaşılamazsa ya da istek reddedilirse tarayıcı indirmesi kaldığı yerden sürer.
 - **Hatalar:** uzantı simgesinde "!" rozeti çıkar; simgenin üzerine gelince ya da açılır pencerede hata metni görünür.
 
 ### Ayarlar (uzantı açılır penceresi)
 
 - Otomatik yakalama (aç/kapa), yakalanacak uzantı listesi ve en küçük boyut (varsayılan 1 MB; boyutu bilinmeyen indirmelerde yalnız uzantıya bakılır).
-- "Sormadan başlat": kapalıyken PDM'nin "URL ekle" penceresi açılır, açıkken indirme doğrudan kuyruğa girip başlar.
 - "Cookie'leri aktar": varsayılan kapalı.
 
 ### Güvenlik notları
@@ -248,7 +248,7 @@ Hata mesajları tek satır Türkçe özet (+ gerekirse "İpucu") şeklindedir; y
 - `benchmark` yalnızca PATH'te bulunan `aria2c` ve `curl` ile çalışır; hiçbir şey kurmaz.
 - Masaüstü uygulaması yalnız Windows için.
 - Hetzner gibi IP başına istek sınırı koyan sunucularda yüksek bağlantı sayısı 429'a takılabilir; CLI'de `-c 1`, masaüstünde ayarlardan düşük bağlantı sayısı önerilir. <!-- 12b: 429 -->
-- Tarayıcı entegrasyonu yalnız Chrome/Edge (Windows); mağaza sürümü yok, uzantı paketlenmemiş yüklenir. Firefox desteklenmez.
+- Tarayıcı entegrasyonu Chromium tabanlı tarayıcılar içindir (Chrome, Edge; Opera aynı kaydı kullanır), yalnız Windows; mağaza sürümü yok, uzantı paketlenmemiş yüklenir. Firefox paketi (`extension/manifest.firefox.json`) var ama gerçek Firefox'ta doğrulanmadı; desteklenen tarayıcı olarak duyurulmaz.
 
 ## Lisans
 
