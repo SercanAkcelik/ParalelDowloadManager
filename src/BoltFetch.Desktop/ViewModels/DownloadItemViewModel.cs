@@ -7,13 +7,21 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BoltFetch.Desktop.ViewModels;
 
+/// <summary>Çubuk genişliğine oranlı parça başlangıcı, bitişi ve dolgunun bitişi.</summary>
+public readonly record struct ProgressBarPart(double Start, double End, double FillEnd, bool IsFailed);
+
 /// <summary>Bir kuyruk öğesinin satır görünümü. Tüm üyeler UI iş parçacığında güncellenir.</summary>
 public sealed class DownloadItemViewModel : ObservableObject
 {
     private DownloadItem _item;
     private DownloadProgress? _progress;
+    private ProgressBarPart[] _progressParts;
 
-    public DownloadItemViewModel(DownloadItem item) => _item = item;
+    public DownloadItemViewModel(DownloadItem item)
+    {
+        _item = item;
+        _progressParts = CalculateProgressParts();
+    }
 
     public DownloadItem Item => _item;
 
@@ -88,6 +96,12 @@ public sealed class DownloadItemViewModel : ObservableObject
 
     public string PercentText => IsIndeterminate ? string.Empty : $"{Percent:0}%";
 
+    public string ProgressCaption => State == DownloadState.Downloading
+        ? (IsIndeterminate ? string.Empty : $"{Percent:0}% · ") + $"{_progress?.ActiveConnections ?? 0} bağlantı"
+        : PercentText;
+
+    public IReadOnlyList<ProgressBarPart> ProgressParts => _progressParts;
+
     public double BytesPerSecond => AcceptsProgress ? _progress?.BytesPerSecond ?? 0 : 0;
 
     public string SpeedText => AcceptsProgress ? Formatting.Speed(BytesPerSecond) : "—";
@@ -107,6 +121,7 @@ public sealed class DownloadItemViewModel : ObservableObject
             _progress = null;
         }
 
+        RefreshProgressParts();
         OnPropertyChanged(string.Empty);
     }
 
@@ -118,16 +133,58 @@ public sealed class DownloadItemViewModel : ObservableObject
         }
 
         _progress = progress;
+        if (RefreshProgressParts())
+        {
+            OnPropertyChanged(nameof(ProgressParts));
+        }
+
         OnPropertyChanged(nameof(Progress));
         OnPropertyChanged(nameof(TotalBytes));
         OnPropertyChanged(nameof(SizeText));
         OnPropertyChanged(nameof(Percent));
         OnPropertyChanged(nameof(PercentText));
+        OnPropertyChanged(nameof(ProgressCaption));
         OnPropertyChanged(nameof(IsIndeterminate));
         OnPropertyChanged(nameof(BytesPerSecond));
         OnPropertyChanged(nameof(SpeedText));
         OnPropertyChanged(nameof(EtaText));
         OnPropertyChanged(nameof(ConnectionsText));
+    }
+
+    private bool RefreshProgressParts()
+    {
+        var parts = CalculateProgressParts();
+        if (parts.AsSpan().SequenceEqual(_progressParts))
+        {
+            return false;
+        }
+
+        _progressParts = parts;
+        return true;
+    }
+
+    private ProgressBarPart[] CalculateProgressParts()
+    {
+        if (TotalBytes is not (> 0 and var total) || _progress?.SegmentMap is not { Count: > 0 } segments)
+        {
+            return [new(0, 1, Percent / 100, false)];
+        }
+
+        var parts = new ProgressBarPart[segments.Count];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var segment = segments[i];
+            var start = Math.Clamp(segment.Start, 0, total);
+            var length = Math.Clamp(segment.Length, 0, total - start);
+            var done = Math.Clamp(segment.Done, 0, length);
+            parts[i] = new ProgressBarPart(
+                (double)start / total,
+                (double)(start + length) / total,
+                (double)(start + done) / total,
+                segment.State == SegmentSnapshotState.Failed);
+        }
+
+        return parts;
     }
 
     private static string LastSegment(Uri uri)
