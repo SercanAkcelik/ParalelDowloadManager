@@ -175,8 +175,13 @@ public partial class App : Application
                 if (_viewModel is { IsClosing: false })
                 {
                     window.Show();
+                    BrowserIntegration.QueueAutoRegistration(settings.Settings.AutoRegisterBrowser);
                 }
             });
+        }
+        else
+        {
+            BrowserIntegration.QueueAutoRegistration(settings.Settings.AutoRegisterBrowser);
         }
     }
 

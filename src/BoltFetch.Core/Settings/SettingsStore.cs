@@ -22,7 +22,7 @@ public sealed class SettingsStore
 {
     private readonly ISecretProtector? _protector;
     private readonly TimeProvider _time;
-    private readonly Lock _lock = new();
+    private static readonly Lock SettingsLock = new();
 
     /// <param name="path">Dosya yolu; null → <see cref="DefaultPath"/>.</param>
     /// <param name="protector">Sır koruyucu; null → <see cref="SecretProtector.CreateDefault"/> (Windows'ta DPAPI).</param>
@@ -46,11 +46,11 @@ public sealed class SettingsStore
     /// </summary>
     public SettingsLoadResult Load()
     {
-        lock (_lock)
+        lock (SettingsLock)
         {
             if (!File.Exists(Path))
             {
-                return new SettingsLoadResult(new AppSettings(), null);
+                return new SettingsLoadResult(new AppSettings { LoadedAutoRegisterBrowser = true }, null);
             }
 
             byte[] bytes;
@@ -60,16 +60,13 @@ public sealed class SettingsStore
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                return new SettingsLoadResult(new AppSettings(), "Ayar dosyası okunamadı (varsayılanlar kullanılıyor): " + ex.Message);
+                return new SettingsLoadResult(new AppSettings { LoadedAutoRegisterBrowser = true },
+                    "Ayar dosyası okunamadı (varsayılanlar kullanılıyor): " + ex.Message);
             }
 
             try
             {
-                ReadOnlySpan<byte> json = bytes;
-                var bom = Encoding.UTF8.Preamble;
-                var file = JsonSerializer.Deserialize(
-                    json.StartsWith(bom) ? json[bom.Length..] : json, SettingsJsonContext.Default.SettingsFile);
-                if (file is { FormatVersion: 1 or SettingsFile.CurrentFormatVersion })
+                if (ParseFile(bytes) is { } file)
                 {
                     if (file is { FormatVersion: 1, DefaultConnections: 4 })
                     {
@@ -97,7 +94,7 @@ public sealed class SettingsStore
 
             var backup = BackupBadFile();
             return new SettingsLoadResult(
-                new AppSettings(),
+                new AppSettings { LoadedAutoRegisterBrowser = true },
                 backup is null
                     ? "Ayar dosyası bozuk ya da desteklenmeyen sürümde; varsayılanlar kullanılıyor."
                     : $"Ayar dosyası bozuk ya da desteklenmeyen sürümde; yedeği alındı ({System.IO.Path.GetFileName(backup)}), varsayılanlar kullanılıyor.");
@@ -109,14 +106,52 @@ public sealed class SettingsStore
     {
         ArgumentNullException.ThrowIfNull(settings);
         var normalized = settings.Clone().Normalize();
-        lock (_lock)
+        lock (SettingsLock)
         {
+            // Tarayıcı düğmeleri kendi tercihini hemen kaydeder. Daha önce açılmış bir ayar kopyası bunu ezmesin.
+            if (normalized.LoadedAutoRegisterBrowser == normalized.AutoRegisterBrowser && ReadCurrentFile() is { } current)
+            {
+                normalized.AutoRegisterBrowser = current.AutoRegisterBrowser;
+            }
+
             var file = ToFile(normalized, out var credentialsUnavailable);
             normalized.ProxyCredentialsUnavailable = credentialsUnavailable;
             WriteFile(file);
+            normalized.LoadedAutoRegisterBrowser = normalized.AutoRegisterBrowser;
         }
 
         return normalized;
+    }
+
+    /// <summary>Tarayıcı düğmesinin tercihini diğer ayarlara dokunmadan hemen kaydeder.</summary>
+    public void SaveBrowserAutoRegistration(bool enabled)
+    {
+        lock (SettingsLock)
+        {
+            var file = ReadCurrentFile() ?? new SettingsFile();
+            file.AutoRegisterBrowser = enabled;
+            WriteFile(file);
+        }
+    }
+
+    private SettingsFile? ReadCurrentFile()
+    {
+        try
+        {
+            return ParseFile(File.ReadAllBytes(Path));
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static SettingsFile? ParseFile(ReadOnlySpan<byte> json)
+    {
+        var bom = Encoding.UTF8.Preamble;
+        var file = JsonSerializer.Deserialize(
+            json.StartsWith(bom) ? json[bom.Length..] : json, SettingsJsonContext.Default.SettingsFile);
+        return file is { FormatVersion: 1 or SettingsFile.CurrentFormatVersion } ? file : null;
     }
 
     private void WriteFile(SettingsFile file)
@@ -169,6 +204,7 @@ public sealed class SettingsStore
             ComputeHash = s.ComputeHash,
             MonitorClipboard = s.MonitorClipboard,
             StartWithWindows = s.StartWithWindows,
+            AutoRegisterBrowser = s.AutoRegisterBrowser,
             ShowCompletionDialog = s.ShowCompletionDialog,
             ScheduleEnabled = s.ScheduleEnabled,
             ScheduleStart = s.ScheduleStart,
@@ -227,6 +263,8 @@ public sealed class SettingsStore
             ComputeHash = f.ComputeHash,
             MonitorClipboard = f.MonitorClipboard,
             StartWithWindows = f.StartWithWindows,
+            AutoRegisterBrowser = f.AutoRegisterBrowser,
+            LoadedAutoRegisterBrowser = f.AutoRegisterBrowser,
             ShowCompletionDialog = f.ShowCompletionDialog,
             ScheduleEnabled = f.ScheduleEnabled,
             ScheduleStart = f.ScheduleStart,
@@ -346,6 +384,8 @@ internal sealed class SettingsFile
     public bool MonitorClipboard { get; set; }
 
     public bool StartWithWindows { get; set; }
+
+    public bool AutoRegisterBrowser { get; set; } = true;
 
     /// <summary>Biçim sürümü artırılmadan eklendi: eski dosyada yoksa varsayılan true okunur.</summary>
     public bool ShowCompletionDialog { get; set; } = true;

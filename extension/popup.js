@@ -182,7 +182,6 @@ async function init() {
   el("autoCapture").checked = s.autoCapture;
   el("extensions").value = s.extensions;
   el("minSizeMb").value = s.minSizeMb;
-  el("autoStart").checked = s.autoStart;
 
   // İzin kullanıcı tarafından tarayıcıdan geri alınmış olabilir.
   var granted = false;
@@ -198,7 +197,6 @@ async function init() {
   extensionApi.runtime.sendMessage({ kind: "acknowledgeError" }).catch(function () {});
 
   el("autoCapture").addEventListener("change", function () { save({ autoCapture: el("autoCapture").checked }); });
-  el("autoStart").addEventListener("change", function () { save({ autoStart: el("autoStart").checked }); });
   el("extensions").addEventListener("change", function () { save({ extensions: parseExtensions(el("extensions").value).join(",") }); });
   el("minSizeMb").addEventListener("change", function () {
     var n = Math.max(0, Number(el("minSizeMb").value) || 0);

@@ -176,10 +176,9 @@ function isValidFileName(name) {
 }
 
 async function sendDownload(url, referer, fileName, settings, refresh, size, includeReferer, media) {
-  var msg = { v: 1, url: url, start: !!settings.autoStart };
+  var msg = { v: 1, url: url, start: false };
   if (refresh) {
     msg.refresh = true;
-    msg.start = false;
   }
   if (Number.isSafeInteger(size) && size > 0) { msg.size = size; }
   // YouTube indirmesi yt-dlp ile yapılır ve tarayıcı oturumunu kullanmaz: cookie ve referer hiçbir koşulda gönderilmez.

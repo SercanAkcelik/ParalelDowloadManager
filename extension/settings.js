@@ -11,11 +11,10 @@ var MEDIA_PERMISSIONS = { origins: ALL_SITES.origins, permissions: ["webRequest"
 var MEDIA_TAB_PREFIX = "mediaTab:";
 
 var DEFAULT_SETTINGS = {
-  autoCapture: false,
+  autoCapture: true,
   extensions: "zip,rar,7z,tar,gz,exe,msi,iso,dmg,pkg,deb,apk,mp4,mkv,avi,mov,mp3,flac,pdf",
   minSizeMb: 1,
-  sendCookies: false,
-  autoStart: false
+  sendCookies: false
 };
 
 function loadSettings() {

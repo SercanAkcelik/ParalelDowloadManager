@@ -75,6 +75,11 @@ public sealed class AppSettings
     /// <summary>HKCU Run değeriyle Windows oturumu açılınca tepside başlat (varsayılan kapalı).</summary>
     public bool StartWithWindows { get; set; }
 
+    /// <summary>NativeHost varsa tarayıcı kaydını açılışta tamamla veya onar.</summary>
+    public bool AutoRegisterBrowser { get; set; } = true;
+
+    internal bool? LoadedAutoRegisterBrowser { get; set; }
+
     /// <summary>İndirme başarıyla bitince küçük "tamamlandı" penceresi göster (varsayılan açık; dosyada alan yoksa da açık okunur).</summary>
     public bool ShowCompletionDialog { get; set; } = true;
 

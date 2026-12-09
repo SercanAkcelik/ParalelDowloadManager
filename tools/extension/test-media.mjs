@@ -52,7 +52,8 @@ function browserFixture() {
         async get(keys) {
           if (keys === null) { return structuredClone(data); }
           if (typeof keys === "string") { return { [keys]: structuredClone(data[keys]) }; }
-          return { ...keys, ...structuredClone(data) };
+          return Object.fromEntries(Object.entries(keys).map(([key, fallback]) =>
+            [key, structuredClone(Object.hasOwn(data, key) ? data[key] : fallback)]));
         },
         async set(values) { Object.assign(data, structuredClone(values)); },
         async remove(keys) { for (const key of [keys].flat()) { delete data[key]; } }
@@ -91,7 +92,14 @@ function browserFixture() {
         }
       },
       contextMenus: { onClicked: event("menu") },
-      downloads: { onCreated: event("download") },
+      downloads: {
+        onCreated: event("download"),
+        async pause() {},
+        async search() { return []; },
+        async cancel() {},
+        async erase({ id }) { return [id]; },
+        async resume() {}
+      },
       tabs: {
         async query() { return [state.active]; },
         onRemoved: event("removed"),
@@ -111,7 +119,7 @@ function browserFixture() {
     }
 
     return {
-      emit(name, ...args) { for (const listener of events[name]) { listener(...args); } },
+      async emit(name, ...args) { await Promise.all(events[name].map(listener => listener(...args))); },
       async settle() { await vm.runInContext("mediaStateQueue.then(() => badgeQueue)", context); },
       message(message) {
         return new Promise(resolve => {
@@ -125,6 +133,37 @@ function browserFixture() {
     };
   }
   return { start, state };
+}
+
+for (const firefox of [false, true]) {
+  const browserName = firefox ? "Firefox" : "Chromium";
+  const download = {
+    id: 1,
+    url: "https://files.example/archive.zip",
+    filename: "archive.zip",
+    referrer: "https://files.example/releases",
+    state: "in_progress",
+    totalBytes: 1024 * 1024
+  };
+
+  test(`${browserName} captures a matching download with default settings`, async () => {
+    const { start, state } = browserFixture();
+    const background = start(firefox);
+    await background.emit("download", download);
+    assert.deepEqual(state.sent, [{
+      v: 1, url: download.url, start: false, size: download.totalBytes, fileName: "archive.zip"
+    }]);
+  });
+
+  test(`${browserName} sends start false even with a saved autoStart value`, async () => {
+    const { start, state } = browserFixture();
+    state.local.autoStart = true;
+    state.local.autoCapture = true;
+    const background = start(firefox);
+    await background.emit("download", download);
+    await background.emit("menu", { menuItemId: "boltfetch-download", linkUrl: download.url });
+    assert.deepEqual(state.sent.map(message => message.start), [false, false]);
+  });
 }
 
 for (const firefox of [false, true]) {

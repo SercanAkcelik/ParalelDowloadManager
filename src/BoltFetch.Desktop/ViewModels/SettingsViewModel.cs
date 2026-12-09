@@ -165,7 +165,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         public required string Extensions { get; set; }
     }
 
-    /// <summary>Tarayıcı entegrasyonu durumu (Kaydet/Kaldır anında uygulanır; ayarlar dosyasına yazılmaz).</summary>
+    /// <summary>Tarayıcı entegrasyonu durumu (Kaydet/Kaldır anında uygulanır).</summary>
     [ObservableProperty]
     private string _browserStatus;
 
@@ -184,7 +184,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             return;
         }
 
-        var error = _browser.Run(register);
+        var error = _browser.RunFromSettings(register);
         BrowserStatus = _browser.StatusText;
         if (error is not null)
         {
