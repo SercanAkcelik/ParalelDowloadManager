@@ -36,6 +36,7 @@ public static class IpcProtocol
                     Cookie = request.Capture?.Cookie,
                     FileName = request.Capture?.FileName,
                     Refresh = request.Capture?.Refresh ?? false,
+                    Browser = request.Capture?.FromBrowser ?? false,
                     Size = request.Capture?.TotalBytes,
                     Media = global::BoltFetch.Media.MediaDetector.ToHint(request.Capture?.Media),
                 },
@@ -113,6 +114,11 @@ public static class IpcProtocol
                     throw new IpcProtocolException("media \"youtube\" yalnız bir YouTube video adresiyle kullanılabilir.");
                 }
 
+                if (wire.Browser)
+                {
+                    capture = CaptureValidator.MarkFromBrowser(capture);
+                }
+
                 return new CommandLineRequest(CommandKind.Add, uri, wire.Start, Capture: capture);
             default:
                 throw new IpcProtocolException("Bilinmeyen kind.");
@@ -150,6 +156,9 @@ internal sealed class WireMessage
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Refresh { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Browser { get; set; }
 
     public long? Size { get; set; }
 

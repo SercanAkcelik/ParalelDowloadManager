@@ -105,11 +105,11 @@ public sealed class Phase13aTests
     }
 
     [Fact]
-    public void Parse_Minimal_HasNoCapture()
+    public void Parse_Minimal_HasOnlyBrowserMarker()
     {
         var r = NativeMessageProtocol.ParseRequest(Encoding.UTF8.GetBytes("{\"v\":1,\"url\":\"http://example.com/x\"}"));
         Assert.False(r.Start);
-        Assert.Null(r.Capture);
+        Assert.Equal(new CaptureOptions { FromBrowser = true }, r.Capture); // yalnız kaynak işareti; başka meta veri yok
     }
 
     public static TheoryData<string> BadBodies => new()

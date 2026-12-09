@@ -89,6 +89,10 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string? _resumeWarning;
 
+    /// <summary>Başarılı dosya ön izlemesinin bildirdiği boyut (bilinmiyorsa/akışta/hatada null); onay penceresi kullanır.</summary>
+    [ObservableProperty]
+    private long? _probedBytes;
+
     private static readonly HlsVariantChoice HighestVariant = new("En yüksek kalite", null);
 
     /// <summary>Tek URL bir HLS (.m3u8) akışıysa true: ön izleme varyantları listeler, boyut bilinmez.</summary>
@@ -130,8 +134,12 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
     private bool _ytDlpMissing;
 
     /// <summary>Seçilen kalite ses+görüntü ayrı gerektiriyor ve ffmpeg yok: "ffmpeg'i kur…" önerilir.</summary>
-    public bool FfmpegMissing => IsYouTube && !_ffmpegAvailable
-        && SelectedYouTubeChoice is { } choice && (choice.RequiresFfmpeg || YtDlpClient.SelectorNeedsFfmpeg(choice.FormatSelector)); // kuyrukla aynı kural
+    public bool FfmpegMissing => !_ffmpegAvailable && (IsYouTube
+        ? SelectedYouTubeChoice is { } choice && (choice.RequiresFfmpeg || YtDlpClient.SelectorNeedsFfmpeg(choice.FormatSelector)) // kuyrukla aynı kural
+        : IsHeightStream && _streamSeparateAudio);
+
+    /// <summary>HLS/DASH ön izlemesi ses ve görüntünün ayrı akışlarda olduğunu gösterdi (birleştirme için ffmpeg gerekir).</summary>
+    private bool _streamSeparateAudio;
 
     /// <summary>Canlı yayın/DRM gibi indirilemeyecek video: Ekle kapanır.</summary>
     [ObservableProperty]
@@ -218,11 +226,18 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         _captureOrigin is not null && CaptureOptions.IsSameOrigin(url, _captureOrigin) ? _capture : null;
 
     private (IReadOnlyList<KeyValuePair<string, string>> Headers, string? Cookie) CredentialsFor(
-        Uri url, IReadOnlyList<KeyValuePair<string, string>> headers)
+        Uri url, IReadOnlyList<KeyValuePair<string, string>> headers, bool forProbe = false)
     {
         var capture = CaptureFor(url);
         if (capture?.Referer is { } referer && !headers.Any(h => h.Key.Equals("Referer", StringComparison.OrdinalIgnoreCase)))
         {
+            // Kullanıcı karar vermeden giden ön izleme: çapraz kökende Referer yalnız kökene indirilir (yol/sorgu oturum bilgisi taşıyabilir).
+            // Kullanıcı onayladıktan sonra asıl istek tam Referer'ı taşır.
+            if (forProbe && !CaptureOptions.IsSameOrigin(url, referer))
+            {
+                referer = new Uri(referer.GetLeftPart(UriPartial.Authority) + "/");
+            }
+
             headers = [.. headers, new("Referer", referer.AbsoluteUri)];
         }
 
@@ -387,6 +402,7 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         CancelProbe(); // eski görev kendi CTS'sini finally'de dispose eder
         _probeCts = null;
         ResumeWarning = null;
+        ProbedBytes = null;
         var credentialsValid = TryGetHeaders(out var headers);
 
         if (valid.Count == 0)
@@ -410,7 +426,7 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var credentials = CredentialsFor(valid[0], headers);
+        var credentials = CredentialsFor(valid[0], headers, forProbe: true);
         var cts = new CancellationTokenSource();
         _probeCts = cts;
         IsProbing = true;
@@ -470,6 +486,7 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
             }
 
             PreviewText = $"{preview.FileName} — {Formatting.Bytes(preview.TotalBytes)}\nDevam ettirilebilir: {(preview.CanResume ? "evet" : "hayır")}";
+            ProbedBytes = preview.TotalBytes;
             ResumeWarning = preview.CanResume
                 ? null
                 : "Bu sunucu devam etmeyi (resume) desteklemiyor: duraklatılan ya da kesilen indirme baştan başlar.";
@@ -530,6 +547,8 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         }
 
         SetVariants(variants);
+        // Ayrı ses grubu olan varyant varsa indirme ffmpeg ister (kesin seçim indirme anında yapılır; burada ihtiyatlı).
+        SetStreamFfmpegNeed(variants.Any(static v => v.AudioGroup is not null));
         PreviewText = "HLS akışı — boyut bilinmiyor (akış)\n" + (variants.Count == 0
             ? "Tek kalite; ses ve görüntü birlikte indirilir."
             : $"{Variants.Count - 1} kalite seçeneği. Seçilen kaliteye kadar en yüksek varyant indirilir.");
@@ -557,10 +576,18 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         var heights = manifest.VideoRepresentations.Where(static v => v.Height is > 0).Select(static v => v.Height!.Value).Distinct().OrderDescending().ToArray();
         SetHeights(heights);
         var separate = manifest.VideoRepresentations.Count > 0 && manifest.AudioRepresentations.Count > 0;
+        SetStreamFfmpegNeed(separate);
         PreviewText = "DASH akışı — boyut bilinmiyor (akış)\n" + (separate
             ? "Ses ve görüntü ayrı iner ve ffmpeg ile birleştirilir (ffmpeg yoksa kurulum önerilir). "
             : "Tek iz; ffmpeg gerekmez. ")
             + (heights.Length > 0 ? $"{heights.Length} kalite seçeneği." : string.Empty);
+    }
+
+    private void SetStreamFfmpegNeed(bool separateAudio)
+    {
+        _streamSeparateAudio = separateAudio;
+        _ffmpegAvailable = !separateAudio || _youTube.FindFfmpeg(ConfiguredPath(_settings.FfmpegPath)) is not null;
+        OnPropertyChanged(nameof(FfmpegMissing));
     }
 
     private static string? ConfiguredPath(string? path) => string.IsNullOrWhiteSpace(path) ? null : path.Trim().Trim('"');
@@ -573,6 +600,7 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         YtDlpMissing = false;
         YouTubeBlocked = false;
         _ffmpegAvailable = true;
+        _streamSeparateAudio = false;
         OnPropertyChanged(nameof(FfmpegMissing));
     }
 

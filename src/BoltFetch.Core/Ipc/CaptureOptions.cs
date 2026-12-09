@@ -14,6 +14,9 @@ public sealed record CaptureOptions
 
     public bool Refresh { get; init; }
 
+    /// <summary>İstek tarayıcı uzantısından geldi (başka meta veri olmasa da). Masaüstü bu isteklerde sormadan başlatmaz, onay penceresi açar.</summary>
+    public bool FromBrowser { get; init; }
+
     public long? TotalBytes { get; init; }
 
     /// <summary>Tarayıcının bildirdiği akış türü ipucu (<see cref="global::BoltFetch.Media.MediaKind.Hls"/> ya da <see cref="global::BoltFetch.Media.MediaKind.Dash"/> ya da <see cref="global::BoltFetch.Media.MediaKind.YouTube"/>); yoksa null.</summary>
@@ -26,7 +29,7 @@ public sealed record CaptureOptions
     public static bool IsSameOrigin(Uri a, Uri b) =>
         Uri.Compare(a, b, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) == 0;
 
-    public bool IsEmpty => Referer is null && Cookie is null && FileName is null && !Refresh && TotalBytes is null && Media is null;
+    public bool IsEmpty => Referer is null && Cookie is null && FileName is null && !Refresh && !FromBrowser && TotalBytes is null && Media is null;
 
     /// <summary>Değerler (özellikle cookie) hiçbir metne sızmasın diye yalnız hangi alanların dolu olduğu yazılır.</summary>
     public override string ToString() =>
@@ -39,6 +42,9 @@ public static class CaptureValidator
     public const int MaxRefererLength = 8 * 1024;
     public const int MaxCookieLength = 32 * 1024;
     public const int MaxFileNameLength = 255;
+
+    /// <summary>Tarayıcıdan gelen bir isteğin metadata'sı: alanlar boş olsa da <see cref="CaptureOptions.FromBrowser"/> ile null olmayan bir sonuç döner.</summary>
+    public static CaptureOptions MarkFromBrowser(CaptureOptions? options) => (options ?? new CaptureOptions()) with { FromBrowser = true };
 
     /// <summary>Alanlar boşsa <c>options</c> null döner. Geçersizse false ve değer içermeyen hata.</summary>
     public static bool TryValidate(

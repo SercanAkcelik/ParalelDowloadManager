@@ -141,7 +141,7 @@ public static class NativeMessageProtocol
                 throw new NativeMessageException(captureError);
             }
 
-            return new NativeHostRequest(uri, start, capture);
+            return new NativeHostRequest(uri, start, CaptureValidator.MarkFromBrowser(capture)); // native mesaj her zaman tarayıcı uzantısından gelir
         }
     }
 

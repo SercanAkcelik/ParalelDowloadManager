@@ -309,7 +309,7 @@ public sealed class Phase18bTests : IDisposable
         await WaitForAsync(() => !vm.IsProbing);
         Assert.StartsWith("file", vm.PreviewText, StringComparison.Ordinal);
         Assert.Contains(server.Requests, r => r.Method == "HEAD" && r.GetHeader("Authorization") == authorization
-            && r.GetHeader("Cookie") == "session=manual" && r.GetHeader("Referer") == "https://example.test/from"
+            && r.GetHeader("Cookie") == "session=manual" && r.GetHeader("Referer") == "https://example.test/" /* probe: çapraz kökende yalnız köken */
             && r.GetHeader("X-Api-Key") == "key");
         vm.AddCommand.Execute(null);
         var manual = Assert.Single(vm.Result);

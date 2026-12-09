@@ -15,6 +15,9 @@ public interface IDialogService
     IReadOnlyList<AddDownloadRequest>? ShowAddUrl(string? initialUrl, CaptureOptions? capture, Uri? captureOrigin) =>
         ShowAddUrl(initialUrl);
 
+    /// <summary>Tarayıcıdan yakalanan indirme için küçük onay penceresi; İndir/Sonra indir → true, iptal → false. Varsayılan: gösterilmez.</summary>
+    bool ShowCaptureConfirm(CaptureConfirmViewModel viewModel) => false;
+
     bool ShowCredentials(CredentialsViewModel viewModel) => false;
 
     /// <summary>Ayarlar penceresini açar; kaydedilirse yeni ayarlar, iptalde null.</summary>

@@ -334,13 +334,14 @@ public partial class App : Application
 
         if (request is { Kind: CommandKind.Add, Url: { } url })
         {
-            if (_viewModel.TryCaptureChangeUrl(url, request.Capture))
+            // Adres değiştirme yakalaması yalnız tarayıcı kaynaklı isteklerde (Capture != null); komut satırı --add bu yolu tüketemez.
+            if (request.Capture is not null && _viewModel.TryCaptureChangeUrl(url, request.Capture))
             {
                 Interlocked.Decrement(ref _outstanding);
                 return;
             }
 
-            var start = request.Start && request.Capture?.Refresh != true;
+            var start = request.Start && request.Capture is null; // yakalamalar her zaman sorulur (uzantının start bayrağı yok sayılır)
             _pending.Enqueue(new PendingAdd([url], start, request.Capture)); // sayaç Pump'ta kuyruktan çıkarılınca düşer
             if (start)
             {
@@ -410,13 +411,33 @@ public partial class App : Application
 
                 if (request.Start)
                 {
-                    // Önce indirme başlar, pencere ardından öne gelir (gösterim/çizim isteği geciktirmez).
+                    // Komut satırı --add --start (yakalama yok): önce indirme başlar, pencere ardından öne gelir (gösterim/çizim isteği geciktirmez).
                     foreach (var url in request.Urls)
                     {
                         _viewModel.AddAndStart(url, request.Capture);
                     }
 
                     BringToFront();
+                    continue;
+                }
+
+                if (CaptureConfirmViewModel.Applies(request.Capture))
+                {
+                    BringToFront();
+                    foreach (var url in request.Urls)
+                    {
+                        try
+                        {
+                            _viewModel.OpenCaptureConfirm(url, request.Capture!);
+                        }
+                        catch (Exception ex)
+                        {
+                            // Onay penceresi açılamazsa yakalama sessizce kaybolmasın; Ekle penceresine düş.
+                            Trace.TraceError("PDM: onay penceresi açılamadı: " + ex);
+                            _viewModel.OpenAddDialogFor(url, request.Capture);
+                        }
+                    }
+
                     continue;
                 }
 

@@ -413,6 +413,19 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Tek örnek IPC / <c>--add</c>: URL dolu Ekle penceresini açar (start=false). Tarayıcıdan geldiyse referer/cookie yalnız aynı köken (şema+host+port) için taşınır.</summary>
     public void OpenAddDialogFor(Uri url, CaptureOptions? capture = null) => AddUrlCore(url.AbsoluteUri, capture, url);
 
+    /// <summary>Tarayıcıdan yakalanan indirme: küçük onay penceresi; İndir → ekle+başlat, Sonra indir → ekle (duraklatılmış), İptal → hiçbir şey.</summary>
+    public void OpenCaptureConfirm(Uri url, CaptureOptions capture)
+    {
+        using var vm = CreateCaptureConfirmViewModel(url, capture);
+        if (_dialogs.ShowCaptureConfirm(vm) && vm.Result is { Count: > 0 } requests)
+        {
+            AddRequests(requests);
+        }
+    }
+
+    public CaptureConfirmViewModel CreateCaptureConfirmViewModel(Uri url, CaptureOptions capture) =>
+        new(CreateAddUrlViewModel(url.AbsoluteUri, capture, url), capture);
+
     /// <summary>Sürükle-bırak: birden çok URL, Ekle penceresinin çok satırlı alanında (start=false).</summary>
     public void OpenAddDialogFor(IReadOnlyList<Uri> urls) =>
         AddUrlCore(string.Join(Environment.NewLine, urls.Select(static u => u.AbsoluteUri)));

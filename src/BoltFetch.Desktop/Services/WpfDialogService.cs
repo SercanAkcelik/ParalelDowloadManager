@@ -35,6 +35,9 @@ public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IChang
         return window.ShowDialog() == true ? vm.Result : null;
     }
 
+    public bool ShowCaptureConfirm(CaptureConfirmViewModel viewModel) =>
+        new CaptureConfirmWindow(viewModel) { Owner = Owner }.ShowDialog() == true;
+
     public AppSettings? ShowSettings(AppSettings current)
     {
         var vm = new SettingsViewModel(current, this, BrowserIntegration.CreateDefault(), FfmpegSetupService.Default, YouTubeServices.Default);
