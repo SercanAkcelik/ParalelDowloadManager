@@ -386,6 +386,25 @@ public sealed class Phase19Tests : IDisposable
     }
 
     [Fact]
+    public async Task Desktop_set_completion_action_updates_status_text_and_notifies()
+    {
+        await using var manager = NewManager();
+        using var vm = new QueueAutomationViewModel(manager, new AppSettings(), new FakeTimeProvider(), TimeZoneInfo.Utc,
+            work => work(), new FakePowerActions(), new FakeExecutionStateGuard());
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        Assert.Null(vm.CompletionStatusText);
+        vm.SetCompletionActionCommand.Execute(QueueCompletionAction.Sleep);
+
+        Assert.Equal(QueueCompletionAction.Sleep, vm.CompletionAction);
+        Assert.Equal("Bitince: Uyku", vm.CompletionStatusText);
+        Assert.Contains(nameof(QueueAutomationViewModel.CompletionStatusText), changed);
+        vm.SetCompletionActionCommand.Execute(QueueCompletionAction.None);
+        Assert.Null(vm.CompletionStatusText);
+    }
+
+    [Fact]
     public async Task Desktop_schedule_resumes_and_pauses_the_queue_and_can_be_disabled()
     {
         await using var manager = NewManager();

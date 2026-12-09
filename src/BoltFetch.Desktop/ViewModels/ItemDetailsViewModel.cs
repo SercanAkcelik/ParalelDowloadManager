@@ -57,6 +57,14 @@ public sealed partial class ItemDetailsViewModel : ObservableObject, IDisposable
 
     public ICommand ErrorActionCommand { get; }
 
+    // ---- akış rozeti (satırdan; medya türü öğe oluşturulunca sabittir) ----
+
+    public bool IsStream => _row.IsStream;
+
+    public string StreamBadge => _row.StreamBadge;
+
+    public string StreamBadgeTooltip => _row.StreamBadgeTooltip;
+
     // ---- kaynak / nihai URL, doğrulayıcı ----
 
     public string SourceUrl => Item.Url.AbsoluteUri; // kopyalanabilir: kaçışlar çözülmez

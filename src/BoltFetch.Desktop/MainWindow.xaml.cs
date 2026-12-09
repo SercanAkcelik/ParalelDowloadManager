@@ -26,6 +26,7 @@ public partial class MainWindow : Window
             Grid.ScrollIntoView(row);
         };
         Loaded += (_, _) => _viewModel.Initialize();
+        SizeChanged += (_, _) => ClampDetailsHeight();
         // Küçült → tepsi: pencere gizlenir (görev çubuğundan kalkar); simge tepside zaten hep görünür.
         StateChanged += (_, _) =>
         {
@@ -92,11 +93,57 @@ public partial class MainWindow : Window
     private void OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) =>
         _viewModel.SetSelection(Grid.SelectedItems.OfType<DownloadItemViewModel>());
 
-    /// <summary>Ayrıntı panelinin yüksekliği: yukarı sürükleme büyütür; liste için en az 120 DIP kalır.</summary>
-    private void OnSplitterDrag(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+    private const double MinListHeight = 160;
+    private bool _detailsSized;
+
+    /// <summary>Ayrıntı panelinin üst sınırı: liste için en az <see cref="MinListHeight"/> DIP kalır (panel kapalıyken sınır yok sayılır).</summary>
+    private double MaxDetailsHeight() =>
+        Math.Max(60, ListHost.ActualHeight + (DetailsExpander.IsExpanded ? DetailsScroll.ActualHeight : 0) - MinListHeight);
+
+    private void ClampDetailsHeight()
     {
-        var maxHeight = Math.Max(60, ActualHeight - 260);
-        DetailsScroll.Height = Math.Clamp(DetailsScroll.Height - e.VerticalChange, 60, maxHeight);
+        if (DetailsExpander.IsExpanded)
+        {
+            DetailsScroll.Height = Math.Clamp(DetailsScroll.Height, 60, MaxDetailsHeight());
+        }
+    }
+
+    /// <summary>İlk açılışta yükseklik pencerenin ~%40'ı (en çok 260); her açılışta liste payı korunur.</summary>
+    private void OnDetailsExpanded(object sender, RoutedEventArgs e) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_detailsSized)
+            {
+                _detailsSized = true;
+                DetailsScroll.Height = Math.Min(260, ActualHeight * 0.4);
+            }
+
+            UpdateLayout();
+            ClampDetailsHeight();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+
+    /// <summary>Yukarı sürükleme paneli büyütür; liste için en az 160 DIP kalır.</summary>
+    private void OnSplitterDrag(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e) =>
+        DetailsScroll.Height = Math.Clamp(DetailsScroll.Height - e.VerticalChange, 60, MaxDetailsHeight());
+
+    /// <summary>"Kuyruk bitince" öğeleri OneWay bağlı; tıklamada WPF'nin çevirdiği işareti bağdaki değere döndürür (komut yeni değeri yine yazar).</summary>
+    private void OnCompletionActionClick(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is System.Windows.Controls.MenuItem { IsCheckable: true } item)
+        {
+            item.GetBindingExpression(System.Windows.Controls.MenuItem.IsCheckedProperty)?.UpdateTarget();
+        }
+    }
+
+    /// <summary>Sağ tık: tıklanan satır seçili değilse önce tek seçim yapılır; seçiliyse çoklu seçim korunur.</summary>
+    private void OnGridRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject source
+            && FindRowObject(source) is { IsSelected: false } row)
+        {
+            Grid.SelectedItems.Clear();
+            row.IsSelected = true;
+        }
     }
 
     /// <summary>Fare tekeri tık başına ~3 satır (48 DIP) kaydırır (içteki kontroller olayı yutmasın).</summary>
@@ -106,6 +153,30 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    /// <summary>"Diğer" menüsü: ContextMenu doğrudan açılır (yerleşim düğmenin altı).</summary>
+    private void OnMoreClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { ContextMenu: { } menu } target)
+        {
+            menu.PlacementTarget = target;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+    }
+
+    /// <summary>"Zamanlayıcı…": Ayarlar penceresini Zamanlayıcı bölümünde açar.</summary>
+    private void OnOpenScheduler(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.OpenSettingsCommand.CanExecute(null))
+        {
+            SettingsWindow.RequestedSection = "Zamanlayıcı";
+            _viewModel.OpenSettingsCommand.Execute(null);
+        }
+    }
+
+    /// <summary>Sağ tık menüsü "Ayrıntılar": ContextMenu görsel ağaçta olmadığından ElementName yerine code-behind.</summary>
+    private void OnShowDetails(object sender, RoutedEventArgs e) => DetailsExpander.IsExpanded = true;
+
     private void OnRowDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (e.OriginalSource is DependencyObject source && FindRow(source) && _viewModel.OpenFileCommand.CanExecute(null))
@@ -114,19 +185,21 @@ public partial class MainWindow : Window
         }
     }
 
-    private static bool FindRow(DependencyObject source)
+    private static bool FindRow(DependencyObject source) => FindRowObject(source) is not null;
+
+    private static System.Windows.Controls.DataGridRow? FindRowObject(DependencyObject? source)
     {
         while (source is not null)
         {
-            if (source is System.Windows.Controls.DataGridRow)
+            if (source is System.Windows.Controls.DataGridRow row)
             {
-                return true;
+                return row;
             }
 
             source = System.Windows.Media.VisualTreeHelper.GetParent(source);
         }
 
-        return false;
+        return null;
     }
 
     private void OnGridKeyDown(object sender, KeyEventArgs e)

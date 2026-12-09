@@ -1,5 +1,29 @@
 # REVIEW arşivi (kapatılmış bölümler)
 
+# REVIEW — UI yeniden tasarım (revize 1) — ✅ Kapatıldı
+
+### Kaynak: Opus + Codex çapraz incelemesi, ekran kontrolü
+
+Brief: `docs/briefs/ui-redesign.md`. Codex inceleme dökümü: `docs/briefs/ui-redesign-codex-inceleme.md`.
+
+Görsel (ekran görüntüsünden):
+1. **Vurgu rengi tutarsız.** Fluent onay kutusu/radyo/TextBox odak çizgisi sistem vurgusunu (bu makinede mor) kullanıyor, bizim düğmeler #005FB8. Theme.xaml'da Fluent'in vurgu kaynaklarını (SystemAccentColor, SystemAccentColorLight1-3, SystemAccentColorDark1-3 ve bunlardan türeyen Accent* fırçaları — Fluent.xaml'daki gerçek anahtar adlarına bak) #005FB8 ailesine sabitle. Çalışma anında onay kutusunun mavi olduğunu doğrula.
+2. **Pencere kenarında renkli çerçeve.** Tüm pencerelerde içerik çevresinde ~8px pembe/gri tonlu (Mica/backdrop) çerçeve görünüyor; içerik beyaz, kenar tonlu. `DialogWindow` stilinde arka plan tüm pencereyi düz SurfaceBrush ile kaplamalı (backdrop'ı kapat ya da Fluent Window şablonundaki iç boşluk/kenarlığı sıfırla). Hiçbir pencerede tonlu kenar kalmasın.
+3. **Hız sütunu:** etkin olmayan satırlarda iki satır "—" görünüyor. `AcceptsProgress` false iken Hız sütunu boş kalsın. Başlık ile değer hizası aynı olsun (ikisi de sağa ya da ikisi de sola).
+4. **Ayrıntı ayırıcısı** (DetailsSplitter) kalın gri bant gibi; görünür çizgi 1px DividerBrush olsun, tutma alanı ~6px şeffaf kalsın.
+5. **Ayrıntı panelinde hata tekrarı:** üstte bant zaten mesaj+eylem düğmesini gösteriyor. Paneldeki "Hata" bölümünde yalnız ham hata metni (RawErrorText) ve gerekirse ErrorDetail kalsın; eylem düğmesi ve büyük kırmızı mesaj kaldırılabilir — ama binding yolları başka yerde (bantta) bulunduğu için sorun yok.
+
+Codex bulguları (kabul):
+6. **Kuyruk bitince işareti görünmüyor** (Fluent, işaret alanını IsCheckable=True iken çiziyor). IsCheckable=True yap; tıklamada WPF'nin IsChecked'i kendisi çevirmesine karşı OneWay bağ + komut zaten değeri ayarlıyor; seçili öğeye tekrar tıklayınca işaret düşmemeli (gerekirse Click'te `e.Handled`/bağı yeniden okut). Etiketleri mümkünse `CompletionActions`'tan üret; olmuyorsa sabit kalabilir.
+7. **Durum çubuğu taşma:** sağdaki göstergeleri genişliği sınırlı yap (Grid sütunu / WrapPanel), PersistWarning'e tam metni gösteren ToolTip. `CompletionStatusText` ile `CompletionWarning` tekrarını azalt: durum çubuğunda tek gösterge yeterli — Uyku/Kapat iken WarningBrush ile `CompletionWarning` metni, Çık iken `CompletionStatusText`.
+8. **Ayrıntılar açılınca liste çok küçülüyor.** Açılışta ve pencere boyutu değişince DetailsScroll.Height'ı, liste için en az ~160 DIP kalacak şekilde sınırla (SizeChanged + expander Expanded). Varsayılan açılış yüksekliği pencerenin ~%40'ı, en çok 260.
+9. **Liste klavye odağı:** satıra `IsKeyboardFocusWithin` iken görünür odak işareti (ör. 1px AccentBrush iç kenar veya sol 2px çizgi). PrimaryButton'a `IsDefaulted` görünümü.
+10. **Sağ tık hedef satırı seçmiyor:** fareyle sağ tıklanan satır seçili değilse önce onu tek seçim yap (zaten seçiliyse çoklu seçimi koru). DataGrid `PreviewMouseRightButtonDown` ile.
+11. **ScheduleEnabled bildirimi:** yalnız bool değiştiğinde ve `_scheduler.Update` sonrasında bildir.
+12. **CompletionStatusText** eşleşme yoksa null döndürsün (`FirstOrDefault`); `SetCompletionAction` tanımsız enum değerini (`Enum.IsDefined`) yok saysın.
+
+Kapsam dışı (not): Adres değiştir / Araç kurulumu / Güç geri sayımı pencerelerinde Escape ile iptal HEAD'de de yoktu; bu turda eklenmiyor.
+
 # REVIEW — Faz 18a (revize 1) — ✅ Kapatıldı
 
 ### Faz 18a — Bölüm A (Core) revize 1 (kaynak: Codex incelemesi `docs/briefs/18a-codex-inceleme.md` + Opus)

@@ -54,7 +54,32 @@ public sealed partial class QueueAutomationViewModel : ObservableObject, IDispos
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CompletionWarning))]
     [NotifyPropertyChangedFor(nameof(CountdownMessage))]
+    [NotifyPropertyChangedFor(nameof(CompletionStatusText))]
+    [NotifyPropertyChangedFor(nameof(CompletionIndicatorText))]
     private QueueCompletionAction _completionAction;
+
+    /// <summary>Durum çubuğu göstergesi: eylem yoksa null, aksi halde "Bitince: {Label}".</summary>
+    public string? CompletionStatusText => CompletionAction != QueueCompletionAction.None
+        && CompletionActions.FirstOrDefault(c => c.Value == CompletionAction) is { } choice
+            ? "Bitince: " + choice.Label
+            : null;
+
+    /// <summary>Durum çubuğunda tek gösterge: Uyku/Kapat iken uyarı metni, Çık iken durum metni.</summary>
+    public string? CompletionIndicatorText => CompletionAction is QueueCompletionAction.Sleep or QueueCompletionAction.Shutdown
+        ? CompletionWarning
+        : CompletionStatusText;
+
+    /// <summary>Zamanlayıcı açık mı (ayarlardan; durum çubuğu göstergesi).</summary>
+    public bool ScheduleEnabled => _scheduleEnabled;
+
+    [RelayCommand]
+    private void SetCompletionAction(QueueCompletionAction value)
+    {
+        if (Enum.IsDefined(value))
+        {
+            CompletionAction = value;
+        }
+    }
 
     [ObservableProperty]
     private int _remainingSeconds;
@@ -88,10 +113,15 @@ public sealed partial class QueueAutomationViewModel : ObservableObject, IDispos
         var schedule = new QueueSchedule(settings.ScheduleStart, settings.ScheduleStop, settings.Days);
         if (_schedule != schedule || _scheduleEnabled != settings.ScheduleEnabled)
         {
+            var enabledChanged = _scheduleEnabled != settings.ScheduleEnabled;
             _schedule = schedule;
             _scheduleEnabled = settings.ScheduleEnabled;
             _scheduleVersion++;
             _scheduler.Update(schedule, _scheduleEnabled);
+            if (enabledChanged)
+            {
+                OnPropertyChanged(nameof(ScheduleEnabled));
+            }
         }
 
         _preventSleep = settings.PreventSleepWhileDownloading;

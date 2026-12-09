@@ -3,177 +3,188 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:BoltFetch.Desktop"
         Icon="Assets/BoltFetch.ico" Title="URL ekle" Width="640" SizeToContent="Height" MinWidth="420"
+        Style="{StaticResource DialogWindow}"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-    <Grid Margin="16">
+    <Window.Resources>
+        <Style x:Key="PreviewBadge" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </Window.Resources>
+    <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-        </Grid.ColumnDefinitions>
 
-        <TextBlock Grid.Row="0" Grid.Column="0" Text="URL(ler):" Margin="0,0,12,0" VerticalAlignment="Top" Padding="0,4,0,0" />
-        <TextBox x:Name="UrlBox" Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" MinHeight="80" MaxHeight="160"
-                 AcceptsReturn="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                 Text="{Binding UrlText, UpdateSourceTrigger=PropertyChanged}"
-                 ToolTip="Her satıra bir adres yazarak toplu ekleyebilirsiniz." />
-        <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,4,0,0" Foreground="#B45309" TextWrapping="Wrap"
-                   Text="{Binding InputWarning}">
-            <TextBlock.Style>
-                <Style TargetType="TextBlock">
-                    <Setter Property="Visibility" Value="Visible" />
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding InputWarning}" Value="{x:Null}">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </TextBlock.Style>
-        </TextBlock>
-
-        <TextBlock Grid.Row="2" Grid.Column="0" Text="Hedef klasör:" Margin="0,12,12,0" VerticalAlignment="Center" />
-        <TextBox Grid.Row="2" Grid.Column="1" Margin="0,12,6,0" Padding="2,3" Text="{Binding TargetFolder, UpdateSourceTrigger=PropertyChanged}" />
-        <Button Grid.Row="2" Grid.Column="2" Margin="0,12,0,0" Padding="12,3" Content="Gözat…" Command="{Binding BrowseFolderCommand}" />
-
-        <TextBlock Grid.Row="3" Grid.Column="0" Text="Dosya adı:" Margin="0,8,12,0" VerticalAlignment="Center" />
-        <TextBox Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,8,0,0" Padding="2,3"
-                 IsEnabled="{Binding CanEditName}" Text="{Binding FileName, UpdateSourceTrigger=PropertyChanged}"
-                 ToolTip="Boş bırakılırsa ad sunucudan alınır." />
-
-        <TextBlock Grid.Row="4" Grid.Column="0" Text="SHA-256:" Margin="0,8,12,0" VerticalAlignment="Center" />
-        <StackPanel Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,8,0,0">
-            <TextBox Padding="2,3" IsEnabled="{Binding CanEditHash}" Text="{Binding ExpectedHash, UpdateSourceTrigger=PropertyChanged}"
-                     ToolTip="İsteğe bağlı: indirme bitince dosyanın özeti bununla karşılaştırılır; uyuşmazsa indirme hata verir." />
-            <TextBlock Margin="0,4,0,0" Foreground="#B45309" TextWrapping="Wrap" Text="{Binding HashWarning}">
-                <TextBlock.Style>
-                    <Style TargetType="TextBlock">
-                        <Setter Property="Visibility" Value="Visible" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding HashWarning}" Value="{x:Null}">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </TextBlock.Style>
-            </TextBlock>
-        </StackPanel>
-
-        <Expander Grid.Row="5" Grid.ColumnSpan="3" Header="Kimlik bilgisi ve başlıklar" Margin="0,12,0,0">
-            <StackPanel Margin="12,4,0,0">
-                <Label Content="Kullanıcı adı (Basic)" Target="{Binding ElementName=BasicUserBox}" />
-                <TextBox x:Name="BasicUserBox" Text="{Binding BasicUser, UpdateSourceTrigger=PropertyChanged}" />
-                <Label Content="Parola" Target="{Binding ElementName=BasicPasswordBox}" />
-                <PasswordBox x:Name="BasicPasswordBox" PasswordChanged="OnPasswordChanged" />
-                <Label Content="Cookie" Target="{Binding ElementName=CookieBox}" />
-                <TextBox x:Name="CookieBox" Text="{Binding Cookie, UpdateSourceTrigger=PropertyChanged}" />
-                <Label Content="Ek başlıklar (satır başına Ad: Değer)" Target="{Binding ElementName=HeadersBox}" />
-                <TextBox x:Name="HeadersBox" MinHeight="60" MaxHeight="120" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
-                         Text="{Binding OtherHeaders, UpdateSourceTrigger=PropertyChanged}" />
-                <TextBlock Text="Girilen bilgiler listedeki tüm adreslere uygulanır." Margin="0,4,0,0" TextWrapping="Wrap"
-                           Visibility="{Binding IsBatch, Converter={StaticResource BoolToVis}}" />
-            </StackPanel>
-        </Expander>
-        <Border Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,12,0,0" Padding="10" BorderBrush="#CCCCCC" BorderThickness="1" CornerRadius="3">
-            <StackPanel>
-                <TextBlock Text="Ön izleme" FontWeight="SemiBold" />
-                <ProgressBar IsIndeterminate="True" Height="4" Margin="0,4,0,0"
-                             Visibility="{Binding IsProbing, Converter={StaticResource BoolToVis}}" />
-                <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding PreviewText}" />
-                <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding IsHeightStream, Converter={StaticResource BoolToVis}}">
-                    <Border Background="#DBEAFE" CornerRadius="3" Padding="6,1" Margin="0,0,10,0" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding StreamLabel}" FontWeight="SemiBold" Foreground="#1E40AF" />
-                    </Border>
-                    <TextBlock Text="Kalite:" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <ComboBox MinWidth="160" ItemsSource="{Binding Variants}" SelectedItem="{Binding SelectedVariant}" DisplayMemberPath="Label"
-                              ToolTip="Seçilen yüksekliği aşmayan en iyi kalite indirilir." />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding IsYouTube, Converter={StaticResource BoolToVis}}">
-                    <Border Background="#FEE2E2" CornerRadius="3" Padding="6,1" Margin="0,0,10,0" VerticalAlignment="Center">
-                        <TextBlock Text="YouTube" FontWeight="SemiBold" Foreground="#991B1B" />
-                    </Border>
-                    <TextBlock Text="Kalite:" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <ComboBox MinWidth="200" ItemsSource="{Binding YouTubeChoices}" SelectedItem="{Binding SelectedYouTubeChoice}" DisplayMemberPath="Label"
-                              ToolTip="Seçilen kalite yt-dlp ile indirilir; ses ve görüntü ayrıysa ffmpeg ile birleştirilir." />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding YtDlpMissing, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="yt-dlp bulunamadı." VerticalAlignment="Center" Margin="0,0,10,0" />
-                    <Button Padding="12,3" Content="yt-dlp'yi kur…" Command="{Binding InstallYtDlpCommand}"
-                            ToolTip="Onayınızla yt-dlp'yi GitHub'daki yt-dlp/yt-dlp sürümünden indirir (Unlicense)." />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding FfmpegMissing, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="Bu kalite için ffmpeg gerekli (ses ve görüntü ayrı)." VerticalAlignment="Center" Margin="0,0,10,0" />
-                    <Button Padding="12,3" Content="ffmpeg'i kur…" Command="{Binding InstallFfmpegCommand}"
-                            ToolTip="Onayınızla ffmpeg'i GitHub'daki BtbN/FFmpeg-Builds sürümünden indirir (GPL)." />
-                </StackPanel>
-                <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Foreground="#B45309" Text="{Binding YouTubeNotice}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="24">
+                <Label Content="Bağlantılar" Target="{Binding ElementName=UrlBox}" Padding="0" FontSize="20" FontWeight="SemiBold" />
+                <TextBlock Text="Her satıra bir bağlantı" Style="{StaticResource HintText}" Margin="0,4,0,8" />
+                <TextBox x:Name="UrlBox" MinHeight="96" MaxHeight="160"
+                         AcceptsReturn="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                         Text="{Binding UrlText, UpdateSourceTrigger=PropertyChanged}"
+                         ToolTip="Her satıra bir adres yazarak toplu ekleyebilirsiniz." />
+                <TextBlock Margin="0,4,0,0" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap"
+                           Text="{Binding InputWarning}">
                     <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding YouTubeNotice}" Value="{x:Null}">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-                <TextBlock Foreground="#B45309" TextWrapping="Wrap" Text="{Binding CredentialError}">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding CredentialError}" Value="{x:Null}">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-                <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding CategorySuggestion}"
-                           ToolTip="URL veya girilen ada göre tahmini klasör. Kesin hedef indirme başlarken belirlenir.">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding CategorySuggestion}" Value="{x:Null}">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-                <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#B45309" Text="{Binding ResumeWarning}">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
                             <Setter Property="Visibility" Value="Visible" />
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding ResumeWarning}" Value="{x:Null}">
+                                <DataTrigger Binding="{Binding InputWarning}" Value="{x:Null}">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </TextBlock.Style>
                 </TextBlock>
+
+                <TextBlock Text="Hedef klasör" Style="{StaticResource SectionHeaderText}" />
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Gözat…" Style="{StaticResource SecondaryButton}"
+                            Margin="8,0,0,0" Command="{Binding BrowseFolderCommand}" />
+                    <TextBox AutomationProperties.Name="Hedef klasör" Text="{Binding TargetFolder, UpdateSourceTrigger=PropertyChanged}" />
+                </DockPanel>
+
+                <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="4" Padding="12" Margin="0,16,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Ön izleme" Style="{StaticResource BodyStrongText}" />
+                        <ProgressBar Style="{StaticResource ThinProgressBar}" IsIndeterminate="True" Margin="0,4,0,0"
+                                     Visibility="{Binding IsProbing, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding PreviewText}" />
+                        <WrapPanel Margin="0,8,0,0" Visibility="{Binding IsHeightStream, Converter={StaticResource BoolToVis}}">
+                            <Border Style="{StaticResource PreviewBadge}">
+                                <TextBlock Text="{Binding StreamLabel}" Style="{StaticResource CaptionText}" />
+                            </Border>
+                            <TextBlock Text="Kalite" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <ComboBox MinWidth="160" ItemsSource="{Binding Variants}" SelectedItem="{Binding SelectedVariant}" DisplayMemberPath="Label"
+                                      AutomationProperties.Name="Akış kalitesi"
+                                      ToolTip="Seçilen yüksekliği aşmayan en iyi kalite indirilir." />
+                        </WrapPanel>
+                        <WrapPanel Margin="0,8,0,0" Visibility="{Binding IsYouTube, Converter={StaticResource BoolToVis}}">
+                            <Border Style="{StaticResource PreviewBadge}">
+                                <TextBlock Text="YouTube" Style="{StaticResource CaptionText}" />
+                            </Border>
+                            <TextBlock Text="Kalite" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <ComboBox MinWidth="200" ItemsSource="{Binding YouTubeChoices}" SelectedItem="{Binding SelectedYouTubeChoice}" DisplayMemberPath="Label"
+                                      AutomationProperties.Name="YouTube kalitesi"
+                                      ToolTip="Seçilen kalite yt-dlp ile indirilir; ses ve görüntü ayrıysa ffmpeg ile birleştirilir." />
+                        </WrapPanel>
+                        <WrapPanel Margin="0,8,0,0" Visibility="{Binding YtDlpMissing, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="yt-dlp bulunamadı." VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Button Style="{StaticResource SecondaryButton}" Content="yt-dlp'yi kur…" Command="{Binding InstallYtDlpCommand}"
+                                    ToolTip="Onayınızla yt-dlp'yi GitHub'daki yt-dlp/yt-dlp sürümünden indirir (Unlicense)." />
+                        </WrapPanel>
+                        <DockPanel Margin="0,8,0,0" Visibility="{Binding FfmpegMissing, Converter={StaticResource BoolToVis}}">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" Content="ffmpeg'i kur…"
+                                    Margin="8,0,0,0" Command="{Binding InstallFfmpegCommand}"
+                                    ToolTip="Onayınızla ffmpeg'i GitHub'daki BtbN/FFmpeg-Builds sürümünden indirir (GPL)." />
+                            <TextBlock Text="Bu kalite için ffmpeg gerekli (ses ve görüntü ayrı)." VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}" Text="{Binding YouTubeNotice}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding YouTubeNotice}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Margin="0,4,0,0" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" Text="{Binding CredentialError}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding CredentialError}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding CategorySuggestion}"
+                                   ToolTip="URL veya girilen ada göre tahmini klasör. Kesin hedef indirme başlarken belirlenir.">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding CategorySuggestion}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{StaticResource WarningBrush}" Text="{Binding ResumeWarning}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ResumeWarning}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+                <TextBlock Margin="0,4,0,0" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" Text="{Binding HashWarning}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HashWarning}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+
+                <Expander Header="Gelişmiş seçenekler" IsExpanded="False" Margin="0,16,0,0">
+                    <StackPanel Margin="0,8,0,0">
+                        <TextBlock Text="Dosya adı" Style="{StaticResource BodyStrongText}" Margin="0,0,0,4" />
+                        <TextBox AutomationProperties.Name="Dosya adı" IsEnabled="{Binding CanEditName}"
+                                 Text="{Binding FileName, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="Boş bırakılırsa ad sunucudan alınır." />
+
+                        <TextBlock Text="SHA-256" Style="{StaticResource BodyStrongText}" Margin="0,12,0,4" />
+                        <TextBox AutomationProperties.Name="SHA-256" IsEnabled="{Binding CanEditHash}"
+                                 Text="{Binding ExpectedHash, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="İsteğe bağlı: indirme bitince dosyanın özeti bununla karşılaştırılır; uyuşmazsa indirme hata verir." />
+                        <Label Padding="0,12,0,4" Content="Kullanıcı adı (Basic)" Target="{Binding ElementName=BasicUserBox}" />
+                        <TextBox x:Name="BasicUserBox" Text="{Binding BasicUser, UpdateSourceTrigger=PropertyChanged}" />
+                        <Label Padding="0,12,0,4" Content="Parola" Target="{Binding ElementName=BasicPasswordBox}" />
+                        <PasswordBox x:Name="BasicPasswordBox" PasswordChanged="OnPasswordChanged" />
+                        <Label Padding="0,12,0,4" Content="Cookie" Target="{Binding ElementName=CookieBox}" />
+                        <TextBox x:Name="CookieBox" Text="{Binding Cookie, UpdateSourceTrigger=PropertyChanged}" />
+                        <Label Padding="0,12,0,4" Content="Ek başlıklar (satır başına Ad: Değer)" Target="{Binding ElementName=HeadersBox}" />
+                        <TextBox x:Name="HeadersBox" MinHeight="60" MaxHeight="120" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                                 Text="{Binding OtherHeaders, UpdateSourceTrigger=PropertyChanged}" />
+                        <TextBlock Text="Girilen bilgiler listedeki tüm adreslere uygulanır." Margin="0,4,0,0" Style="{StaticResource HintText}"
+                                   Visibility="{Binding IsBatch, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </Expander>
+
+                <WrapPanel Margin="0,16,0,0">
+                    <RadioButton Content="Hemen başlat" Margin="0,0,16,0" IsChecked="{Binding StartImmediately}" />
+                    <RadioButton Content="Kuyruğa ekle (duraklatılmış)" IsChecked="{Binding StartImmediately, Converter={x:Static local:InvertBoolConverter.Instance}}" />
+                </WrapPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Border Grid.Row="1" Style="{StaticResource DialogFooter}">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Ekle" Style="{StaticResource PrimaryButton}" IsDefault="False"
+                        Margin="0,0,8,0" Command="{Binding AddCommand}" />
+                <Button Content="İptal" Style="{StaticResource SecondaryButton}" IsCancel="True" />
             </StackPanel>
         </Border>
-
-        <StackPanel Grid.Row="7" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,12,0,0" Orientation="Horizontal">
-            <RadioButton Content="Hemen başlat" Margin="0,0,16,0" IsChecked="{Binding StartImmediately}" />
-            <RadioButton Content="Kuyruğa ekle (duraklatılmış)" IsChecked="{Binding StartImmediately, Converter={x:Static local:InvertBoolConverter.Instance}}" />
-        </StackPanel>
-
-        <StackPanel Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,16,0,0" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button Content="Ekle" IsDefault="False" Padding="20,5" Margin="0,0,8,0" Command="{Binding AddCommand}" />
-            <Button Content="İptal" IsCancel="True" Padding="20,5" />
-        </StackPanel>
     </Grid>
-    </ScrollViewer>
 </Window>

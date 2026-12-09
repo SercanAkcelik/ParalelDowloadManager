@@ -3,76 +3,87 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Icon="Assets/BoltFetch.ico" Title="İndirme tamamlandı" Width="400" SizeToContent="Height"
         WindowStyle="ToolWindow" ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False" Topmost="True"
+        Style="{StaticResource DialogWindow}"
         WindowStartupLocation="Manual">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
     </Window.Resources>
-    <Grid Margin="14">
+    <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <TextBlock Text="{Binding Current.Name}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"
-                       ToolTip="{Binding Current.Name}" />
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0"
-                        Visibility="{Binding HasMultiple, Converter={StaticResource BoolToVisibility}}">
-                <Button Content="&lt;" Width="24" Command="{Binding PreviousCommand}" ToolTip="Önceki" />
-                <TextBlock Text="{Binding CounterText}" VerticalAlignment="Center" Margin="6,0" />
-                <Button Content="&gt;" Width="24" Command="{Binding NextCommand}" ToolTip="Sonraki" />
-            </StackPanel>
-        </Grid>
-
-        <Grid Grid.Row="1" Margin="0,10,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+        <Grid Margin="24">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <TextBlock Grid.Row="0" Text="Boyut:" Margin="0,0,10,3" />
-            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Current.SizeText}" />
-            <TextBlock Grid.Row="1" Text="Konum:" Margin="0,0,10,3" />
-            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Current.FullPath}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-                       MaxHeight="54" ToolTip="{Binding Current.FullPath}" />
-            <TextBlock Grid.Row="2" Text="Süre:" Margin="0,0,10,3" Visibility="{Binding HasDuration, Converter={StaticResource BoolToVisibility}}" />
-            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Current.DurationText}" Visibility="{Binding HasDuration, Converter={StaticResource BoolToVisibility}}" />
-            <TextBlock Grid.Row="3" Text="Ort. hız:" Margin="0,0,10,3" Visibility="{Binding HasSpeed, Converter={StaticResource BoolToVisibility}}" />
-            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Current.SpeedText}" Visibility="{Binding HasSpeed, Converter={StaticResource BoolToVisibility}}" />
+
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Current.Name}" Style="{StaticResource SubtitleText}" TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding Current.Name}" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0"
+                            Visibility="{Binding HasMultiple, Converter={StaticResource BoolToVisibility}}">
+                    <Button Content="&#xE76B;" Style="{StaticResource IconButton}" Command="{Binding PreviousCommand}"
+                                ToolTip="Önceki" AutomationProperties.Name="Önceki" />
+                    <TextBlock Text="{Binding CounterText}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" Margin="4,0" />
+                    <Button Content="&#xE76C;" Style="{StaticResource IconButton}" Command="{Binding NextCommand}"
+                                ToolTip="Sonraki" AutomationProperties.Name="Sonraki" />
+                </StackPanel>
+            </Grid>
+
+            <Grid Grid.Row="1" Margin="0,12,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Text="Boyut:" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,4" />
+                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Current.SizeText}" />
+                <TextBlock Grid.Row="1" Text="Konum:" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,4" />
+                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Current.FullPath}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                           MaxHeight="54" ToolTip="{Binding Current.FullPath}" />
+                <TextBlock Grid.Row="2" Text="Süre:" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,4" Visibility="{Binding HasDuration, Converter={StaticResource BoolToVisibility}}" />
+                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Current.DurationText}" Visibility="{Binding HasDuration, Converter={StaticResource BoolToVisibility}}" />
+                <TextBlock Grid.Row="3" Text="Ort. hız:" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,4" Visibility="{Binding HasSpeed, Converter={StaticResource BoolToVisibility}}" />
+                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Current.SpeedText}" Visibility="{Binding HasSpeed, Converter={StaticResource BoolToVisibility}}" />
+            </Grid>
+
+            <TextBlock Grid.Row="2" Margin="0,6,0,0" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" Text="{Binding Warning}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Warning}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+
+            <CheckBox Grid.Row="3" Margin="0,10,0,0" Content="Bir daha gösterme" IsChecked="{Binding DontShowAgain}"
+                      ToolTip="Ayarlar'dan yeniden açılabilir." />
         </Grid>
 
-        <TextBlock Grid.Row="2" Margin="0,6,0,0" Foreground="#B45309" TextWrapping="Wrap" Text="{Binding Warning}">
-            <TextBlock.Style>
-                <Style TargetType="TextBlock">
-                    <Setter Property="Visibility" Value="Visible" />
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding Warning}" Value="{x:Null}">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </TextBlock.Style>
-        </TextBlock>
-
-        <CheckBox Grid.Row="3" Margin="0,10,0,0" Content="Bir daha gösterme" IsChecked="{Binding DontShowAgain}"
-                  ToolTip="Ayarlar'dan yeniden açılabilir." />
-
-        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button Content="Aç" Padding="16,3" Margin="0,0,8,0" Command="{Binding OpenCommand}" />
-            <Button Content="Klasörü aç" Padding="16,3" Margin="0,0,8,0" Command="{Binding RevealCommand}" />
-            <Button Content="Kapat" Padding="16,3" IsCancel="True" Command="{Binding CloseCommand}" />
-        </StackPanel>
+        <Border Grid.Row="1" Style="{StaticResource DialogFooter}">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Aç" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Command="{Binding OpenCommand}" />
+                <Button Content="Klasörü aç" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Command="{Binding RevealCommand}" />
+                <Button Content="Kapat" Style="{StaticResource SecondaryButton}" IsCancel="True" Command="{Binding CloseCommand}" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>
