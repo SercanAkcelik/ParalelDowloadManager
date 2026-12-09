@@ -17,7 +17,7 @@ function initRefresh() {
     box.checked = remaining > 0;
     box.disabled = false;
     hint.textContent = box.checked
-      ? "Sonraki indirme bekleniyor. BoltFetch yeni adresi uygulamak için onay isteyecek."
+      ? "Sonraki indirme bekleniyor. PDM yeni adresi uygulamak için onay isteyecek."
       : "Tek kullanımlık, 2 dakika açık kalır.";
     if (remaining > 0) { timer = setTimeout(sync, remaining); }
   }
@@ -76,7 +76,7 @@ function initMedia() {
       var button = document.createElement("button");
       button.type = "button";
       button.className = "media-download";
-      button.textContent = "BoltFetch ile indir";
+      button.textContent = "PDM ile indir";
       button.disabled = sending;
       row.append(title, url, button);
       button.addEventListener("click", send.bind(null, result.tabId, entry.url));
@@ -105,12 +105,12 @@ function initMedia() {
   async function send(tabId, url) {
     sending = true;
     list.querySelectorAll("button").forEach(function (button) { button.disabled = true; });
-    setStatus("BoltFetch'e gönderiliyor…");
+    setStatus("PDM'ye gönderiliyor…");
     try {
       var result = await extensionApi.runtime.sendMessage({ kind: "sendMedia", tabId: tabId, url: url });
-      setStatus(result?.ok ? "BoltFetch'e gönderildi." : result?.error || "BoltFetch'e gönderilemedi.");
+      setStatus(result?.ok ? "PDM'ye gönderildi." : result?.error || "PDM'ye gönderilemedi.");
     } catch (e) {
-      setStatus("BoltFetch'e gönderilemedi.");
+      setStatus("PDM'ye gönderilemedi.");
     } finally {
       sending = false;
       sync();
@@ -158,12 +158,12 @@ function initYouTube() {
 
   button.addEventListener("click", async function () {
     button.disabled = true;
-    setStatus("BoltFetch'e gönderiliyor…");
+    setStatus("PDM'ye gönderiliyor…");
     try {
       var result = await extensionApi.runtime.sendMessage({ kind: "sendYouTube" });
-      setStatus(result?.ok ? "BoltFetch'e gönderildi." : result?.error || "BoltFetch'e gönderilemedi.");
+      setStatus(result?.ok ? "PDM'ye gönderildi." : result?.error || "PDM'ye gönderilemedi.");
     } catch (e) {
-      setStatus("BoltFetch'e gönderilemedi.");
+      setStatus("PDM'ye gönderilemedi.");
     } finally {
       button.disabled = false;
     }

@@ -9,6 +9,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\BoltFetch.ico</ApplicationIcon>
     <AssemblyName>BoltFetch</AssemblyName>
+    <Product>PDM</Product>
+    <AssemblyTitle>PDM — Parallel Download Manager</AssemblyTitle>
   </PropertyGroup>
 
   <ItemGroup>

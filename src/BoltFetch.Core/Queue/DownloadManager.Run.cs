@@ -635,7 +635,7 @@ public sealed partial class DownloadManager
         var failed = new List<string>();
         var skipped = new List<string>();
         CleanYouTubeStaging(YouTubeStagingDirectory(removed.TargetFolder, removed.Id), failed, skipped);
-        string? reason = skipped.Count > 0 ? "Hazırlık klasöründe BoltFetch'e ait olmayan dosya var; silinmedi." : null;
+        string? reason = skipped.Count > 0 ? "Hazırlık klasöründe PDM'ye ait olmayan dosya var; silinmedi." : null;
         if (removed.State == DownloadState.Completed && removed.FinalPath is { } finalPath && File.Exists(finalPath))
         {
             var ownName = removed.FileName is { Length: > 0 } name

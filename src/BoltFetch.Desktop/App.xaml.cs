@@ -48,7 +48,7 @@ public partial class App : Application
 
         DispatcherUnhandledException += (_, args) =>
         {
-            MessageBox.Show(args.Exception.Message, "BoltFetch — beklenmeyen hata", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(args.Exception.Message, "PDM — beklenmeyen hata", MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
         };
         TaskScheduler.UnobservedTaskException += (_, args) => args.SetObserved();
@@ -64,7 +64,7 @@ public partial class App : Application
         var request = CommandLineRequest.Parse(e.Args);
         if (request.Kind == CommandKind.Invalid)
         {
-            MessageBox.Show(request.Error, "BoltFetch", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(request.Error, "PDM", MessageBoxButton.OK, MessageBoxImage.Warning);
             Shutdown(2);
             return;
         }
@@ -84,7 +84,7 @@ public partial class App : Application
             // Aynı oturumda başka bir kullanıcı/süreç mutex'i kısıtlayıcı ACL ile oluşturmuş; devralma yok.
             MessageBox.Show(
                 "Tek örnek kilidi açılamadı (başka bir program aynı adı kullanıyor olabilir): " + ex.Message,
-                "BoltFetch", MessageBoxButton.OK, MessageBoxImage.Error);
+                "PDM", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(5);
             return;
         }
@@ -111,7 +111,7 @@ public partial class App : Application
         {
             MessageBox.Show(
                 "Tek örnek kanalı açılamadı (başka bir program aynı adı kullanıyor olabilir): " + ex.Message,
-                "BoltFetch", MessageBoxButton.OK, MessageBoxImage.Error);
+                "PDM", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(5);
             return;
         }
@@ -123,7 +123,7 @@ public partial class App : Application
         var manager = new DownloadManager();
         var queueAutomation = new QueueAutomationViewModel(manager, settings.Settings, new DispatcherTimeProvider(Dispatcher),
             TimeZoneInfo.Local, action => Dispatcher.BeginInvoke(DispatcherPriority.Normal, action),
-            new WindowsPowerActions(() => MainWindow?.Close(), message => Dispatcher.BeginInvoke(() => MessageBox.Show(message, "BoltFetch", MessageBoxButton.OK, MessageBoxImage.Error))), new WindowsExecutionStateGuard(Dispatcher));
+            new WindowsPowerActions(() => MainWindow?.Close(), message => Dispatcher.BeginInvoke(() => MessageBox.Show(message, "PDM", MessageBoxButton.OK, MessageBoxImage.Error))), new WindowsExecutionStateGuard(Dispatcher));
         viewModel = new MainViewModel(manager, dialogs, Dispatcher, settingsStore, settings, new RegistryRunValueStore(), queueAutomation);
         _viewModel = viewModel;
         var window = new MainWindow(viewModel);
@@ -188,7 +188,7 @@ public partial class App : Application
         {
             MessageBox.Show(
                 error ?? (register ? "Tarayıcı entegrasyonu kaydedildi (Chrome, Edge ve Firefox)." : "Tarayıcı entegrasyonu kaldırıldı."),
-                "BoltFetch", MessageBoxButton.OK, error is null ? MessageBoxImage.Information : MessageBoxImage.Error);
+                "PDM", MessageBoxButton.OK, error is null ? MessageBoxImage.Information : MessageBoxImage.Error);
         }
 
         return error is null ? 0 : 6;
@@ -280,14 +280,14 @@ public partial class App : Application
                     break;
                 default:
                     MessageBox.Show(
-                        "BoltFetch çalışıyor görünüyor ama çalışan örneğe ulaşılamadı. Birkaç saniye sonra yeniden deneyin.",
-                        "BoltFetch", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        "PDM çalışıyor görünüyor ama çalışan örneğe ulaşılamadı. Birkaç saniye sonra yeniden deneyin.",
+                        "PDM", MessageBoxButton.OK, MessageBoxImage.Warning);
                     break;
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            MessageBox.Show("Çalışan örneğe ulaşılamadı: " + ex.Message, "BoltFetch", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show("Çalışan örneğe ulaşılamadı: " + ex.Message, "PDM", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         Shutdown(code);
@@ -457,7 +457,7 @@ public partial class App : Application
 
     private void SetUpTray(MainWindow window, MainViewModel viewModel, AppSettings settings)
     {
-        var tray = new TrayIcon($"BoltFetch — {viewModel.CountsText}");
+        var tray = new TrayIcon($"PDM — {viewModel.CountsText}");
         _tray = tray;
         window.TrayAvailable = () => tray.IsAdded;
         BuildTrayMenu(window, viewModel);
@@ -467,7 +467,7 @@ public partial class App : Application
         {
             if (e.PropertyName == nameof(MainViewModel.CountsText))
             {
-                tray.SetTooltip($"BoltFetch — {viewModel.CountsText}");
+                tray.SetTooltip($"PDM — {viewModel.CountsText}");
             }
         };
 

@@ -317,7 +317,7 @@
                                         ToolTip="Onayınızla yt-dlp'yi GitHub'daki yt-dlp/yt-dlp sürümünden indirir (Unlicense)." />
                                 <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,4" Content="Sürümü denetle" Command="{Binding CheckYtDlpVersionCommand}" />
                                 <Button Style="{StaticResource SecondaryButton}" Margin="0,0,0,4" Content="Güncelle…" Command="{Binding UpdateYtDlpCommand}"
-                                        ToolTip="Onayınızla yeni yt-dlp sürümünü indirip BoltFetch araçlar klasöründekinin yerine koyar." />
+                                        ToolTip="Onayınızla yeni yt-dlp sürümünü indirip uygulamanın araçlar klasöründekinin yerine koyar." />
                             </WrapPanel>
                         </Grid>
                     </StackPanel>
@@ -371,7 +371,7 @@
                             <Button Content="Kaldır" Style="{StaticResource SecondaryButton}" Command="{Binding UnregisterBrowserCommand}" />
                         </StackPanel>
                         <TextBlock Style="{StaticResource SettingsHint}"
-                                   Text="Tarayıcı uzantısının BoltFetch ile konuşması için gerekir (yönetici gerekmez, yalnız bu kullanıcı). Uzantıyı ayrıca tarayıcıya yüklemeniz gerekir; ayrıntılar README'de." />
+                                   Text="Tarayıcı uzantısının PDM ile konuşması için gerekir (yönetici gerekmez, yalnız bu kullanıcı). Uzantıyı ayrıca tarayıcıya yüklemeniz gerekir; ayrıntılar README'de." />
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

@@ -91,16 +91,16 @@ public sealed class NativeHostSession(INativeHostBackend backend)
                 case PipeSendResult.Accepted:
                     return (true, null);
                 case PipeSendResult.Rejected:
-                    return (false, "BoltFetch isteği reddetti.");
+                    return (false, "PDM isteği reddetti.");
                 case PipeSendResult.Error:
-                    return (false, "BoltFetch'e ulaşılamadı.");
+                    return (false, "PDM'ye ulaşılamadı.");
             }
         }
 
         // NotListening: uygulama kapalı → başlat, sonra sınırlı süre pipe'a yeniden bağlan.
         if (!backend.TryLaunchApp())
         {
-            return (false, "BoltFetch başlatılamadı.");
+            return (false, "PDM başlatılamadı.");
         }
 
         var clock = System.Diagnostics.Stopwatch.StartNew(); // monotonik: duvar saati ayarından etkilenmez
@@ -110,7 +110,7 @@ public sealed class NativeHostSession(INativeHostBackend backend)
             var remaining = LaunchRetryWindow - clock.Elapsed;
             if (remaining <= TimeSpan.Zero)
             {
-                return (false, "BoltFetch başlatıldı ama zamanında yanıt vermedi.");
+                return (false, "PDM başlatıldı ama zamanında yanıt vermedi.");
             }
 
             if (backend.PipeExists())
@@ -124,13 +124,13 @@ public sealed class NativeHostSession(INativeHostBackend backend)
                     case PipeSendResult.Accepted:
                         return (true, null);
                     case PipeSendResult.Rejected:
-                        return (false, "BoltFetch isteği reddetti.");
+                        return (false, "PDM isteği reddetti.");
                 }
 
                 remaining = LaunchRetryWindow - clock.Elapsed;
                 if (remaining <= TimeSpan.Zero)
                 {
-                    return (false, "BoltFetch başlatıldı ama zamanında yanıt vermedi.");
+                    return (false, "PDM başlatıldı ama zamanında yanıt vermedi.");
                 }
             }
 

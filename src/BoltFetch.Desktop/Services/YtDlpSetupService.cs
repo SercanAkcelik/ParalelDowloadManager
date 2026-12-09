@@ -29,8 +29,8 @@ public sealed class YtDlpSetupService(YtDlpInstaller? installer = null)
             + $"Kaynak: {info.SourceUrl.AbsoluteUri}\n"
             + $"Yaklaşık boyut: ~{Formatting.Bytes(info.ApproxSizeBytes)}\n"
             + $"Lisans: {info.License}\n\n"
-            + "BoltFetch bu dosyayı GitHub'daki yt-dlp/yt-dlp sürümünden indirir. Dosyanın SHA-256 özeti sürümle yayımlanan listeyle doğrulanır "
-            + "ve yalnız yt-dlp.exe, kullanıcı klasörünüzdeki BoltFetch araçlar dizinine yazılır. Onaylamazsanız hiçbir şey indirilmez.";
+            + "PDM bu dosyayı GitHub'daki yt-dlp/yt-dlp sürümünden indirir. Dosyanın SHA-256 özeti sürümle yayımlanan listeyle doğrulanır "
+            + "ve yalnız yt-dlp.exe, kullanıcı klasörünüzdeki uygulamanın araçlar dizinine yazılır. Onaylamazsanız hiçbir şey indirilmez.";
     }
 
     /// <summary>Kurulumu başlatır. Kurulan yolu döner; onay verilmediyse, iptal edildiyse ya da hata olduysa null (hata kullanıcıya gösterilir).</summary>

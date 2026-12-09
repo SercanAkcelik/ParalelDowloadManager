@@ -781,7 +781,7 @@ public sealed class Phase21c2Tests : IDisposable
         Assert.Contains(dialogs.Info!.SourceUrl.AbsoluteUri, message, StringComparison.Ordinal);
         Assert.Contains("GPL", message, StringComparison.Ordinal);
         Assert.Contains("~", message, StringComparison.Ordinal);
-        Assert.Contains("BoltFetch bu dosyayı GitHub'daki BtbN/FFmpeg-Builds sürümünden indirir", message, StringComparison.Ordinal);
+        Assert.Contains("PDM bu dosyayı GitHub'daki BtbN/FFmpeg-Builds sürümünden indirir", message, StringComparison.Ordinal);
         Assert.True(dialogs.Info.ApproxSizeBytes > 0);
     }
 

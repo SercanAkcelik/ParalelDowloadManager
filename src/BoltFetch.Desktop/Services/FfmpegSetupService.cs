@@ -26,8 +26,8 @@ public sealed class FfmpegSetupService(FfmpegInstaller? installer = null)
             + $"Kaynak: {info.SourceUrl.AbsoluteUri}\n"
             + $"Yaklaşık boyut: ~{Formatting.Bytes(info.ApproxSizeBytes)}\n"
             + $"Lisans: {info.License}\n\n"
-            + "BoltFetch bu dosyayı GitHub'daki BtbN/FFmpeg-Builds sürümünden indirir. Arşivin SHA-256 özeti doğrulanır ve yalnız "
-            + "ffmpeg.exe, kullanıcı klasörünüzdeki BoltFetch araçlar dizinine çıkarılır. Onaylamazsanız hiçbir şey indirilmez.";
+            + "PDM bu dosyayı GitHub'daki BtbN/FFmpeg-Builds sürümünden indirir. Arşivin SHA-256 özeti doğrulanır ve yalnız "
+            + "ffmpeg.exe, kullanıcı klasörünüzdeki uygulamanın araçlar dizinine çıkarılır. Onaylamazsanız hiçbir şey indirilmez.";
     }
 
     /// <summary>Kurulumu başlatır. Kurulan yolu döner; onay verilmediyse, iptal edildiyse ya da hata olduysa null (hata kullanıcıya gösterilir).</summary>

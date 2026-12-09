@@ -2,17 +2,17 @@
 <html lang="tr">
 <head>
   <meta charset="utf-8">
-  <title>BoltFetch</title>
+  <title>PDM</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <h1>BoltFetch</h1>
+  <h1>PDM</h1>
   <div id="error" class="error" hidden></div>
 
   <section class="media" id="youtubeSection" aria-labelledby="youtubeHeading" hidden>
     <h2 id="youtubeHeading">YouTube</h2>
-    <button type="button" id="youtubeDownload" class="media-download">Bu videoyu BoltFetch ile indir</button>
-    <p class="hint">İndirme yt-dlp ile yapılır; BoltFetch masaüstü uygulamasında kurulması istenir. Tarayıcı çerezleri gönderilmez. YouTube kullanım şartları indirmeyi kısıtlayabilir; yalnız hakkınız olan içerikleri indirin.</p>
+    <button type="button" id="youtubeDownload" class="media-download">Bu videoyu PDM ile indir</button>
+    <p class="hint">İndirme yt-dlp ile yapılır; PDM masaüstü uygulamasında kurulması istenir. Tarayıcı çerezleri gönderilmez. YouTube kullanım şartları indirmeyi kısıtlayabilir; yalnız hakkınız olan içerikleri indirin.</p>
     <p id="youtubeStatus" class="hint" role="status" hidden></p>
   </section>
 
@@ -29,7 +29,7 @@
 
   <label class="row">
     <input type="checkbox" id="refreshNext" disabled>
-    <span>Sonraki indirmeyi BoltFetch'teki öğeyi güncellemek için gönder</span>
+    <span>Sonraki indirmeyi PDM'deki öğeyi güncellemek için gönder</span>
   </label>
   <p class="hint" id="refreshHint">Tek kullanımlık, 2 dakika açık kalır.</p>
 
@@ -37,7 +37,7 @@
     <input type="checkbox" id="autoCapture">
     <span>Tarayıcı indirmelerini otomatik yakala</span>
   </label>
-  <p class="hint">Varsayılan kapalıdır. Açıkken aşağıdaki listeye uyan indirmeler BoltFetch'e devredilir; BoltFetch'e ulaşılamazsa tarayıcı indirmesi normal sürer.</p>
+  <p class="hint">Varsayılan kapalıdır. Açıkken aşağıdaki listeye uyan indirmeler PDM'ye devredilir; PDM'ye ulaşılamazsa tarayıcı indirmesi normal sürer.</p>
 
   <label class="field">
     <span>Yakalanacak uzantılar (virgülle ayırın)</span>
@@ -54,15 +54,15 @@
     <input type="checkbox" id="autoStart">
     <span>Sormadan başlat</span>
   </label>
-  <p class="hint">Kapalıyken BoltFetch'in "URL ekle" penceresi açılır.</p>
+  <p class="hint">Kapalıyken PDM'nin "URL ekle" penceresi açılır.</p>
 
   <label class="row">
     <input type="checkbox" id="sendCookies">
     <span>Cookie'leri aktar</span>
   </label>
-  <p class="hint warn">Varsayılan kapalıdır. Açılırsa tarayıcı tüm sitelere erişim izni ister. BoltFetch'e indirilen adresin cookie'leri ve Referer gönderilir. Video indirmelerinde sayfa adresi her zaman Referer olarak gönderilir. Cookie'ler oturum bilgisi içerebilir.</p>
+  <p class="hint warn">Varsayılan kapalıdır. Açılırsa tarayıcı tüm sitelere erişim izni ister. PDM'ye indirilen adresin cookie'leri ve Referer gönderilir. Video indirmelerinde sayfa adresi her zaman Referer olarak gönderilir. Cookie'ler oturum bilgisi içerebilir.</p>
 
-  <p class="status" id="status">BoltFetch bağlantısı ilk indirme isteğinde denenir.</p>
+  <p class="status" id="status">PDM bağlantısı ilk indirme isteğinde denenir.</p>
 
   <script src="settings.js"></script>
   <script src="popup.js"></script>

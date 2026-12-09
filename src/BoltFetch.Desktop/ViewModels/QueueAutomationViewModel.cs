@@ -93,7 +93,7 @@ public sealed partial class QueueAutomationViewModel : ObservableObject, IDispos
 
     public string? CountdownMessage => CompletionAction switch
     {
-        QueueCompletionAction.ExitApp => "BoltFetch kapanacak.",
+        QueueCompletionAction.ExitApp => "PDM kapanacak.",
         QueueCompletionAction.Sleep => "Bilgisayar uykuya geçecek.",
         QueueCompletionAction.Shutdown => "Bilgisayar kapanacak.",
         _ => null,

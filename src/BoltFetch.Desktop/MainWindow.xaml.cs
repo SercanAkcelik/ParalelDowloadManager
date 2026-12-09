@@ -242,7 +242,7 @@ public partial class MainWindow : Window
             if (MessageBox.Show(
                     this,
                     "İndirmeler sürüyor. Devam ettirilebilen indirmeler sonraki açılışta kaldığı yerden sürer; devam desteklemeyenler baştan başlar. Çıkılsın mı?",
-                    "BoltFetch",
+                    "PDM",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question) != MessageBoxResult.Yes)
             {
@@ -258,13 +258,13 @@ public partial class MainWindow : Window
                 EnsureVisibleForDialog();
                 MessageBox.Show(
                     this, "Kapanış 15 saniyede tamamlanamadı; uygulama yine de kapatılıyor. Son kuyruk durumu tam kaydedilmemiş olabilir.",
-                    "BoltFetch", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    "PDM", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             EnsureVisibleForDialog();
-            MessageBox.Show(this, "Kapanışta hata: " + ex.Message, "BoltFetch", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "Kapanışta hata: " + ex.Message, "PDM", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         _shutdownDone = true;

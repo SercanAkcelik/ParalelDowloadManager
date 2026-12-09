@@ -75,7 +75,7 @@ public sealed class BrowserRegistration(IBrowserRegistryStore store, string mani
         {
             writer.WriteStartObject();
             writer.WriteString("name", BrowserExtension.HostName);
-            writer.WriteString("description", "BoltFetch tarayıcı entegrasyonu");
+            writer.WriteString("description", "PDM tarayıcı entegrasyonu");
             writer.WriteString("path", hostExePath);
             writer.WriteString("type", "stdio");
             writer.WriteStartArray(allowListProperty);

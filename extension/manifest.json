@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "BoltFetch",
-  "description": "Bağlantıları ve indirmeleri BoltFetch masaüstü uygulamasına gönderir.",
+  "name": "PDM",
+  "description": "Bağlantıları ve indirmeleri PDM masaüstü uygulamasına gönderir.",
   "version": "1.0.0",
   "minimum_chrome_version": "110",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvZ6AqQKI3i1gyfwpJiUT95JQtavpDgw1P0a37k2hdZZIJINYI0do4ZH7g1B/uIOGMyKA4+MFNrLZ78pzrWn/LNn4/Ioq57hH/hbEvhmM++Z/x9kPo54yU5i3VMueBD71ZlAWRV6JX50fhk4BeCQ+sDyOkAOQ6FzpFcnJqQ3Q9O7nRGVvSq5puX1yxRnZyIF6wShyupp3UcEaNMJdzbYjIhIu8anrU2V3yfqgmbCUvkTU34A9rLpnvtsG2Rfgj60aQbN8vaprpdXueIqOVpAulDEd0aFQA4rJ4ddEGGmz5sfFxU2KhpAhRJSGwL9qX/R85MOXSXU7LPTsFek/PjCytQIDAQAB",
@@ -17,7 +17,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "BoltFetch",
+    "default_title": "PDM",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

@@ -1,6 +1,8 @@
-# BoltFetch
+# PDM
 
-BoltFetch, çok bağlantılı (work-stealing segmentli), devam ettirilebilir ve güvenli bir komut satırı indirme yöneticisidir. .NET 10 ile yazılmıştır; çekirdek (`BoltFetch.Core`) Native AOT uyumludur ve CLI tek bir yerel `boltfetch.exe` olarak yayımlanabilir.
+PDM (eski adıyla BoltFetch)
+
+PDM, çok bağlantılı (work-stealing segmentli), devam ettirilebilir ve güvenli bir komut satırı indirme yöneticisidir. .NET 10 ile yazılmıştır; çekirdek (`BoltFetch.Core`) Native AOT uyumludur ve CLI tek bir yerel `boltfetch.exe` olarak yayımlanabilir.
 
 Mimari kurallar için `TASARIM.md`, faz takibi için `PLAN.md` dosyalarına bakın.
 
@@ -48,7 +50,7 @@ Masaüstü uygulaması aynı indirme çekirdeğini WPF arayüzüyle sunar. `Bolt
 
 ### Ekran görüntüsü
 
-![BoltFetch ana pencere](docs/ekran.png)
+![PDM ana pencere](docs/ekran.png)
 
 ### Temel kullanım
 
@@ -112,30 +114,30 @@ Uygulamayı kapatın, ardından:
 
 ## Tarayıcı entegrasyonu (Chrome/Edge)
 
-`extension/` klasöründeki Manifest V3 uzantısı, tarayıcıdaki bağlantıları ve indirmeleri BoltFetch'e gönderir. Mağazada yayımlanmaz; paketlenmemiş uzantı olarak yüklenir.
+`extension/` klasöründeki Manifest V3 uzantısı, tarayıcıdaki bağlantıları ve indirmeleri PDM'ye gönderir. Mağazada yayımlanmaz; paketlenmemiş uzantı olarak yüklenir.
 
 ### Kurulum
 
-1. Tarayıcı ile BoltFetch'in konuşabilmesi için kaydı yapın: `BoltFetch.exe --register-browser` çalıştırın ya da BoltFetch'te Ayarlar > Tarayıcı entegrasyonu > Kaydet'e basın. Yönetici hakkı gerekmez (yalnız HKCU).
+1. Tarayıcı ile PDM'nin konuşabilmesi için kaydı yapın: `BoltFetch.exe --register-browser` çalıştırın ya da PDM'de Ayarlar > Tarayıcı entegrasyonu > Kaydet'e basın. Yönetici hakkı gerekmez (yalnız HKCU).
 2. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasını açın, Geliştirici modu'nu açın, "Paketlenmemiş öğe yükle" ile depodaki `extension` klasörünü seçin.
-3. Uzantı kimliği `ifbafkhbhlfifffhpiihnnfaocgadlfc` olarak görünmelidir (sabittir; BoltFetch yalnız bu kimliğe izin verir). Farklıysa uzantı BoltFetch'e bağlanamaz.
+3. Uzantı kimliği `ifbafkhbhlfifffhpiihnnfaocgadlfc` olarak görünmelidir (sabittir; PDM yalnız bu kimliğe izin verir). Farklıysa uzantı PDM'ye bağlanamaz.
 
 ### Kullanım
 
-- **Bağlam menüsü:** bağlantı, resim, video ya da ses üzerinde sağ tık > "BoltFetch ile indir". BoltFetch kapalıysa otomatik açılır. Yalnız http/https adresleri desteklenir (blob:, data:, file: yok sayılır ve simgede "!" rozeti çıkar).
-- **Otomatik yakalama:** varsayılan kapalıdır. Uzantı simgesine tıklayıp açın; listedeki uzantılara uyan ve en küçük boyutu aşan tarayıcı indirmeleri duraklatılır, BoltFetch'e verilir ve tarayıcıdaki kopyası iptal edilir. BoltFetch'e ulaşılamazsa ya da istek reddedilirse tarayıcı indirmesi kaldığı yerden sürer.
+- **Bağlam menüsü:** bağlantı, resim, video ya da ses üzerinde sağ tık > "PDM ile indir". PDM kapalıysa otomatik açılır. Yalnız http/https adresleri desteklenir (blob:, data:, file: yok sayılır ve simgede "!" rozeti çıkar).
+- **Otomatik yakalama:** varsayılan kapalıdır. Uzantı simgesine tıklayıp açın; listedeki uzantılara uyan ve en küçük boyutu aşan tarayıcı indirmeleri duraklatılır, PDM'ye verilir ve tarayıcıdaki kopyası iptal edilir. PDM'ye ulaşılamazsa ya da istek reddedilirse tarayıcı indirmesi kaldığı yerden sürer.
 - **Hatalar:** uzantı simgesinde "!" rozeti çıkar; simgenin üzerine gelince ya da açılır pencerede hata metni görünür.
 
 ### Ayarlar (uzantı açılır penceresi)
 
 - Otomatik yakalama (aç/kapa), yakalanacak uzantı listesi ve en küçük boyut (varsayılan 1 MB; boyutu bilinmeyen indirmelerde yalnız uzantıya bakılır).
-- "Sormadan başlat": kapalıyken BoltFetch'in "URL ekle" penceresi açılır, açıkken indirme doğrudan kuyruğa girip başlar.
+- "Sormadan başlat": kapalıyken PDM'nin "URL ekle" penceresi açılır, açıkken indirme doğrudan kuyruğa girip başlar.
 - "Cookie'leri aktar": varsayılan kapalı.
 
 ### Güvenlik notları
 
 - Cookie varsayılan olarak aktarılmaz. Açılırsa tarayıcı tüm sitelere erişim izni ister; yalnız indirilen adresin cookie'leri ve Referer gönderilir. Seçeneği kapatınca izin geri alınır.
-- BoltFetch kuyruğa kaydedilen cookie/başlıkları DPAPI ile şifreler; arayüzde ve günlüklerde gösterilmez. Çapraz köken yönlendirmede cookie düşer.
+- PDM kuyruğa kaydedilen cookie/başlıkları DPAPI ile şifreler; arayüzde ve günlüklerde gösterilmez. Çapraz köken yönlendirmede cookie düşer.
 - Native host yalnız bu uzantı kimliğine açıktır; mesaj boyutu sınırlıdır ve doğrulanır. Cookie/URL değerleri tarayıcı konsoluna yazılmaz.
 
 ### Kaldırma
@@ -189,7 +191,7 @@ resume güvenliği, Content-Encoding, dosya adı, HTTP sürümü ve yönlendirme
 boltfetch benchmark https://example.com/100MB.bin -n 8 --runs 3
 ```
 
-BoltFetch (süreç içi), `aria2c -x N -s N -k1M` ve tek bağlantılı `curl` karşılaştırılır. Önce 1 ısınma turu yapılır
+PDM (süreç içi), `aria2c -x N -s N -k1M` ve tek bağlantılı `curl` karşılaştırılır. Önce 1 ısınma turu yapılır
 (ölçüme dahil değil), her turda araç sırası karıştırılır, çıktılar `%TEMP%\BoltFetchBench\{guid}` altına yazılır; her tur
 sonunda boyut + SHA-256 tüm araçlar arasında karşılaştırılır (uyuşmazlık tabloda belirtilir) ve dosyalar silinir.
 PATH'te bulunmayan araç tabloda "bulunamadı" olarak görünür. Hız MiB/s (1 MiB = 1.048.576 bayt) cinsindendir.

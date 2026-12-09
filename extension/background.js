@@ -70,13 +70,13 @@ function updateBadge(error) {
     if (error) {
       await action.setBadgeBackgroundColor({ color: "#C62828" });
       await action.setBadgeText({ text: "!" });
-      await action.setTitle({ title: "BoltFetch: " + error });
+      await action.setTitle({ title: "PDM: " + error });
       return;
     }
     if (error === undefined && await action.getBadgeText({}) === "!") { return; }
     var tab = await activeMediaTab();
     var count = tab ? (await readTabMedia(tab.id)).length : 0;
-    if (error === null) { await action.setTitle({ title: "BoltFetch" }); }
+    if (error === null) { await action.setTitle({ title: "PDM" }); }
     await action.setBadgeBackgroundColor({ color: "#245B9E" });
     await action.setBadgeText({ text: count ? String(count) : "" });
   }).catch(function () {});
@@ -85,22 +85,22 @@ function updateBadge(error) {
 function describeError(err) {
   var raw = err && err.message ? String(err.message) : "";
   if (/not found|no such native application/i.test(raw)) {
-    return "BoltFetch ana bilgisayar uygulaması bulunamadı. BoltFetch'te Ayarlar > Tarayıcı entegrasyonu > Kaydet'i kullanın.";
+    return "PDM ana bilgisayar uygulaması bulunamadı. PDM'de Ayarlar > Tarayıcı entegrasyonu > Kaydet'i kullanın.";
   }
   if (/forbidden|not allowed/i.test(raw)) {
-    return "BoltFetch bu uzantıya izin vermiyor (uzantı kimliği eşleşmiyor).";
+    return "PDM bu uzantıya izin vermiyor (uzantı kimliği eşleşmiyor).";
   }
   if (raw === "timeout") {
-    return "BoltFetch yanıt vermedi.";
+    return "PDM yanıt vermedi.";
   }
-  return "BoltFetch'e ulaşılamadı.";
+  return "PDM'ye ulaşılamadı.";
 }
 
 // Yanıt biçimi: { ok, error? }. Dönüş: { ok:true } ya da { ok:false, error:"genel mesaj" }.
 function sendToHost(message) {
   var timer;
   var timeout = new Promise(function (resolve) {
-    timer = setTimeout(function () { resolve({ ok: false, error: "BoltFetch yanıt vermedi." }); }, SEND_TIMEOUT_MS);
+    timer = setTimeout(function () { resolve({ ok: false, error: "PDM yanıt vermedi." }); }, SEND_TIMEOUT_MS);
   });
   var call = new Promise(function (resolve) {
     try {
@@ -108,7 +108,7 @@ function sendToHost(message) {
         if (resp && resp.ok === true) {
           resolve({ ok: true });
         } else {
-          resolve({ ok: false, error: resp && typeof resp.error === "string" && resp.error ? "BoltFetch: " + resp.error : "BoltFetch isteği kabul etmedi." });
+          resolve({ ok: false, error: resp && typeof resp.error === "string" && resp.error ? "PDM: " + resp.error : "PDM isteği kabul etmedi." });
         }
       }, function (err) {
         resolve({ ok: false, error: describeError(err) });
@@ -319,7 +319,7 @@ extensionApi.runtime.onMessage.addListener(function (message, sender, respond) {
   }
 
   if (message.kind === "youtubeStatus" || message.kind === "sendYouTube") {
-    handleYouTube(message.kind).then(respond, function () { respond({ error: "BoltFetch işlemi tamamlayamadı." }); });
+    handleYouTube(message.kind).then(respond, function () { respond({ error: "PDM işlemi tamamlayamadı." }); });
     return true;
   }
 
@@ -365,7 +365,7 @@ extensionApi.runtime.onMessage.addListener(function (message, sender, respond) {
       settings, false, undefined, true, entry.kind);
     if (sent.ok) { clearError(); } else { showError(sent.error); }
     return sent;
-  }).then(respond, function () { respond({ error: "BoltFetch işlemi tamamlayamadı." }); });
+  }).then(respond, function () { respond({ error: "PDM işlemi tamamlayamadı." }); });
   return true;
 });
 
@@ -376,7 +376,7 @@ function createMenu() {
   chrome.contextMenus.removeAll(function () {
     extensionApi.contextMenus.create({
       id: MENU_ID,
-      title: "BoltFetch ile indir",
+      title: "PDM ile indir",
       contexts: ["link", "image", "video", "audio"]
     });
   });
@@ -408,7 +408,7 @@ extensionApi.contextMenus.onClicked.addListener(async function (info) {
       showError(result.error);
     }
   } catch (e) {
-    showError("BoltFetch'e gönderilemedi.");
+    showError("PDM'ye gönderilemedi.");
   }
 });
 
@@ -477,7 +477,7 @@ extensionApi.downloads.onCreated.addListener(async function (item) {
     if (!capture) {
       return;
     }
-    var result = { ok: false, error: "BoltFetch'e gönderilemedi." };
+    var result = { ok: false, error: "PDM'ye gönderilemedi." };
     try {
       var current = item;
       try {
