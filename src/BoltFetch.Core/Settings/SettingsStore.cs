@@ -206,6 +206,8 @@ public sealed class SettingsStore
             StartWithWindows = s.StartWithWindows,
             AutoRegisterBrowser = s.AutoRegisterBrowser,
             ShowCompletionDialog = s.ShowCompletionDialog,
+            CloseToTray = s.CloseToTray,
+            TrayHintShown = s.TrayHintShown,
             ScheduleEnabled = s.ScheduleEnabled,
             ScheduleStart = s.ScheduleStart,
             ScheduleStop = s.ScheduleStop,
@@ -266,6 +268,8 @@ public sealed class SettingsStore
             AutoRegisterBrowser = f.AutoRegisterBrowser,
             LoadedAutoRegisterBrowser = f.AutoRegisterBrowser,
             ShowCompletionDialog = f.ShowCompletionDialog,
+            CloseToTray = f.CloseToTray,
+            TrayHintShown = f.TrayHintShown,
             ScheduleEnabled = f.ScheduleEnabled,
             ScheduleStart = f.ScheduleStart,
             ScheduleStop = f.ScheduleStop,
@@ -389,6 +393,10 @@ internal sealed class SettingsFile
 
     /// <summary>Biçim sürümü artırılmadan eklendi: eski dosyada yoksa varsayılan true okunur.</summary>
     public bool ShowCompletionDialog { get; set; } = true;
+
+    public bool CloseToTray { get; set; } = true;
+
+    public bool TrayHintShown { get; set; }
 
     public bool ScheduleEnabled { get; set; }
 

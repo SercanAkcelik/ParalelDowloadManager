@@ -77,19 +77,24 @@ public sealed unsafe class TrayIcon : IDisposable
     }
 
     /// <summary>Balon/bildirim gösterir; tıklanırsa <paramref name="onClick"/> çalışır (son balonun eylemi saklanır).</summary>
-    public void ShowBalloon(string title, string text, bool isError, Action? onClick)
+    public bool ShowBalloon(string title, string text, bool isError, Action? onClick)
     {
         if (_disposed || !_added)
         {
-            return;
+            return false;
         }
 
-        _balloonAction = onClick;
         var data = NewData(Win32.NIF_INFO);
         WriteString(data.szInfoTitle, 64, Truncate(title, MaxTitle));
         WriteString(data.szInfo, 256, Truncate(text, MaxText));
         data.dwInfoFlags = isError ? Win32.NIIF_ERROR : Win32.NIIF_INFO;
-        Win32.Shell_NotifyIcon(Win32.NIM_MODIFY, ref data);
+        if (!Win32.Shell_NotifyIcon(Win32.NIM_MODIFY, ref data))
+        {
+            return false;
+        }
+
+        _balloonAction = onClick;
+        return true;
     }
 
     /// <summary>Pano dinleyicisini kaydeder/kaldırır (kapalıyken hiç kayıtlı değildir; yoklama yok).</summary>

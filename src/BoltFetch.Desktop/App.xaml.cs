@@ -127,7 +127,10 @@ public partial class App : Application
         var manager = new DownloadManager();
         var queueAutomation = new QueueAutomationViewModel(manager, settings.Settings, new DispatcherTimeProvider(Dispatcher),
             TimeZoneInfo.Local, action => Dispatcher.BeginInvoke(DispatcherPriority.Normal, action),
-            new WindowsPowerActions(() => MainWindow?.Close(), message => Dispatcher.BeginInvoke(() => MessageBox.Show(message, "PDM", MessageBoxButton.OK, MessageBoxImage.Error))), new WindowsExecutionStateGuard(Dispatcher));
+            new WindowsPowerActions(
+                () => (MainWindow as MainWindow)?.RequestExit(CloseSource.QueueExit),
+                message => Dispatcher.BeginInvoke(() => MessageBox.Show(message, "PDM", MessageBoxButton.OK, MessageBoxImage.Error))),
+            new WindowsExecutionStateGuard(Dispatcher));
         viewModel = new MainViewModel(manager, dialogs, Dispatcher, settingsStore, settings, new RegistryRunValueStore(), queueAutomation);
         viewModel.SettingsApplied += edited =>
         {
@@ -177,6 +180,11 @@ public partial class App : Application
         }
 
         window.InitializeWithoutShowing();
+        if (hiddenToTray)
+        {
+            window.ShowTrayHint();
+        }
+
         _ready = true;
         _shown = hiddenToTray; // pencere hiç gösterilmeyecek: Loaded gelmez; diğer kiplerde Loaded sonrası Ekle penceresi açılır
         Pump();
@@ -212,6 +220,15 @@ public partial class App : Application
         }
 
         return error is null ? 0 : 6;
+    }
+
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        base.OnSessionEnding(e);
+        if (!e.Cancel && MainWindow is MainWindow window)
+        {
+            window.EndSession();
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -501,7 +518,7 @@ public partial class App : Application
     {
         var tray = new TrayIcon($"PDM — {viewModel.CountsText}");
         _tray = tray;
-        window.TrayAvailable = () => tray.IsAdded;
+        window.Tray = tray;
         BuildTrayMenu(window, viewModel);
         tray.Selected += BringToFront;
         tray.ContextMenuRequested += OpenTrayMenu;
@@ -594,7 +611,7 @@ public partial class App : Application
 
     private void BuildTrayMenu(MainWindow window, MainViewModel viewModel)
     {
-        var show = new MenuItem { Header = "Göster", FontWeight = FontWeights.SemiBold };
+        var show = new MenuItem { Header = "PDM'yi aç", FontWeight = FontWeights.SemiBold };
         show.Click += (_, _) => BringToFront();
 
         var pauseAll = new MenuItem { Header = "Hepsini duraklat" };
@@ -612,7 +629,7 @@ public partial class App : Application
         };
         _pauseAllItem = pauseAll;
 
-        var exit = new MenuItem { Header = "Çıkış" };
+        var exit = new MenuItem { Header = "Çık" };
         exit.Click += (_, _) =>
         {
             if (IsMainWindowBlocked())
@@ -621,12 +638,7 @@ public partial class App : Application
                 return;
             }
 
-            if (viewModel.HasRunningDownloads)
-            {
-                BringToFront(); // onay kutusu görünür pencereyle açılsın (Closing içinde Show çağrılamaz)
-            }
-
-            window.Close(); // tek çıkış yolu: OnClosing → onay (pencere görünür) → ShutdownAsync → queue.json
+            window.RequestExit(CloseSource.TrayExit);
         };
 
         _trayMenu = new ContextMenu { Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };

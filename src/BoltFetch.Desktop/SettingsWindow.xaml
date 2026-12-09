@@ -139,6 +139,8 @@
                         <CheckBox Margin="0,2,0,4" IsChecked="{Binding StartWithWindows}">
                             <TextBlock Text="Windows ile başlat (oturum açılınca tepside, pencere gösterilmeden)" TextWrapping="Wrap" />
                         </CheckBox>
+                        <CheckBox Margin="0,2,0,2" IsChecked="{Binding CloseToTray}"
+                                  Content="Kapat düğmesi PDM'yi tepsiye küçültsün" />
                         <CheckBox Margin="0,2,0,2" IsChecked="{Binding MonitorClipboard}"
                                   Content="Panoya kopyalanan bağlantıları yakala" />
                         <TextBlock Style="{StaticResource SettingsHint}"

@@ -71,6 +71,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _computeHash = current.ComputeHash;
         _monitorClipboard = current.MonitorClipboard;
         _startWithWindows = current.StartWithWindows;
+        _closeToTray = current.CloseToTray;
         _showCompletionDialog = current.ShowCompletionDialog;
         _categorizeDownloads = current.CategorizeDownloads;
         Categories = [.. current.Categories.Select(static category => new CategoryRow
@@ -153,6 +154,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _startWithWindows;
+
+    [ObservableProperty]
+    private bool _closeToTray;
 
     [ObservableProperty]
     private bool _showCompletionDialog;
@@ -370,6 +374,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         draft.ComputeHash = ComputeHash;
         draft.MonitorClipboard = MonitorClipboard;
         draft.StartWithWindows = StartWithWindows;
+        draft.CloseToTray = CloseToTray;
         draft.ShowCompletionDialog = ShowCompletionDialog;
         draft.CategorizeDownloads = CategorizeDownloads;
         draft.Categories =
@@ -389,3 +394,41 @@ public sealed partial class SettingsViewModel : ObservableObject
         CloseRequested?.Invoke(true);
     }
 }
+
+public enum CloseSource { Window, TrayExit, SessionEnding, QueueExit }
+
+public enum CloseAction { Hide, ConfirmExit, Exit }
+
+public static class CloseToTrayPolicy
+{
+    public static (CloseAction Action, bool ShowHint) Decide(
+        CloseSource source, bool closeToTray, bool trayAvailable, bool hintShown) => source switch
+    {
+        CloseSource.Window when closeToTray && trayAvailable => (CloseAction.Hide, !hintShown),
+        CloseSource.SessionEnding or CloseSource.QueueExit => (CloseAction.Exit, false),
+        _ => (CloseAction.ConfirmExit, false),
+    };
+}
+
+#if WINDOWS
+// Ayar kopyaları sonraki kayıtlarda ipucunu geri almasın diye canlı ayar burada güncellenir.
+public sealed partial class MainViewModel
+{
+    internal bool CloseToTray => _settings.CloseToTray;
+
+    internal bool TrayHintShown => _settings.TrayHintShown;
+
+    internal void MarkTrayHintShown()
+    {
+        _settings.TrayHintShown = true;
+        try
+        {
+            _settings = _settingsStore.Save(_settings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Trace.TraceWarning("PDM: Tepsi ipucu kaydedilemedi: " + ex.Message);
+        }
+    }
+}
+#endif

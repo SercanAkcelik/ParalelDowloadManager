@@ -94,6 +94,10 @@ public sealed class AppSettings
     /// <summary>HKCU Run değeriyle Windows oturumu açılınca tepside başlat (varsayılan kapalı).</summary>
     public bool StartWithWindows { get; set; }
 
+    public bool CloseToTray { get; set; } = true;
+
+    public bool TrayHintShown { get; set; }
+
     /// <summary>NativeHost varsa tarayıcı kaydını açılışta tamamla veya onar.</summary>
     public bool AutoRegisterBrowser { get; set; } = true;
 

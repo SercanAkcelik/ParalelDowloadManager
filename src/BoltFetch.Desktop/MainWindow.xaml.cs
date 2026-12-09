@@ -1,6 +1,9 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Threading;
+using BoltFetch.Desktop.Services;
 using BoltFetch.Desktop.ViewModels;
 
 namespace BoltFetch.Desktop;
@@ -8,8 +11,11 @@ namespace BoltFetch.Desktop;
 public partial class MainWindow : Window
 {
     private readonly MainViewModel _viewModel;
+    private CloseSource _closeSource;
+    private bool _exitPending;
     private bool _shutdownDone;
-    private bool _shuttingDown;
+    private bool _sessionEnding;
+    private Task<bool>? _shutdown;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -34,9 +40,9 @@ public partial class MainWindow : Window
             {
                 RestoreState = WindowState; // küçültmeden önceki durum (Normal/Maximized)
             }
-            else if (TrayAvailable?.Invoke() == true)
+            else if (Tray is { IsAdded: true })
             {
-                Hide(); // simge tepside yoksa gizlenmez (uygulama kaybolmasın)
+                HideToTray(!_viewModel.TrayHintShown);
             }
         };
     }
@@ -44,8 +50,27 @@ public partial class MainWindow : Window
     /// <summary>Küçültmeden önceki durum; tepsiden geri getirmede bu duruma dönülür.</summary>
     public WindowState RestoreState { get; private set; } = WindowState.Normal;
 
-    /// <summary>Tepsi simgesi eklenmiş mi; yalnızca öyleyse küçültünce pencere gizlenir.</summary>
-    public Func<bool>? TrayAvailable { get; set; }
+    internal TrayIcon? Tray { get; set; }
+
+    private void HideToTray(bool showHint)
+    {
+        Hide();
+        if (showHint)
+        {
+            ShowTrayHint();
+        }
+    }
+
+    internal void ShowTrayHint()
+    {
+        if (!_viewModel.TrayHintShown && Tray?.ShowBalloon(
+                "PDM",
+                "PDM arka planda çalışmaya devam ediyor. Kapatmak için simgeye sağ tıklayıp Çık'ı seçin.",
+                isError: false, onClick: null) == true)
+        {
+            _viewModel.MarkTrayHintShown();
+        }
+    }
 
     /// <summary>Pencere görünür ve küçültülmemiş mi (tepside/gizliyken bildirim gösterilir).</summary>
     public bool IsShownNormally => IsVisible && WindowState != WindowState.Minimized;
@@ -211,6 +236,62 @@ public partial class MainWindow : Window
         }
     }
 
+    internal void RequestExit(CloseSource source)
+    {
+        if (_shutdownDone || _sessionEnding || _exitPending)
+        {
+            return;
+        }
+
+        // Close, OnClosing'i eşzamanlı çağırır. Kullanıcı çıkıştan vazgeçerse sonraki X yine pencereyi gizler.
+        var previous = _closeSource;
+        _closeSource = source;
+        try
+        {
+            Close();
+        }
+        finally
+        {
+            _closeSource = previous;
+        }
+    }
+
+    internal void EndSession()
+    {
+        if (_shutdownDone || _sessionEnding)
+        {
+            return;
+        }
+
+        _sessionEnding = true;
+        try
+        {
+            var shutdown = StartShutdown();
+            if (!shutdown.IsCompleted)
+            {
+                // WPF bu olay döner dönmez uygulamayı kapatır. Beklerken UI devam işlerini işlet.
+                var frame = new DispatcherFrame();
+                shutdown.GetAwaiter().OnCompleted(() => frame.Continue = false);
+                Dispatcher.PushFrame(frame);
+            }
+
+            if (shutdown.IsCompleted && !shutdown.GetAwaiter().GetResult())
+            {
+                Trace.TraceWarning("PDM: Oturum kapanırken kuyruk 15 saniyede kaydedilemedi.");
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceError("PDM: Oturum kapanırken kuyruk kaydı tamamlanamadı: " + ex);
+        }
+        finally
+        {
+            _shutdownDone = true;
+        }
+    }
+
+    private Task<bool> StartShutdown() => _shutdown ??= _viewModel.ShutdownAsync();
+
     protected override async void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
@@ -219,41 +300,45 @@ public partial class MainWindow : Window
             return;
         }
 
-        e.Cancel = true; // kapanış asenkron biter; UI donmaz
-        if (_shuttingDown)
+        e.Cancel = true;
+        if (_sessionEnding || _exitPending)
         {
             return;
         }
 
-        if (_viewModel.HasRunningDownloads && !IsShownNormally && Application.Current is App app)
+        var (action, showHint) = CloseToTrayPolicy.Decide(
+            _closeSource, _viewModel.CloseToTray, Tray is { IsAdded: true }, _viewModel.TrayHintShown);
+        if (action == CloseAction.Hide)
         {
-            // Closing içinde Show() çağrılamaz: pencere sonraki turda görünür olarak yeniden kapatılır, onay o zaman sorulur.
-            _ = Dispatcher.BeginInvoke(() =>
-            {
-                app.BringToFront();
-                Close();
-            });
+            HideToTray(showHint);
             return;
         }
 
-        if (_viewModel.HasRunningDownloads)
+        _exitPending = true;
+        try
         {
-            EnsureVisibleForDialog();
-            if (MessageBox.Show(
-                    this,
-                    "İndirmeler sürüyor. Devam ettirilebilen indirmeler sonraki açılışta kaldığı yerden sürer; devam desteklemeyenler baştan başlar. Çıkılsın mı?",
-                    "PDM",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question) != MessageBoxResult.Yes)
+            // Pencereyi geri getirme ve son Close, Closing olayı döndükten sonra yapılır.
+            await Dispatcher.Yield();
+            if (_sessionEnding)
             {
                 return;
             }
-        }
 
-        _shuttingDown = true;
-        try
-        {
-            if (!await _viewModel.ShutdownAsync())
+            if (action == CloseAction.ConfirmExit && _viewModel.HasRunningDownloads)
+            {
+                EnsureVisibleForDialog();
+                if (MessageBox.Show(
+                        this,
+                        "İndirmeler sürüyor. Devam ettirilebilen indirmeler sonraki açılışta kaldığı yerden sürer; devam desteklemeyenler baştan başlar. Çıkılsın mı?",
+                        "PDM",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question) != MessageBoxResult.Yes || _sessionEnding)
+                {
+                    return;
+                }
+            }
+
+            if (!await StartShutdown() && !_sessionEnding)
             {
                 EnsureVisibleForDialog();
                 MessageBox.Show(
@@ -263,12 +348,21 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            EnsureVisibleForDialog();
-            MessageBox.Show(this, "Kapanışta hata: " + ex.Message, "PDM", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (!_sessionEnding)
+            {
+                EnsureVisibleForDialog();
+                MessageBox.Show(this, "Kapanışta hata: " + ex.Message, "PDM", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        finally
+        {
+            _exitPending = false;
         }
 
-        _shutdownDone = true;
-        // Eşzamanlı biten kapanışta await aynı çağrıda sürer; Close() OnClosing içinden çağrılamaz → ertele.
-        _ = Dispatcher.BeginInvoke(Close);
+        if (!_sessionEnding)
+        {
+            _shutdownDone = true;
+            Close();
+        }
     }
 }
