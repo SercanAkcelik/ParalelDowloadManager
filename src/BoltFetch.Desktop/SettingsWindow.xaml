@@ -88,6 +88,29 @@
                             </ComboBox>
                         </StackPanel>
 
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Label x:Name="DuplicateInListLabel" Content="Aynı indirme listedeyse" Target="{Binding ElementName=DuplicateInListSelector}"
+                                   VerticalAlignment="Center" Padding="0" Margin="0,0,12,0" />
+                            <ComboBox x:Name="DuplicateInListSelector" MinWidth="240" SelectedValuePath="Tag" SelectedValue="{Binding DuplicateInListAction}"
+                                      AutomationProperties.LabeledBy="{Binding ElementName=DuplicateInListLabel}"
+                                      ToolTip="Tarayıcıdan gelen indirme için onay penceresinde önceden işaretlenen seçim.">
+                                <ComboBoxItem Content="Her seferinde sor" Tag="{x:Static settings:DuplicateInListAction.Ask}" />
+                                <ComboBoxItem Content="Mevcut indirmeyi göster ve devam ettir" Tag="{x:Static settings:DuplicateInListAction.ShowExisting}" />
+                                <ComboBoxItem Content="Numaralandırılmış adla yeni indirme ekle" Tag="{x:Static settings:DuplicateInListAction.AddNumbered}" />
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <Label x:Name="ExistingFileLabel" Content="Dosya zaten varsa" Target="{Binding ElementName=ExistingFileSelector}"
+                                   VerticalAlignment="Center" Padding="0" Margin="0,0,12,0" />
+                            <ComboBox x:Name="ExistingFileSelector" MinWidth="240" SelectedValuePath="Tag" SelectedValue="{Binding ExistingFileAction}"
+                                      AutomationProperties.LabeledBy="{Binding ElementName=ExistingFileLabel}"
+                                      ToolTip="Üzerine yazma, indirme başarıyla bitene kadar mevcut dosyaya dokunmaz.">
+                                <ComboBoxItem Content="Her seferinde sor" Tag="{x:Static settings:ExistingFileAction.Ask}" />
+                                <ComboBoxItem Content="Numaralandırılmış adla ekle" Tag="{x:Static settings:ExistingFileAction.AddNumbered}" />
+                                <ComboBoxItem Content="Üzerine yaz" Tag="{x:Static settings:ExistingFileAction.Overwrite}" />
+                            </ComboBox>
+                        </StackPanel>
+
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />

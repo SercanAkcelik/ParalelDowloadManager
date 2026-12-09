@@ -80,6 +80,24 @@ public sealed class AddDownloadRequest
     /// <summary>İndirme türü; <see cref="MediaKind.Hls"/> ise adres bir .m3u8 listesi, <see cref="MediaKind.Dash"/> ise bir .mpd bildirimidir (segmentler birleştirilir).</summary>
     public MediaKind Media { get; init; } = MediaKind.File;
 
+    /// <summary>
+    /// true: aynı adres + klasörde bitmemiş öğe olsa bile yeni öğe eklenir ("numaralandırılmış adla yeni indirme"); yeni öğe, o öğenin
+    /// bitmemiş dosyasına bağlanmaz, yeni numaralı ad seçer. Varsayılan false (mevcut öğe döner).
+    /// </summary>
+    public bool AllowDuplicate { get; init; }
+
+    /// <summary>
+    /// Yalnız <see cref="MediaKind.File"/>: indirme başarıyla bitince bu mevcut dosyanın yerine geçer ("üzerine yaz"). Tam yol olmalı ve
+    /// <see cref="TargetFolder"/> içinde kalmalı. İndirme bugünkü gibi benzersiz adla yapılır; mevcut dosya yalnız tamamlanınca değiştirilir.
+    /// </summary>
+    public string? ReplaceTarget { get; init; }
+
+    /// <summary>Onay anında hedef dosyanın boyutu (null: yok). Taşımadan hemen önce yeniden okunur; değiştiyse taşıma yapılmaz.</summary>
+    public long? ReplaceTargetSize { get; init; }
+
+    /// <summary>Onay anında hedef dosyanın son yazma zamanı (UTC ticks).</summary>
+    public long? ReplaceTargetWriteTicks { get; init; }
+
     /// <summary>HLS/DASH yükseklik sınırı (örn. 720); null = en yüksek. Yalnız akış türleri için.</summary>
     public int? MaxHeight { get; init; }
 
@@ -113,6 +131,10 @@ public sealed class AddDownloadRequest
             ForceResume = ForceResume,
             StartImmediately = StartImmediately,
             Media = Media,
+            AllowDuplicate = AllowDuplicate,
+            ReplaceTarget = ReplaceTarget,
+            ReplaceTargetSize = ReplaceTargetSize,
+            ReplaceTargetWriteTicks = ReplaceTargetWriteTicks,
             MaxHeight = MaxHeight,
             FormatSelector = FormatSelector,
         };
@@ -202,6 +224,39 @@ public sealed record DownloadItem
     /// <see cref="DownloadState.Completed"/> kaydı arasında kesinti olursa devamda hazırlıkta çıktı yoksa ve bu dosya varsa yeniden indirilmez.
     /// </summary>
     public string? PendingFinalPath { get; init; }
+
+    /// <summary>
+    /// Yalnız dosya indirmesi: tamamlanınca yerine geçilecek mevcut dosya ("üzerine yaz"); bitince/işlem sonunda null olur.
+    /// Bu dosya indirme bitene kadar değiştirilmez.
+    /// </summary>
+    public string? ReplaceTarget { get; init; }
+
+    /// <summary>Onay anında hedefin boyutu / son yazma zamanı (bkz. <see cref="AddDownloadRequest.ReplaceTargetSize"/>).</summary>
+    public long? ReplaceTargetSize { get; init; }
+
+    public long? ReplaceTargetWriteTicks { get; init; }
+
+    /// <summary>
+    /// "Değiştirmeye hazır" kaydı: motor indirmeyi (ve istenen hash doğrulamasını) bitirdikten sonra, taşımadan ÖNCE kuyruk dosyasına eşzamanlı yazılır.
+    /// Kaynak (numaralı) dosyanın yolu, boyutu ve son yazma zamanı. Yalnız bu kayıtla ve birebir eşleşen dosyayla kurtarma taşıma yapar.
+    /// </summary>
+    public string? ReplaceSourcePath { get; init; }
+
+    /// <summary>
+    /// Bu öğenin dosyası sonradan başka bir indirmeyle "üzerine yaz" ile değiştirildi: dosya artık bu öğeye ait değildir.
+    /// "Dosyayla birlikte sil" dosyayı silmez (yalnız satırı kaldırır); göster/aç çalışmaya devam eder.
+    /// </summary>
+    public bool FileReplaced { get; init; }
+
+    public long? ReplaceSourceSize { get; init; }
+
+    public long? ReplaceSourceTicks { get; init; }
+
+    /// <summary>Kasıtlı ikinci indirme: ilk hedef seçiminde aynı adresin bitmemiş dosyasına bağlanmaz.</summary>
+    public bool AvoidSameUrlPartials { get; init; }
+
+    /// <summary>Tamamlanan indirmenin üzerine yazma denemesi başarısız olduysa kullanıcıya açıklama (dosya numaralı adla kaldı); aksi halde null.</summary>
+    public string? ReplaceNote { get; init; }
 
     public bool IsActive => State is DownloadState.Starting or DownloadState.Downloading or DownloadState.Pausing;
 }

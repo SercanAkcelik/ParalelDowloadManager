@@ -215,6 +215,8 @@ public sealed class SettingsStore
             OnQueueComplete = s.OnQueueComplete,
             PreventSleepWhileDownloading = s.PreventSleepWhileDownloading,
             CategorizeDownloads = s.CategorizeDownloads,
+            DuplicateInListAction = s.DuplicateInListAction,
+            ExistingFileAction = s.ExistingFileAction,
             Categories = s.Categories,
         };
         credentialsUnavailable = s.ProxyCredentialsUnavailable;
@@ -277,6 +279,8 @@ public sealed class SettingsStore
             OnQueueComplete = f.OnQueueComplete,
             PreventSleepWhileDownloading = f.PreventSleepWhileDownloading,
             CategorizeDownloads = f.CategorizeDownloads,
+            DuplicateInListAction = f.DuplicateInListAction,
+            ExistingFileAction = f.ExistingFileAction,
             Categories = f.Categories ?? DownloadCategories.Defaults,
             ProxyCredentialsUnavailable = f.ProxyCredentialsUnavailable,
         };
@@ -413,6 +417,14 @@ internal sealed class SettingsFile
     public bool PreventSleepWhileDownloading { get; set; } = true;
 
     public bool CategorizeDownloads { get; set; } = true;
+
+    /// <summary>Biçim sürümü artırılmadan eklendi: eski dosyada yoksa Ask.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<DuplicateInListAction>))]
+    public DuplicateInListAction DuplicateInListAction { get; set; }
+
+    /// <summary>Biçim sürümü artırılmadan eklendi: eski dosyada yoksa Ask.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<ExistingFileAction>))]
+    public ExistingFileAction ExistingFileAction { get; set; }
 
     public ImmutableArray<DownloadCategory>? Categories { get; set; }
 

@@ -35,6 +35,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         Schedule = new ScheduleSettingsViewModel(current);
         _defaultFolder = current.DefaultFolder ?? string.Empty;
         _theme = current.Theme;
+        _duplicateInListAction = current.DuplicateInListAction;
+        _existingFileAction = current.ExistingFileAction;
         _defaultConnections = current.DefaultConnections;
         _maxConcurrent = current.MaxConcurrentDownloads;
         _hostBudget = current.HostConnectionBudget;
@@ -108,6 +110,12 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private AppTheme _theme;
+
+    [ObservableProperty]
+    private DuplicateInListAction _duplicateInListAction;
+
+    [ObservableProperty]
+    private ExistingFileAction _existingFileAction;
 
     [ObservableProperty]
     private int _defaultConnections;
@@ -343,6 +351,8 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         draft.DefaultFolder = DefaultFolder;
         draft.Theme = Theme;
+        draft.DuplicateInListAction = DuplicateInListAction;
+        draft.ExistingFileAction = ExistingFileAction;
         draft.DefaultConnections = DefaultConnections;
         draft.MaxConcurrentDownloads = MaxConcurrent;
         draft.HostConnectionBudget = HostBudget;

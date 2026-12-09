@@ -54,6 +54,30 @@
                     </TextBlock.Style>
                 </TextBlock>
 
+                <StackPanel Margin="0,12,0,0" Visibility="{Binding HasConflict, Converter={StaticResource BoolToVis}}">
+                    <TextBlock TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{DynamicResource WarningBrush}"
+                               Text="{Binding ConflictMessage}" AutomationProperties.Name="Çakışma uyarısı" />
+                    <StackPanel Margin="0,6,0,0" Visibility="{Binding IsInListConflict, Converter={StaticResource BoolToVis}}">
+                        <RadioButton GroupName="InList" Margin="0,2,0,0" IsChecked="{Binding IsShowExistingDownload}"
+                                     Content="Mevcut indirmeyi göster ve devam ettir" />
+                        <RadioButton GroupName="InList" Margin="0,2,0,0" IsChecked="{Binding IsAddNumberedDownload}"
+                                     Content="Numaralandırılmış adla yeni indirme ekle"
+                                     Visibility="{Binding CanAddNumberedDownload, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                    <StackPanel Margin="0,6,0,0" Visibility="{Binding IsFileConflict, Converter={StaticResource BoolToVis}}">
+                        <RadioButton GroupName="FileExists" Margin="0,2,0,0" IsChecked="{Binding IsAddNumberedFile}"
+                                     Content="Numaralandırılmış adla ekle" />
+                        <RadioButton GroupName="FileExists" Margin="0,2,0,0" IsChecked="{Binding IsOverwrite}"
+                                     Content="Üzerine yaz" Visibility="{Binding CanOverwrite, Converter={StaticResource BoolToVis}}"
+                                     ToolTip="Mevcut dosya, yeni indirme başarıyla tamamlanana kadar değiştirilmez." />
+                        <RadioButton GroupName="FileExists" Margin="0,2,0,0" IsChecked="{Binding IsShowExistingFile}"
+                                     Content="Mevcut dosyayı göster (indirme eklenmez)" />
+                    </StackPanel>
+                    <CheckBox Margin="0,8,0,0" IsChecked="{Binding RememberChoice}"
+                              Content="Seçimimi hatırla ve bunu bir daha sorma"
+                              ToolTip="Seçim Ayarlar &gt; Genel bölümünden değiştirilebilir." />
+                </StackPanel>
+
                 <WrapPanel Margin="0,12,0,0" Visibility="{Binding Inner.IsHeightStream, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="Kalite" VerticalAlignment="Center" Margin="0,0,8,0" />
                     <ComboBox MinWidth="160" ItemsSource="{Binding Inner.Variants}" SelectedItem="{Binding Inner.SelectedVariant}" DisplayMemberPath="Label"

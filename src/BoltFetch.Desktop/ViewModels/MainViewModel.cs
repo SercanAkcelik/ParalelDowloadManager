@@ -260,6 +260,10 @@ public sealed partial class MainViewModel : ObservableObject
         if (row.State == DownloadState.Completed)
         {
             NoticeRaised?.Invoke(new DownloadNotice(row.Id, false, "İndirme tamamlandı", row.Name, row.Item, StatsFor(row.Item)));
+            if (row.Item.ReplaceNote is { } note)
+            {
+                _dialogs.ShowMessage("Mevcut dosya değiştirilemedi", $"{row.Name}{Environment.NewLine}{Environment.NewLine}{note}");
+            }
         }
         else if (row.State == DownloadState.Failed)
         {
@@ -417,14 +421,78 @@ public sealed partial class MainViewModel : ObservableObject
     public void OpenCaptureConfirm(Uri url, CaptureOptions capture)
     {
         using var vm = CreateCaptureConfirmViewModel(url, capture);
-        if (_dialogs.ShowCaptureConfirm(vm) && vm.Result is { Count: > 0 } requests)
+        if (!_dialogs.ShowCaptureConfirm(vm))
         {
-            AddRequests(requests);
+            return;
+        }
+
+        switch (vm.Outcome)
+        {
+            case CaptureOutcome.Add when vm.Result is { Count: > 0 } requests:
+                AddRequests(requests);
+                break;
+            case CaptureOutcome.ShowExistingDownload when vm.ExistingItemId is { } id:
+                ShowExistingDownload(id, vm.ResumeExisting);
+                break;
+            case CaptureOutcome.ShowExistingFile when vm.ExistingFilePath is { } path:
+                ShowFileInExplorer(path);
+                break;
         }
     }
 
     public CaptureConfirmViewModel CreateCaptureConfirmViewModel(Uri url, CaptureOptions capture) =>
-        new(CreateAddUrlViewModel(url.AbsoluteUri, capture, url), capture);
+        new(CreateAddUrlViewModel(url.AbsoluteUri, capture, url), capture, _manager, _settings, RememberDuplicateChoice);
+
+    /// <summary>"Seçimimi hatırla": yalnız ilgili tercih güncellenir ve kaydedilir.</summary>
+    private void RememberDuplicateChoice(DuplicateInListAction? inList, ExistingFileAction? existing)
+    {
+        var next = _settings.Clone();
+        next.DuplicateInListAction = inList ?? next.DuplicateInListAction;
+        next.ExistingFileAction = existing ?? next.ExistingFileAction;
+        SaveSingleSetting(next);
+    }
+
+    /// <summary>Listede zaten olan indirmeyi seçer; <paramref name="resume"/> ise duraklatılmış/hatalı öğeyi devam ettirir (yeni öğe eklenmez).</summary>
+    private void ShowExistingDownload(Guid id, bool resume)
+    {
+        if (_manager.Get(id) is not { } item)
+        {
+            return;
+        }
+
+        if (resume)
+        {
+            if (item.State == DownloadState.Paused)
+            {
+                _manager.Resume(id);
+            }
+            else if (item.State == DownloadState.Failed)
+            {
+                _manager.Retry(id);
+            }
+        }
+
+        RevealItem(id);
+    }
+
+    private void ShowFileInExplorer(string path)
+    {
+        if (!File.Exists(path))
+        {
+            _dialogs.ShowMessage("Dosya bulunamadı", path);
+            return;
+        }
+
+        try
+        {
+            // ArgumentList kullanılmaz: explorer "/select,\"yol\"" biçimini tek argüman olarak bekler.
+            Process.Start(new ProcessStartInfo("explorer.exe") { Arguments = $"/select,\"{path}\"", UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            _dialogs.ShowMessage("Klasör açılamadı", ex.Message);
+        }
+    }
 
     /// <summary>Sürükle-bırak: birden çok URL, Ekle penceresinin çok satırlı alanında (start=false).</summary>
     public void OpenAddDialogFor(IReadOnlyList<Uri> urls) =>

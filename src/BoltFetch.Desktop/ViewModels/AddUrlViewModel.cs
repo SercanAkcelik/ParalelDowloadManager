@@ -300,6 +300,20 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
         UpdateCategorySuggestion();
     }
 
+    /// <summary>Onay penceresi çakışma denetimi: seçilen klasöre kategori alt klasörü uygulanacak mı.</summary>
+    internal bool CategoryApplies => ShouldApplyCategory();
+
+    internal System.Collections.Immutable.ImmutableArray<DownloadCategory> Categories => _settings.Categories;
+
+    /// <summary>Çakışma seçimi: tek URL'de aynı adresin bitmemiş öğesi varken yine de yeni (numaralı) öğe eklensin.</summary>
+    internal bool AllowDuplicateNew { get; set; }
+
+    /// <summary>Çakışma seçimi: tek dosya URL'sinde tamamlanınca yerine geçilecek mevcut dosya (üzerine yaz); null = yok.</summary>
+    internal string? ReplaceTargetPath { get; set; }
+
+    /// <summary>Onay anında hedef dosyanın (boyut, son yazma zamanı ticks) damgası; Core taşımadan önce yeniden okuyup karşılaştırır.</summary>
+    internal (long? Size, long? Ticks) ReplaceTargetStamp { get; set; }
+
     private bool ShouldApplyCategory()
     {
         var folder = TargetFolder.Trim();
@@ -796,6 +810,12 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
                     }
                 }
 
+                var replaceTarget = single && kind == MediaKind.File ? ReplaceTargetPath : null;
+                if (replaceTarget is not null)
+                {
+                    fileName = Path.GetFileName(replaceTarget); // ad hedefle aynı: indirme "ad (N).uzantı" kardeşi olarak biter
+                }
+
                 return new AddDownloadRequest
                 {
                     Uri = url,
@@ -812,6 +832,10 @@ public sealed partial class AddUrlViewModel : ObservableObject, IDisposable
                     Headers = credentials.Headers,
                     Cookie = credentials.Cookie,
                     Media = kind,
+                    AllowDuplicate = single && AllowDuplicateNew,
+                    ReplaceTarget = replaceTarget,
+                    ReplaceTargetSize = replaceTarget is null ? null : ReplaceTargetStamp.Size,
+                    ReplaceTargetWriteTicks = replaceTarget is null ? null : ReplaceTargetStamp.Ticks,
                     MaxHeight = kind is MediaKind.Hls or MediaKind.Dash && single ? SelectedVariant?.MaxHeight : null,
                     FormatSelector = kind == MediaKind.YouTube && single ? SelectedYouTubeChoice?.FormatSelector : null,
                 };

@@ -769,6 +769,11 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         var url = request.Uri.AbsoluteUri;
         foreach (var candidate in Candidates(basePath, request.OverwriteExisting))
         {
+            if (request.ReservedPaths.Count > 0 && request.ReservedPaths.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+            {
+                continue; // başka bir kuyruk öğesinin hedefi: bağlanma/ezme yok
+            }
+
             ResumeJournal journal;
             try
             {
@@ -776,6 +781,11 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             }
             catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.DownloadInProgress && !request.OverwriteExisting)
             {
+                if (request.AvoidSameUrlPartials)
+                {
+                    continue; // aynı adresin başka (sürmekte olan) indirmesi: kasıtlı ikinci indirme sonraki adaya geçer
+                }
+
                 // Kilitli: aynı URL'nin indirmesi sürüyorsa hata; başka (ya da henüz journal'ı olmayan) indirme ise sonraki aday.
                 var (lockedStatus, lockedMeta) = ResumeJournal.TryLoad(candidate);
                 if (lockedStatus == JournalLoadStatus.Ok && string.Equals(lockedMeta!.Url, url, StringComparison.Ordinal))
@@ -794,7 +804,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                 corruptSkipped = status == JournalLoadStatus.Corrupt;
                 accept = request.OverwriteExisting || status switch
                 {
-                    JournalLoadStatus.Ok => string.Equals(meta!.Url, url, StringComparison.Ordinal),
+                    JournalLoadStatus.Ok => !request.AvoidSameUrlPartials && string.Equals(meta!.Url, url, StringComparison.Ordinal),
                     JournalLoadStatus.Corrupt => request.ResumeMode == ResumeMode.Required,
                     _ => !(File.Exists(PathHelper.ToLongPath(candidate)) || Directory.Exists(PathHelper.ToLongPath(candidate))),
                 };

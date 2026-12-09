@@ -19,7 +19,7 @@ namespace BoltFetch.Queue;
 /// <para>Host bütçesi anahtarı <b>ilk URL'nin</b> <c>IdnHost:port</c> değeridir; yönlendirmeyle farklı host'a gidilse de bütçe
 /// ilk URL'nin host'una göre sayılır (basit kural).</para>
 /// </summary>
-public sealed partial class DownloadManager : IAsyncDisposable
+public sealed partial class DownloadManager : IAsyncDisposable, IDuplicateLookup
 {
     private enum StopIntent
     {
@@ -65,6 +65,9 @@ public sealed partial class DownloadManager : IAsyncDisposable
         public string? ProtectedSecrets { get; set; }
 
         public bool SecretsNotSaved { get; set; }
+
+        /// <summary>"Üzerine yaz" taşıması şu an sürüyor (yalnız bellekte; yönetici kilidi altında okunur/yazılır).</summary>
+        public bool ReplaceMoving { get; set; }
 
         public ProxySettings Proxy { get; set; } = ProxySettings.System;
 
@@ -299,6 +302,46 @@ public sealed partial class DownloadManager : IAsyncDisposable
             ProxyPassword = credential?.Password,
         };
 
+        string? replaceTarget = null;
+        long? replaceSize = null;
+        long? replaceTicks = null;
+        string? replaceNote = null;
+        if (request.ReplaceTarget is not null)
+        {
+            if (request.Media != MediaKind.File)
+            {
+                throw new ArgumentException("Üzerine yazma yalnız normal dosya indirmelerinde kullanılabilir.", nameof(request));
+            }
+
+            if (!IsValidReplaceTarget(request.ReplaceTarget, folderFull))
+            {
+                throw new ArgumentException("Üzerine yazılacak dosya yolu geçersiz ya da kayıt klasörünün dışında.", nameof(request));
+            }
+
+            if (ReplaceTargetProblem(request.ReplaceTarget) is { } targetProblem)
+            {
+                throw new ArgumentException(targetProblem, nameof(request));
+            }
+
+            var candidateTarget = Path.GetFullPath(request.ReplaceTarget);
+            var (size, ticks) = StampOf(candidateTarget);
+            if (IsReplaceTargetClaimed(candidateTarget))
+            {
+                replaceNote = "Aynı dosya için başka bir indirme zaten üzerine yazma bekliyor; bu indirme numaralı adla kaydedilecek, mevcut dosyaya dokunulmayacak.";
+            }
+            else if (request.ReplaceTargetSize is not null && (request.ReplaceTargetSize != size || request.ReplaceTargetWriteTicks != ticks))
+            {
+                replaceNote = "Dosya siz onayladıktan sonra değişti; üzerine yazılmadı, yeni dosya numaralı adla kaydedilecek.";
+            }
+            else
+            {
+                replaceTarget = candidateTarget;
+                replaceSize = size;
+                replaceTicks = ticks;
+                fileName ??= Path.GetFileName(replaceTarget); // ad sunucudan farklı seçilip başka bir dosyanın yerine geçmesin
+            }
+        }
+
         var id = Guid.NewGuid();
         var entry = new Entry
         {
@@ -318,6 +361,11 @@ public sealed partial class DownloadManager : IAsyncDisposable
                 MaxHeight = request.Media is MediaKind.Hls or MediaKind.Dash ? request.MaxHeight : null,
                 FormatSelector = request.Media == MediaKind.YouTube ? request.FormatSelector ?? YtDlpClient.BestFormatSelector : null,
                 CanResume = request.Media != MediaKind.File ? true : null, // segment durumundan devam
+                ReplaceTarget = replaceTarget,
+                ReplaceTargetSize = replaceSize,
+                ReplaceTargetWriteTicks = replaceTicks,
+                ReplaceNote = replaceNote,
+                AvoidSameUrlPartials = request.AllowDuplicate && request.Media == MediaKind.File,
             },
             Proxy = request.Proxy,
             UserAgent = request.UserAgent,
@@ -335,13 +383,26 @@ public sealed partial class DownloadManager : IAsyncDisposable
             ObjectDisposedException.ThrowIf(_disposing, this);
             foreach (var other in _entries)
             {
-                if (!other.Removing && other.Item.State is not (DownloadState.Completed or DownloadState.Cancelled)
+                if (!request.AllowDuplicate && !other.Removing && other.Item.State is not (DownloadState.Completed or DownloadState.Cancelled)
                     && string.Equals(other.Item.Url.AbsoluteUri, cleanUri.AbsoluteUri, StringComparison.Ordinal)
                     && string.Equals(other.Item.TargetFolder, folderFull, StringComparison.OrdinalIgnoreCase))
                 {
                     alreadyExisted = true;
                     return other.Item;
                 }
+            }
+
+            if (entry.Item.ReplaceTarget is { } claimedTarget && _entries.Any(other => !other.Removing
+                && other.Item.State is not (DownloadState.Completed or DownloadState.Cancelled) && SamePath(other.Item.ReplaceTarget, claimedTarget)))
+            {
+                // Eşzamanlı Add: denetim, ekleme ile aynı kilit altında; yalnız biri hedefi alır.
+                entry.Item = entry.Item with
+                {
+                    ReplaceTarget = null,
+                    ReplaceTargetSize = null,
+                    ReplaceTargetWriteTicks = null,
+                    ReplaceNote = "Aynı dosya için başka bir indirme zaten üzerine yazma bekliyor; bu indirme numaralı adla kaydedilecek, mevcut dosyaya dokunulmayacak.",
+                };
             }
 
             _entries.Add(entry);
@@ -583,6 +644,12 @@ public sealed partial class DownloadManager : IAsyncDisposable
         }
 
         var completed = removed.State == DownloadState.Completed;
+        if (removed.FileReplaced)
+        {
+            // Dosya sonradan başka bir indirmeyle değiştirildi: artık bu öğeye ait değil; satır kaldırılır, dosyaya dokunulmaz.
+            return new RemoveResult(true, [], File.Exists(PathHelper.ToLongPath(finalPath)) ? [finalPath] : [], FileReplacedReason);
+        }
+
         if (shared)
         {
             // Başka bir öğe aynı FinalPath'e başvuruyorsa (elle düzenlenmiş/bozuk kuyruk dosyası) hiçbir şey silinmez; kullanıcıya bildirilir.

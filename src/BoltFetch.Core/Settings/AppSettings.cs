@@ -120,6 +120,12 @@ public sealed class AppSettings
 
     public bool CategorizeDownloads { get; set; } = true;
 
+    /// <summary>Onay penceresinde "aynı indirme listede" uyarısı için hatırlanan seçim (Ask: hatırlanan yok).</summary>
+    public DuplicateInListAction DuplicateInListAction { get; set; } = DuplicateInListAction.Ask;
+
+    /// <summary>Onay penceresinde "dosya zaten var" uyarısı için hatırlanan seçim (Ask: hatırlanan yok).</summary>
+    public ExistingFileAction ExistingFileAction { get; set; } = ExistingFileAction.Ask;
+
     public ImmutableArray<DownloadCategory> Categories { get; set; } = DownloadCategories.Defaults;
 
     /// <summary>
@@ -162,6 +168,16 @@ public sealed class AppSettings
         if ((Days & ~ScheduleDays.All) != 0)
         {
             Days = ScheduleDays.All;
+        }
+
+        if (!Enum.IsDefined(DuplicateInListAction))
+        {
+            DuplicateInListAction = DuplicateInListAction.Ask;
+        }
+
+        if (!Enum.IsDefined(ExistingFileAction))
+        {
+            ExistingFileAction = ExistingFileAction.Ask;
         }
 
         if (!Enum.IsDefined(OnQueueComplete))

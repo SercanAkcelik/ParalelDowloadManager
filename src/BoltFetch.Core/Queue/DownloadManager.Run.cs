@@ -43,20 +43,33 @@ public sealed partial class DownloadManager
                 DownloadRequest request;
                 string? finalPath;
                 bool shared;
+                DownloadItem snapshot;
                 lock (_lock)
                 {
                     request = BuildRequest(e, run);
                     finalPath = e.Item.FinalPath;
                     shared = SharesFinalPathWithOther(e, activeOnly: false);
+                    snapshot = e.Item;
                 }
+
+                var recovered = TryRecoverReplacement(snapshot); // disk denetimi kilit dışında
 
                 run.Cts.Token.ThrowIfCancellationRequested();
-                if (finalPath is not null && !shared)
+                if (recovered is null)
                 {
-                    DiscardCorruptJournal(finalPath);
+                    if (finalPath is not null && !shared)
+                    {
+                        DiscardCorruptJournal(finalPath);
+                    }
+
+                    result = await _engine.DownloadAsync(request, new ProgressSink(this, e, run), run.Cts.Token, run.Control).ConfigureAwait(false);
+                }
+                else
+                {
+                    result = recovered; // "üzerine yaz" indirmesi önceki oturumda bitmişti; yeniden indirilmez
                 }
 
-                result = await _engine.DownloadAsync(request, new ProgressSink(this, e, run), run.Cts.Token, run.Control).ConfigureAwait(false);
+                result = ApplyReplaceTarget(e, run, result);
             }
         }
         catch (Exception ex)
@@ -98,6 +111,8 @@ public sealed partial class DownloadManager
             ResumeMode = item.FinalPath is not null && item.CanResume == false ? ResumeMode.Never : ResumeMode.Auto,
             Proxy = e.Proxy,
             OverwriteExisting = false,
+            AvoidSameUrlPartials = item.FinalPath is null && item.AvoidSameUrlPartials,
+            ReservedPaths = item.FinalPath is null ? ReservedPathsFor(e) : [],
         };
     }
 
@@ -849,11 +864,29 @@ public sealed partial class DownloadManager
         var now = _time.GetUtcNow();
         if (result is not null)
         {
+            if (item.ReplaceTarget is { } replaced && SamePath(replaced, result.FilePath))
+            {
+                // Dosya başka bir indirmenin sonucuyla değiştirildi: aynı yolu gösteren diğer öğeler artık sahibi değil (kalıcı işaret).
+                foreach (var other in _entries)
+                {
+                    if (!ReferenceEquals(other, e) && SamePath(other.Item.FinalPath, result.FilePath) && !other.Item.FileReplaced)
+                    {
+                        SetItem(other, other.Item with { FileReplaced = true }, p);
+                    }
+                }
+            }
+
             SetItem(e, item with
             {
                 State = DownloadState.Completed,
                 FinalPath = result.FilePath,
                 PendingFinalPath = null,
+                ReplaceTarget = null,
+                ReplaceTargetSize = null,
+                ReplaceTargetWriteTicks = null,
+                ReplaceSourcePath = null,
+                ReplaceSourceSize = null,
+                ReplaceSourceTicks = null,
                 TotalBytes = result.TotalBytes,
                 PersistedBytes = result.TotalBytes,
                 Hash = result.Hash,
@@ -885,6 +918,9 @@ public sealed partial class DownloadManager
             SetItem(e, item with
             {
                 State = DownloadState.Failed,
+                ReplaceSourcePath = null,
+                ReplaceSourceSize = null,
+                ReplaceSourceTicks = null,
                 ErrorCode = code,
                 HttpStatus = httpStatus,
                 ErrorMessage = Redact(e, error!.Message),
@@ -922,6 +958,8 @@ public sealed partial class DownloadManager
 
         return message;
     }
+
+    private const string FileReplacedReason = "Bu dosya sonradan başka bir indirmeyle değiştirildi; artık o indirmeye ait olduğu için silinmedi.";
 
     private const string SharedPathReason = "Aynı dosya yoluna başvuran başka bir indirme öğesi var; başka bir indirmeye ait olduğu için silinmedi.";
 

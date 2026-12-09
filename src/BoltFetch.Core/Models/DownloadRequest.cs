@@ -96,4 +96,16 @@ public sealed class DownloadRequest
     /// true: mevcut dosyanın üzerine yazılır.
     /// </summary>
     public bool OverwriteExisting { get; init; }
+
+    /// <summary>
+    /// true: hedef seçilirken, AYNI adresin journal'ı olan (başka bir indirmenin bitmemiş) adaylar da atlanır; yeni numaralı ad seçilir.
+    /// Aynı adresten kasıtlı ikinci indirme içindir; varsayılan false (aynı adres → devam).
+    /// </summary>
+    public bool AvoidSameUrlPartials { get; init; }
+
+    /// <summary>
+    /// Hedef seçiminde atlanacak tam yollar (kuyruktaki başka öğelerin hedefleri). Aynı adresin iki öğesi birbirinin bitmemiş dosyasına
+    /// ya da adına bağlanmasın diye yönetici verir; boş = bugünkü davranış.
+    /// </summary>
+    public IReadOnlyCollection<string> ReservedPaths { get; init; } = [];
 }

@@ -86,6 +86,25 @@ internal sealed class PersistedItem
     /// <summary>Yalnız YouTube: taşıma öncesi yazılan hedef yol (eski dosyalarda yok → null).</summary>
     public string? PendingFinalPath { get; set; }
 
+    /// <summary>Dosya indirmesi tamamlanınca değiştirilecek mevcut dosya (eski dosyalarda yok → null).</summary>
+    public string? ReplaceTarget { get; set; }
+
+    public long? ReplaceTargetSize { get; set; }
+
+    public long? ReplaceTargetWriteTicks { get; set; }
+
+    public string? ReplaceSourcePath { get; set; }
+
+    public bool FileReplaced { get; set; }
+
+    public long? ReplaceSourceSize { get; set; }
+
+    public long? ReplaceSourceTicks { get; set; }
+
+    public bool AvoidSameUrlPartials { get; set; }
+
+    public string? ReplaceNote { get; set; }
+
     [JsonConverter(typeof(JsonStringEnumConverter<ProxyMode>))]
     public ProxyMode ProxyMode { get; set; }
 

@@ -182,6 +182,15 @@ public sealed partial class DownloadManager
                 MaxHeight = i.MaxHeight,
                 FormatSelector = i.FormatSelector,
                 PendingFinalPath = i.PendingFinalPath,
+                ReplaceTarget = i.ReplaceTarget,
+                ReplaceTargetSize = i.ReplaceTargetSize,
+                ReplaceTargetWriteTicks = i.ReplaceTargetWriteTicks,
+                ReplaceSourcePath = i.ReplaceSourcePath,
+                FileReplaced = i.FileReplaced,
+                ReplaceSourceSize = i.ReplaceSourceSize,
+                ReplaceSourceTicks = i.ReplaceSourceTicks,
+                AvoidSameUrlPartials = i.AvoidSameUrlPartials,
+                ReplaceNote = i.ReplaceNote,
                 ProxyMode = e.Proxy.Mode,
                 ProxyAddress = e.Proxy.Address?.AbsoluteUri,
                 ProtectedSecrets = e.ProtectedSecrets,
@@ -247,6 +256,7 @@ public sealed partial class DownloadManager
             finalPath = null; // elle düzenlenmiş/bozuk kayıt: klasör dışını gösteren yol güvenilmez (silme dışarıya dokunmasın)
         }
 
+        var replaceTarget = Enum.IsDefined(p.Media) && p.Media == MediaKind.File && IsValidReplaceTarget(p.ReplaceTarget, folderFull) ? p.ReplaceTarget : null;
         var entry = new Entry
         {
             Item = new DownloadItem
@@ -274,6 +284,15 @@ public sealed partial class DownloadManager
                 Hash = p.Hash,
                 Media = Enum.IsDefined(p.Media) ? p.Media : MediaKind.File,
                 MaxHeight = p.MaxHeight is > 0 ? p.MaxHeight : null,
+                ReplaceTarget = replaceTarget,
+                ReplaceTargetSize = replaceTarget is null ? null : p.ReplaceTargetSize,
+                ReplaceTargetWriteTicks = replaceTarget is null ? null : p.ReplaceTargetWriteTicks,
+                ReplaceSourcePath = replaceTarget is not null && IsValidReplaceSource(p.ReplaceSourcePath, folderFull) ? p.ReplaceSourcePath : null,
+                FileReplaced = p.FileReplaced,
+                ReplaceSourceSize = p.ReplaceSourceSize,
+                ReplaceSourceTicks = p.ReplaceSourceTicks,
+                AvoidSameUrlPartials = p.AvoidSameUrlPartials,
+                ReplaceNote = p.ReplaceNote,
                 PendingFinalPath = p.Media == MediaKind.YouTube && Path.IsPathFullyQualified(p.PendingFinalPath ?? string.Empty) ? p.PendingFinalPath : null,
                 FormatSelector = Enum.IsDefined(p.Media) && p.Media == MediaKind.YouTube
                     ? YtDlpClient.IsValidFormatSelector(p.FormatSelector) ? p.FormatSelector : YtDlpClient.BestFormatSelector
