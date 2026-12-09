@@ -50,18 +50,18 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0" Text="Boyut:" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,4" />
+                <TextBlock Grid.Row="0" Text="Boyut:" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,8,4" />
                 <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Current.SizeText}" />
-                <TextBlock Grid.Row="1" Text="Konum:" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,4" />
+                <TextBlock Grid.Row="1" Text="Konum:" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,8,4" />
                 <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Current.FullPath}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                            MaxHeight="54" ToolTip="{Binding Current.FullPath}" />
-                <TextBlock Grid.Row="2" Text="Süre:" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,4" Visibility="{Binding HasDuration, Converter={StaticResource BoolToVisibility}}" />
+                <TextBlock Grid.Row="2" Text="Süre:" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,8,4" Visibility="{Binding HasDuration, Converter={StaticResource BoolToVisibility}}" />
                 <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Current.DurationText}" Visibility="{Binding HasDuration, Converter={StaticResource BoolToVisibility}}" />
-                <TextBlock Grid.Row="3" Text="Ort. hız:" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,4" Visibility="{Binding HasSpeed, Converter={StaticResource BoolToVisibility}}" />
+                <TextBlock Grid.Row="3" Text="Ort. hız:" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,8,4" Visibility="{Binding HasSpeed, Converter={StaticResource BoolToVisibility}}" />
                 <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Current.SpeedText}" Visibility="{Binding HasSpeed, Converter={StaticResource BoolToVisibility}}" />
             </Grid>
 
-            <TextBlock Grid.Row="2" Margin="0,6,0,0" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" Text="{Binding Warning}">
+            <TextBlock Grid.Row="2" Margin="0,6,0,0" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" Text="{Binding Warning}">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
                         <Setter Property="Visibility" Value="Visible" />

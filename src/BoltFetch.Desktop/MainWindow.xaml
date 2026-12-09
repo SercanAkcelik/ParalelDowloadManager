@@ -63,10 +63,10 @@
 
         <!-- Durum çubuğu: kuyruk bitince göstergesi (Uyku/Kapat uyarı rengi, Çık nötr) -->
         <Style x:Key="CompletionIndicator" TargetType="TextBlock" BasedOn="{StaticResource HideWhenEmpty}">
-            <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding QueueAutomation.CompletionAction}" Value="{x:Static settings:QueueCompletionAction.ExitApp}">
-                    <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -83,7 +83,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="GridSplitter">
                         <Border Background="{TemplateBinding Background}">
-                            <Border Height="1" VerticalAlignment="Center" Background="{StaticResource DividerBrush}" />
+                            <Border Height="1" VerticalAlignment="Center" Background="{DynamicResource DividerBrush}" />
                         </Border>
                     </ControlTemplate>
                 </Setter.Value>
@@ -94,28 +94,28 @@
             <Setter Property="Height" Value="8" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Focusable" Value="False" />
-            <Setter Property="Background" Value="{StaticResource DividerBrush}" />
-            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-            <Setter Property="FailureBrush" Value="{StaticResource DangerBrush}" />
+            <Setter Property="Background" Value="{DynamicResource DividerBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="FailureBrush" Value="{DynamicResource DangerBrush}" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsFailed}" Value="True">
-                    <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsPaused}" Value="True">
-                    <Setter Property="Foreground" Value="{StaticResource TextTertiaryBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource TextTertiaryBrush}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsCompleted}" Value="True">
-                    <Setter Property="Foreground" Value="{StaticResource SuccessBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
 
         <Style x:Key="RowStatus" TargetType="TextBlock" BasedOn="{StaticResource BodyText}">
-            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsFailed}" Value="True">
-                    <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -123,7 +123,7 @@
 
     <DockPanel IsEnabled="{Binding IsInteractive}" AllowDrop="True">
         <!-- 1. Araç çubuğu -->
-        <Border DockPanel.Dock="Top" Padding="16,12" BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,0,1">
+        <Border DockPanel.Dock="Top" Padding="16,12" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -212,7 +212,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel>
-                    <TextBlock Style="{StaticResource BodyStrongText}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap"
+                    <TextBlock Style="{StaticResource BodyStrongText}" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap"
                                Text="{Binding Details.ErrorMessage}" />
                     <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,2,0,0"
                                Text="{Binding Details.ErrorDetail}" />
@@ -224,7 +224,7 @@
         </Border>
 
         <!-- 5. Durum çubuğu -->
-        <Border DockPanel.Dock="Bottom" Padding="16,8" BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,1,0,0">
+        <Border DockPanel.Dock="Bottom" Padding="16,8" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -247,7 +247,7 @@
                                Visibility="{Binding GlobalLimitEnabled, Converter={StaticResource BoolToVis}}" />
                     <TextBlock Grid.Column="2" Style="{StaticResource HideWhenEmpty}" Text="Zamanlayıcı açık"
                                Visibility="{Binding QueueAutomation.ScheduleEnabled, Converter={StaticResource BoolToVis}}" />
-                    <TextBlock Grid.Column="3" Style="{StaticResource HideWhenEmpty}" Foreground="{StaticResource DangerBrush}" TextTrimming="CharacterEllipsis"
+                    <TextBlock Grid.Column="3" Style="{StaticResource HideWhenEmpty}" Foreground="{DynamicResource DangerBrush}" TextTrimming="CharacterEllipsis"
                                Text="{Binding PersistWarning}" ToolTip="{Binding PersistWarning}" />
                 </Grid>
             </Grid>
@@ -284,7 +284,7 @@
                         </Border.Style>
                         <StackPanel DataContext="{Binding Details}">
                             <DockPanel>
-                                <Border DockPanel.Dock="Right" Background="{StaticResource SurfaceAltBrush}" BorderBrush="{StaticResource DividerBrush}"
+                                <Border DockPanel.Dock="Right" Background="{DynamicResource SurfaceAltBrush}" BorderBrush="{DynamicResource DividerBrush}"
                                         BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="12,0,0,0" VerticalAlignment="Center"
                                         ToolTip="{Binding StreamBadgeTooltip}"
                                         Visibility="{Binding IsStream, Converter={StaticResource BoolToVis}}">
@@ -296,7 +296,7 @@
                             <StackPanel Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Style="{StaticResource SectionHeaderText}" Text="Hata" />
                                 <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap" Text="{Binding ErrorDetail}" />
-                                <TextBlock Style="{StaticResource CaptionText}" Foreground="{StaticResource TextTertiaryBrush}" TextWrapping="Wrap"
+                                <TextBlock Style="{StaticResource CaptionText}" Foreground="{DynamicResource TextTertiaryBrush}" TextWrapping="Wrap"
                                            Margin="0,2,0,0" Text="{Binding RawErrorText}" />
                             </StackPanel>
 
@@ -318,7 +318,7 @@
                                 <TextBlock Grid.Row="0" Style="{StaticResource LabelText}" Text="Bağlantılar" ToolTip="{Binding ConnectionsHint}" />
                                 <StackPanel Grid.Row="0" Grid.Column="1">
                                     <TextBlock Style="{StaticResource ValueText}" Margin="0,0,0,0" Text="{Binding ConnectionsSummary}" ToolTip="{Binding ConnectionsHint}" />
-                                    <TextBlock Style="{StaticResource HintText}" Foreground="{StaticResource WarningBrush}"
+                                    <TextBlock Style="{StaticResource HintText}" Foreground="{DynamicResource WarningBrush}"
                                                Text="Fazla bağlantılar sürmekte olan parçalar bitince kapanır."
                                                Visibility="{Binding ShowExcessConnectionsHint, Converter={StaticResource BoolToVis}}" />
                                 </StackPanel>
@@ -333,7 +333,7 @@
                                         <ComboBoxItem Content="KB/sn" />
                                         <ComboBoxItem Content="MB/sn" />
                                     </ComboBox>
-                                    <TextBlock Style="{StaticResource CaptionText}" Foreground="{StaticResource DangerBrush}" Text="{Binding SpeedError}"
+                                    <TextBlock Style="{StaticResource CaptionText}" Foreground="{DynamicResource DangerBrush}" Text="{Binding SpeedError}"
                                                Margin="12,0,0,0" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Grid>
@@ -492,7 +492,7 @@
                            Text="Başlamak için Ekle'ye tıklayın ya da bir bağlantıyı buraya sürükleyin." />
             </StackPanel>
 
-            <Border Visibility="{Binding IsClosing, Converter={StaticResource BoolToVis}}" Background="#B0FFFFFF">
+            <Border Visibility="{Binding IsClosing, Converter={StaticResource BoolToVis}}" Background="{DynamicResource ClosingOverlayBrush}">
                 <TextBlock Style="{StaticResource SubtitleText}" HorizontalAlignment="Center" VerticalAlignment="Center"
                            Text="İndirmeler duraklatılıyor, kuyruk kaydediliyor…" />
             </Border>

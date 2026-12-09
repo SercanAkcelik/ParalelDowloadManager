@@ -39,6 +39,7 @@ public partial class App : Application
     private PowerCountdownWindow? _powerCountdownWindow;
     private bool _showCompletionDialog = true;
     private ClipboardMonitor? _clipboard;
+    private ThemeService? _themeService;
     private ContextMenu? _trayMenu;
     private MenuItem? _pauseAllItem;
 
@@ -120,11 +121,25 @@ public partial class App : Application
         var dialogs = new WpfDialogService(() => viewModel!);
         var settingsStore = new SettingsStore();
         var settings = settingsStore.Load(); // bozuk dosya yedeklenir, varsayılanlar; hata Initialize'da gösterilir
+        var themeService = new ThemeService(this, settingsStore.Path);
+        _themeService = themeService;
+        settings.Settings.Theme = themeService.RequestedTheme;
         var manager = new DownloadManager();
         var queueAutomation = new QueueAutomationViewModel(manager, settings.Settings, new DispatcherTimeProvider(Dispatcher),
             TimeZoneInfo.Local, action => Dispatcher.BeginInvoke(DispatcherPriority.Normal, action),
             new WindowsPowerActions(() => MainWindow?.Close(), message => Dispatcher.BeginInvoke(() => MessageBox.Show(message, "PDM", MessageBoxButton.OK, MessageBoxImage.Error))), new WindowsExecutionStateGuard(Dispatcher));
         viewModel = new MainViewModel(manager, dialogs, Dispatcher, settingsStore, settings, new RegistryRunValueStore(), queueAutomation);
+        viewModel.SettingsApplied += edited =>
+        {
+            try
+            {
+                themeService.SaveAndApply(edited.Theme);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                dialogs.ShowMessage("Tema kaydedilemedi", "Tema bu oturum için uygulandı ama dosyaya yazılamadı: " + ex.Message);
+            }
+        };
         _viewModel = viewModel;
         var window = new MainWindow(viewModel);
         MainWindow = window;
@@ -196,6 +211,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _themeService?.Dispose();
         _viewModel?.QueueAutomation.Dispose();
         _retryTimer?.Stop();
         _clipboard?.Dispose();

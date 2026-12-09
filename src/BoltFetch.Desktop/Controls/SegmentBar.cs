@@ -16,6 +16,10 @@ public sealed class SegmentBar : Control
         nameof(FailureBrush), typeof(Brush), typeof(SegmentBar),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    private static readonly DependencyProperty SeparatorBrushProperty = DependencyProperty.Register(
+        "SeparatorBrush", typeof(Brush), typeof(SegmentBar),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
     static SegmentBar()
     {
         BackgroundProperty.OverrideMetadata(typeof(SegmentBar),
@@ -23,6 +27,8 @@ public sealed class SegmentBar : Control
         ForegroundProperty.OverrideMetadata(typeof(SegmentBar),
             new FrameworkPropertyMetadata(ForegroundProperty.GetMetadata(typeof(Control)).DefaultValue, FrameworkPropertyMetadataOptions.AffectsRender));
     }
+
+    public SegmentBar() => SetResourceReference(SeparatorBrushProperty, "SurfaceBrush");
 
     public IReadOnlyList<ProgressBarPart>? Parts
     {
@@ -57,6 +63,7 @@ public sealed class SegmentBar : Control
 
         drawingContext.PushClip(new RectangleGeometry(bounds, radius, radius));
         var pixelWidth = 1 / VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var separatorBrush = (Brush?)GetValue(SeparatorBrushProperty);
         foreach (var part in parts)
         {
             var start = part.Start * width;
@@ -76,7 +83,7 @@ public sealed class SegmentBar : Control
             if (part.Start > 0 && part.End > part.Start)
             {
                 var separator = Math.Round(start / pixelWidth) * pixelWidth - pixelWidth;
-                drawingContext.DrawRectangle(Brushes.White, null, new Rect(separator, 0, pixelWidth, height));
+                drawingContext.DrawRectangle(separatorBrush, null, new Rect(separator, 0, pixelWidth, height));
             }
         }
 
