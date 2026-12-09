@@ -90,8 +90,13 @@
             </Setter>
         </Style>
 
-        <Style x:Key="RowProgress" TargetType="ProgressBar" BasedOn="{StaticResource ThinProgressBar}">
+        <Style x:Key="RowProgress" TargetType="controls:SegmentBar">
+            <Setter Property="Height" Value="8" />
             <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Background" Value="{StaticResource DividerBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+            <Setter Property="FailureBrush" Value="{StaticResource DangerBrush}" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsFailed}" Value="True">
                     <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
@@ -435,9 +440,8 @@
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
                                 <StackPanel VerticalAlignment="Center">
-                                    <ProgressBar Style="{StaticResource RowProgress}" Minimum="0" Maximum="100"
-                                                 Value="{Binding Percent, Mode=OneWay}" IsIndeterminate="{Binding IsIndeterminate}" />
-                                    <TextBlock Style="{StaticResource CaptionText}" Text="{Binding PercentText}" Margin="0,4,0,0" />
+                                    <controls:SegmentBar Style="{StaticResource RowProgress}" Parts="{Binding ProgressParts}" />
+                                    <TextBlock Style="{StaticResource CaptionText}" Text="{Binding ProgressCaption}" Margin="0,4,0,0" />
                                 </StackPanel>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
