@@ -7,8 +7,8 @@
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <Window.Resources>
         <Style x:Key="PreviewBadge" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="4" />
             <Setter Property="Padding" Value="8,2" />
@@ -30,7 +30,7 @@
                          AcceptsReturn="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                          Text="{Binding UrlText, UpdateSourceTrigger=PropertyChanged}"
                          ToolTip="Her satıra bir adres yazarak toplu ekleyebilirsiniz." />
-                <TextBlock Margin="0,4,0,0" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap"
+                <TextBlock Margin="0,4,0,0" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"
                            Text="{Binding InputWarning}">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
@@ -51,7 +51,7 @@
                     <TextBox AutomationProperties.Name="Hedef klasör" Text="{Binding TargetFolder, UpdateSourceTrigger=PropertyChanged}" />
                 </DockPanel>
 
-                <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="4" Padding="12" Margin="0,16,0,0">
+                <Border Background="{DynamicResource SurfaceAltBrush}" CornerRadius="4" Padding="12" Margin="0,16,0,0">
                     <StackPanel>
                         <TextBlock Text="Ön izleme" Style="{StaticResource BodyStrongText}" />
                         <ProgressBar Style="{StaticResource ThinProgressBar}" IsIndeterminate="True" Margin="0,4,0,0"
@@ -86,7 +86,7 @@
                                     ToolTip="Onayınızla ffmpeg'i GitHub'daki BtbN/FFmpeg-Builds sürümünden indirir (GPL)." />
                             <TextBlock Text="Bu kalite için ffmpeg gerekli (ses ve görüntü ayrı)." VerticalAlignment="Center" TextWrapping="Wrap" />
                         </DockPanel>
-                        <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}" Text="{Binding YouTubeNotice}">
+                        <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{DynamicResource WarningBrush}" Text="{Binding YouTubeNotice}">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
                                     <Style.Triggers>
@@ -97,7 +97,7 @@
                                 </Style>
                             </TextBlock.Style>
                         </TextBlock>
-                        <TextBlock Margin="0,4,0,0" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" Text="{Binding CredentialError}">
+                        <TextBlock Margin="0,4,0,0" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Text="{Binding CredentialError}">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
                                     <Style.Triggers>
@@ -120,7 +120,7 @@
                                 </Style>
                             </TextBlock.Style>
                         </TextBlock>
-                        <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{StaticResource WarningBrush}" Text="{Binding ResumeWarning}">
+                        <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{DynamicResource WarningBrush}" Text="{Binding ResumeWarning}">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
                                     <Setter Property="Visibility" Value="Visible" />
@@ -134,7 +134,7 @@
                         </TextBlock>
                     </StackPanel>
                 </Border>
-                <TextBlock Margin="0,4,0,0" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" Text="{Binding HashWarning}">
+                <TextBlock Margin="0,4,0,0" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" Text="{Binding HashWarning}">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
                             <Setter Property="Visibility" Value="Visible" />

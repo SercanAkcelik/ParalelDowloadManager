@@ -5,6 +5,23 @@ using BoltFetch.Queue;
 
 namespace BoltFetch.Settings;
 
+public enum AppTheme
+{
+    System,
+    Light,
+    Dark,
+}
+
+public static class AppThemeExtensions
+{
+    public static AppTheme Resolve(this AppTheme requested, bool systemIsDark) => requested switch
+    {
+        AppTheme.Light => AppTheme.Light,
+        AppTheme.Dark => AppTheme.Dark,
+        _ => systemIsDark ? AppTheme.Dark : AppTheme.Light,
+    };
+}
+
 /// <summary>
 /// Uygulama ayarları (bellekteki model). Diske <see cref="SettingsStore"/> yazar; proxy kullanıcı adı/parolası dosyaya yalnız
 /// korumalı blok olarak girer. <see cref="Normalize"/> değerleri sınırlara kırpar, <see cref="Validate"/> kullanıcıya gösterilecek hataları döner.
@@ -23,6 +40,8 @@ public sealed class AppSettings
 
     /// <summary>Varsayılan indirme klasörü; null/boş → arayüz kullanıcının İndirilenler klasörünü kullanır.</summary>
     public string? DefaultFolder { get; set; }
+
+    public AppTheme Theme { get; set; } = AppTheme.System;
 
     /// <summary>Yeni indirmeler için bağlantı sayısı (1..32). Aynı sunucuya giden toplam bağlantı <see cref="HostConnectionBudget"/>'ı aşmaz.</summary>
     public int DefaultConnections { get; set; } = 8;
