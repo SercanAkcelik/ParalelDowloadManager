@@ -30,6 +30,10 @@ public sealed class ResumeJournal : IDownloadStateSink, IDisposable
     public const string PartSuffix = ".part";
     private const string TmpSuffix = ".tmp";
     private const int MoveAttempts = 8;
+    private const int SharingViolationHResult = unchecked((int)0x80070020);
+    private const int LockViolationHResult = unchecked((int)0x80070021);
+    private const int LinuxWouldBlock = 11;
+    private const int MacOsWouldBlock = 35;
 
     private readonly Lock _gate = new();
     private readonly string _finalPath;
@@ -77,8 +81,13 @@ public sealed class ResumeJournal : IDownloadStateSink, IDisposable
                     FileOptions.DeleteOnClose);
                 return new ResumeJournal(finalPath, stream, time ?? TimeProvider.System);
             }
-            catch (IOException ex) when (File.Exists(PathHelper.ToLongPath(lockPath)))
+            catch (IOException ex) when (
+                ex.HResult is SharingViolationHResult or LockViolationHResult
+                || (OperatingSystem.IsLinux() && ex.HResult == LinuxWouldBlock)
+                || (OperatingSystem.IsMacOS() && ex.HResult == MacOsWouldBlock))
             {
+                // Dosyanın varlığı sorgulanana kadar kilit sahibi dosyayı kapatıp kaldırmış olabilir.
+                // Unix'te FileStream, flock çakışmasının EWOULDBLOCK errno değerini doğrudan HResult olarak verir.
                 throw new BoltFetchException(
                     BoltFetchErrorCode.DownloadInProgress,
                     $"'{finalPath}' için başka bir indirme zaten çalışıyor (kilit: {lockPath}).", inner: ex);

@@ -407,8 +407,6 @@ public sealed class Phase25Tests : IDisposable
         Assert.NotNull(secondItem.ReplaceNote);
         Assert.True(manager.IsReplaceTargetClaimed(target));
         manager.Resume(first);
-        // Aynı klasörde iki öğenin aynı anda hedef seçmesi motorun mevcut (bu fazdan bağımsız) kilit yarışına girer; sıralı başlatılır.
-        await WaitUntilAsync(() => manager.Get(first)?.FinalPath is not null, "ilk hedef seçimi");
         manager.Resume(secondItem.Id);
         try
         {

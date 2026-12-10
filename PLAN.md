@@ -492,5 +492,5 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - Onay penceresinde çakışma uyarısı: listede bitmemiş aynı indirme (göster+devam / numaralı yeni), dosya zaten var (numaralı / üzerine yaz / göster); "Seçimimi hatırla"; Ayarlar > Genel'de iki tercih.
 - Üzerine yazma: numaralı adla indirilir, doğrulanınca kalıcı hazır kaydı + damga ile asıl dosyanın yerine taşınır; şüphede eski dosyaya dokunulmaz (numaralı + not). Fiziksel dizin denetimi, onay damgası, tek sahiplik, kurtarma, FileReplaced (eski satır dosyayı silmez).
 - Codex 3 tur inceledi (REVIEW.md Faz 25 REVISE 1–3). Alınmayanlar: milisaniyelik TOCTOU, ters başlatma Range ölçümü.
-- Ayrı iş: aynı klasörde iki indirme aynı anda ad seçerse biri `.part.lock` paylaşım hatasıyla düşebilir (Faz 25 öncesi de var; veri kaybı yok).
+- Faz 25b ✅: aynı klasörde eşzamanlı ad seçiminde `.part.lock` paylaşım ihlali artık `DownloadInProgress` (sıradaki ada geçer); 20 tekrarlı test. README aynı indirme bölümü; Ayarlar açılır listeleri hizalandı. 1233/1233.
 - Testler 1231/1231. Tam koşuda zaman zaman düşen SegmentReturnTests / Silent_concurrency_limit testleri rc1'de de düşüyor; tek başına 5/5 iki sürümde de geçti.
