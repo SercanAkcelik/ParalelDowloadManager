@@ -494,3 +494,8 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - Codex 3 tur inceledi (REVIEW.md Faz 25 REVISE 1–3). Alınmayanlar: milisaniyelik TOCTOU, ters başlatma Range ölçümü.
 - Faz 25b ✅: aynı klasörde eşzamanlı ad seçiminde `.part.lock` paylaşım ihlali artık `DownloadInProgress` (sıradaki ada geçer); 20 tekrarlı test. README aynı indirme bölümü; Ayarlar açılır listeleri hizalandı. 1233/1233.
 - Testler 1231/1231. Tam koşuda zaman zaman düşen SegmentReturnTests / Silent_concurrency_limit testleri rc1'de de düşüyor; tek başına 5/5 iki sürümde de geçti.
+
+## Faz 26 — rc3 kullanıcı testi düzeltmeleri ✅ (2026-12-13)
+- 26a (Codex): Chromium'da yakalama `onDeterminingFilename` içinde → "her dosyayı nereye kaydedeceğini sor" açıkken tarayıcının Farklı Kaydet penceresi açılmaz; Firefox `onCreated` yolu aynı. Varsayılan türlere `bin,dat,img,…` (20 tür) eklendi. 17/17 uzantı testi.
+- 26b (Sonnet): Tamamlandı penceresi kenarlıksız, temalı başlık + E711 kapat; modal pencere tarafından devre dışı bırakılınca (WM_ENABLE) kendini yeniden etkinleştirir; Esc kapatır. 1239/1240 (.NET; düşen bilinen zamanlama testi).
+- Elle doğrulanacak: kenarlıksız görünüm, modal açıkken Kapat, PDM kapalıyken yakalamada 10 sn sınırı (soğuk açılış).

@@ -178,3 +178,15 @@ public sealed partial class CompletionViewModel : ObservableObject
         }
     }
 }
+
+/// <summary>
+/// Tamamlanma penceresi sahipsiz olduğu için WPF'in <c>ShowDialog</c>'u (EnableWindow(false)) onu da devre dışı bırakır.
+/// Pencere WM_ENABLE(wParam=0) alınca kendini yeniden etkinleştirir; karar mantığı test edilebilir olsun diye ayrıdır.
+/// </summary>
+public static class CompletionWindowGuard
+{
+    public const int WmEnable = 0x000A;
+
+    /// <summary>İleti, pencerenin devre dışı bırakılması ise (WM_ENABLE, wParam == 0) true.</summary>
+    public static bool ShouldReenable(int msg, nint wParam) => msg == WmEnable && wParam == 0;
+}

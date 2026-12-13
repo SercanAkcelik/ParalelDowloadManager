@@ -7,6 +7,8 @@ if (typeof importScripts === "function") {
 
 var MENU_ID = "boltfetch-download";
 var SEND_TIMEOUT_MS = 20000;
+// Chromium dosya adı kararını 15 saniye bekler.
+var FILENAME_SEND_TIMEOUT_MS = 10000;
 var MAX_COOKIE_LENGTH = 32 * 1024;
 var MAX_REFERER_LENGTH = 8 * 1024;
 var MAX_URL_LENGTH = 8 * 1024;
@@ -97,10 +99,10 @@ function describeError(err) {
 }
 
 // Yanıt biçimi: { ok, error? }. Dönüş: { ok:true } ya da { ok:false, error:"genel mesaj" }.
-function sendToHost(message) {
+function sendToHost(message, timeoutMs = SEND_TIMEOUT_MS) {
   var timer;
   var timeout = new Promise(function (resolve) {
-    timer = setTimeout(function () { resolve({ ok: false, error: "PDM yanıt vermedi." }); }, SEND_TIMEOUT_MS);
+    timer = setTimeout(function () { resolve({ ok: false, error: "PDM yanıt vermedi." }); }, timeoutMs);
   });
   var call = new Promise(function (resolve) {
     try {
@@ -175,7 +177,7 @@ function isValidFileName(name) {
     && !/[\x00-\x1F\x7F-\x9F:<>|?*"\/\\]/.test(t);
 }
 
-async function sendDownload(url, referer, fileName, settings, refresh, size, includeReferer, media) {
+async function sendDownload(url, referer, fileName, settings, refresh, size, includeReferer, media, timeoutMs) {
   var msg = { v: 1, url: url, start: false };
   if (refresh) {
     msg.refresh = true;
@@ -189,7 +191,7 @@ async function sendDownload(url, referer, fileName, settings, refresh, size, inc
   }
   if (fileName && isValidFileName(fileName)) { msg.fileName = fileName.trim(); }
   if (media === "hls" || media === "dash" || media === "youtube") { msg.media = media; }
-  return sendToHost(msg);
+  return sendToHost(msg, timeoutMs);
 }
 
 // ---- Sayfadaki videolar ----
@@ -448,7 +450,47 @@ function shouldCapture(item, settings) {
   return true;
 }
 
-extensionApi.downloads.onCreated.addListener(async function (item) {
+async function captureBeforeFilename(item, suggest) {
+  var cancelled = false;
+  try {
+    if (item.byExtensionId || item.state !== "in_progress" || !isHttpUrl(item.url)) {
+      return;
+    }
+    var capture = await withRefreshState(async function (until) {
+      var settings = await loadSettings();
+      if (!until && (!settings.autoCapture || !shouldCapture(item, settings))) {
+        return null;
+      }
+      if (until) {
+        await extensionApi.storage.session.remove("refreshUntil");
+      }
+      return { refresh: !!until, settings: settings };
+    });
+    if (!capture) {
+      return;
+    }
+    var result = await sendDownload(item.url, item.referrer, baseName(item.filename), capture.settings,
+      capture.refresh, downloadSize(item), false, undefined, FILENAME_SEND_TIMEOUT_MS);
+    if (!result.ok) {
+      showError(result.error);
+      return;
+    }
+    await extensionApi.downloads.cancel(item.id);
+    cancelled = true;
+    clearError();
+    try {
+      await extensionApi.downloads.erase({ id: item.id });
+    } catch (e) {
+      // İndirme iptal edildi; geçmiş kaydı temizlenemedi.
+    }
+  } catch (e) {
+    showError("Otomatik yakalama başarısız.");
+  } finally {
+    if (!cancelled) { suggest(); }
+  }
+}
+
+async function captureAfterCreated(item) {
   try {
     if (item.byExtensionId || item.state !== "in_progress" || !isHttpUrl(item.url)) {
       return;
@@ -510,4 +552,13 @@ extensionApi.downloads.onCreated.addListener(async function (item) {
   } catch (e) {
     showError("Otomatik yakalama başarısız.");
   }
-});
+}
+
+if (extensionApi.downloads.onDeterminingFilename) {
+  extensionApi.downloads.onDeterminingFilename.addListener(function (item, suggest) {
+    void captureBeforeFilename(item, suggest);
+    return true;
+  });
+} else {
+  extensionApi.downloads.onCreated.addListener(captureAfterCreated);
+}

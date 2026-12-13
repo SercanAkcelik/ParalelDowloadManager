@@ -12,7 +12,7 @@ var MEDIA_TAB_PREFIX = "mediaTab:";
 
 var DEFAULT_SETTINGS = {
   autoCapture: true,
-  extensions: "zip,rar,7z,tar,gz,exe,msi,iso,dmg,pkg,deb,apk,mp4,mkv,avi,mov,mp3,flac,pdf",
+  extensions: "zip,rar,7z,tar,gz,exe,msi,iso,dmg,pkg,deb,apk,mp4,mkv,avi,mov,mp3,flac,pdf,bin,dat,img,bz2,xz,tgz,zst,cab,msix,appx,jar,webm,wmv,flv,m4v,m4a,aac,wav,ogg,epub",
   minSizeMb: 1,
   sendCookies: false
 };

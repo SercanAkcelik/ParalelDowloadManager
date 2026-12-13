@@ -34,10 +34,12 @@ function browserFixture() {
     badge: "",
     local: {},
     session: { refreshUntil: 123 },
-    sent: []
+    sent: [],
+    nativeReply: () => ({ ok: true }),
+    downloadCalls: []
   };
 
-  function start(firefox) {
+  function start(firefox, timers = { setTimeout, clearTimeout }) {
     const events = {};
     function event(name) {
       events[name] = [];
@@ -88,17 +90,17 @@ function browserFixture() {
         async sendNativeMessage(host, message) {
           assert.equal(host, "com.boltfetch.host");
           state.sent.push(structuredClone(message));
-          return { ok: true };
+          return state.nativeReply();
         }
       },
       contextMenus: { onClicked: event("menu") },
       downloads: {
         onCreated: event("download"),
-        async pause() {},
+        async pause(id) { state.downloadCalls.push(["pause", id]); },
         async search() { return []; },
-        async cancel() {},
-        async erase({ id }) { return [id]; },
-        async resume() {}
+        async cancel(id) { state.downloadCalls.push(["cancel", id]); },
+        async erase({ id }) { state.downloadCalls.push(["erase", id]); return [id]; },
+        async resume(id) { state.downloadCalls.push(["resume", id]); }
       },
       tabs: {
         async query() { return [state.active]; },
@@ -109,7 +111,8 @@ function browserFixture() {
       windows: { onFocusChanged: event("focus") },
       get webRequest() { return state.webRequestGranted ? webRequest : undefined; }
     };
-    const context = vm.createContext({ URL, setTimeout, clearTimeout, chrome: api });
+    if (!firefox) { api.downloads.onDeterminingFilename = event("filename"); }
+    const context = vm.createContext({ URL, ...timers, chrome: api });
     if (firefox) {
       context.browser = api;
       vm.runInContext(["settings.js", "media.js", "background.js"].map(readScript).join("\n"), context);
@@ -120,6 +123,15 @@ function browserFixture() {
 
     return {
       async emit(name, ...args) { await Promise.all(events[name].map(listener => listener(...args))); },
+      async determine(item) {
+        const suggestCalls = [];
+        assert.equal(events.filename.length, 1);
+        assert.equal(events.filename[0](item, (...args) => suggestCalls.push(args)), true);
+        await new Promise(resolve => setImmediate(resolve));
+        await this.settle();
+        return suggestCalls;
+      },
+      failSettingsRead() { api.storage.local.get = async () => { throw new Error("Storage unavailable"); }; },
       async settle() { await vm.runInContext("mediaStateQueue.then(() => badgeQueue)", context); },
       message(message) {
         return new Promise(resolve => {
@@ -135,24 +147,35 @@ function browserFixture() {
   return { start, state };
 }
 
+const download = {
+  id: 1,
+  url: "https://files.example/archive.zip",
+  filename: "archive.zip",
+  referrer: "https://files.example/releases",
+  state: "in_progress",
+  totalBytes: 1024 * 1024
+};
+
 for (const firefox of [false, true]) {
   const browserName = firefox ? "Firefox" : "Chromium";
-  const download = {
-    id: 1,
-    url: "https://files.example/archive.zip",
-    filename: "archive.zip",
-    referrer: "https://files.example/releases",
-    state: "in_progress",
-    totalBytes: 1024 * 1024
-  };
-
   test(`${browserName} captures a matching download with default settings`, async () => {
     const { start, state } = browserFixture();
     const background = start(firefox);
+    background.showError();
     await background.emit("download", download);
+    if (!firefox) {
+      assert.deepEqual(state.sent, []);
+      assert.deepEqual(await background.determine(download), []);
+    }
     assert.deepEqual(state.sent, [{
       v: 1, url: download.url, start: false, size: download.totalBytes, fileName: "archive.zip"
     }]);
+    assert.deepEqual(state.downloadCalls, firefox
+      ? [["pause", 1], ["cancel", 1], ["erase", 1]]
+      : [["cancel", 1], ["erase", 1]]);
+    await background.settle();
+    assert.equal(state.local.lastError, undefined);
+    assert.equal(state.badge, "");
   });
 
   test(`${browserName} sends start false even with a saved autoStart value`, async () => {
@@ -161,10 +184,104 @@ for (const firefox of [false, true]) {
     state.local.autoCapture = true;
     const background = start(firefox);
     await background.emit("download", download);
+    if (!firefox) { assert.deepEqual(await background.determine(download), []); }
     await background.emit("menu", { menuItemId: "boltfetch-download", linkUrl: download.url });
     assert.deepEqual(state.sent.map(message => message.start), [false, false]);
   });
 }
+
+test("Chromium suggests once for downloads that do not match capture settings", async () => {
+  const { start, state } = browserFixture();
+  const background = start(false);
+  const dat = { ...download, url: "https://proof.ovh.net/files/1Gb.dat", filename: "1Gb.dat" };
+  for (const item of [
+    { ...download, url: "https://files.example/note.txt", filename: "note.txt" },
+    { ...download, url: "https://files.example/setup.exe", filename: "setup.exe", totalBytes: 500 * 1024 },
+    { ...download, totalBytes: -1, fileSize: 500 * 1024 },
+    { ...download, byExtensionId: "other-extension" },
+    { ...download, url: "blob:https://files.example/123" }
+  ]) {
+    assert.deepEqual(await background.determine(item), [[]]);
+  }
+  state.local.extensions = "zip";
+  assert.deepEqual(await background.determine(dat), [[]]);
+  assert.deepEqual(state.sent, []);
+  assert.deepEqual(state.downloadCalls, []);
+});
+
+test("Chromium captures 1Gb.dat by default when the size is unknown", async () => {
+  const { start, state } = browserFixture();
+  const background = start(false);
+  const url = "https://proof.ovh.net/files/1Gb.dat";
+  assert.deepEqual(await background.determine({ ...download, url, filename: "1Gb.dat", totalBytes: -1, fileSize: -1 }), []);
+  assert.deepEqual(state.sent, [{ v: 1, url, start: false, fileName: "1Gb.dat" }]);
+  assert.deepEqual(state.downloadCalls, [["cancel", 1], ["erase", 1]]);
+});
+
+test("Chromium consumes refresh once and forwards permitted cookie and referer", async () => {
+  const { start, state } = browserFixture();
+  state.session.refreshUntil = Date.now() + 60_000;
+  state.local.autoCapture = false;
+  state.local.sendCookies = true;
+  state.granted = true;
+  const background = start(false);
+  assert.deepEqual(await background.determine({ ...download, byExtensionId: "other-extension" }), [[]]);
+  assert.deepEqual(await background.determine(download), []);
+  assert.deepEqual(await background.determine({ ...download, id: 2 }), [[]]);
+  assert.deepEqual(state.sent, [{
+    v: 1, url: download.url, start: false, refresh: true, size: download.totalBytes,
+    cookie: "session=example", referer: download.referrer, fileName: "archive.zip"
+  }]);
+  assert.equal(state.session.refreshUntil, undefined);
+});
+
+test("Chromium suggests once and reports PDM rejection", async () => {
+  const { start, state } = browserFixture();
+  state.nativeReply = () => ({ ok: false, error: "Test rejection" });
+  const background = start(false);
+  assert.deepEqual(await background.determine(download), [[]]);
+  assert.equal(state.sent.length, 1);
+  assert.deepEqual(state.downloadCalls, []);
+  assert.equal(state.local.lastError, "PDM: Test rejection");
+  assert.equal(state.badge, "!");
+});
+
+test("Chromium suggests once when capture throws", async () => {
+  const { start, state } = browserFixture();
+  const background = start(false);
+  background.failSettingsRead();
+  assert.deepEqual(await background.determine(download), [[]]);
+  assert.deepEqual(state.sent, []);
+  assert.deepEqual(state.downloadCalls, []);
+  assert.equal(state.badge, "!");
+});
+
+test("Chromium falls back after 10 seconds and ignores a late host reply", async () => {
+  const { start, state } = browserFixture();
+  let expire;
+  let reply;
+  state.nativeReply = () => new Promise(resolve => { reply = resolve; });
+  const background = start(false, {
+    setTimeout(callback, ms) {
+      assert.equal(ms, 10_000);
+      expire = callback;
+    },
+    clearTimeout() {}
+  });
+  const suggestions = await background.determine(download);
+  assert.deepEqual(suggestions, []);
+  assert.deepEqual(state.downloadCalls, []);
+  expire();
+  await new Promise(resolve => setImmediate(resolve));
+  await background.settle();
+  assert.deepEqual(suggestions, [[]]);
+  assert.equal(state.badge, "!");
+  assert.equal(state.local.lastError, "PDM yanıt vermedi.");
+  reply({ ok: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(suggestions, [[]]);
+  assert.deepEqual(state.downloadCalls, []);
+});
 
 for (const firefox of [false, true]) {
   test(`${firefox ? "Firefox" : "Chromium"} isolates lists, preserves the badge and sends HLS`, async () => {
