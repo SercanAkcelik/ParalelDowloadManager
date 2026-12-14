@@ -365,3 +365,45 @@ Alınanlar:
 5. IPC: `media: "youtube"` yalnız `MediaDetector.IsYouTubeUrl(url)` ise kabul; değilse protokol düzeyinde red. Test.
 Alınmayan:
 1. Tamamlanmış öğe silmede `FinalPath` güveni — normal dosya indirmeleriyle aynı güven modeli (queue.json kullanıcının kendi dosyası); değiştirilmedi.
+
+## Faz 27b — REVISE 1 (Codex inceledi, Opus ayıkladı, 2026-12-14)
+Tam inceleme: `docs/briefs/faz27-codex-review.txt`.
+
+1. **P1 — `DiscardFiles` meta silinemezse `.part`'a dokunmasın.** `.meta` silinemiyorsa (paylaşım ihlali vb.) `.part` silinmez/yeniden oluşturulmaz,
+   hata yayılır (öğe hata + mevcut ikili korunur). Önce meta geçersiz kılınır, ancak başarılıysa `.part`. Test: meta açık tutulurken baştan başlatma → `.part` aynen.
+2. **P2 — Hızlandırılmış geri kazanım ancak başarıdan sonra.** `TryRecover(serverPacing)` Retry-After aralığını yalnız son 429'dan sonra en az bir
+   istek başarıyla gövde akıtmaya başladıysa kullansın; aksi halde normal `RateLimitRecoveryInterval`. Böylece kalıcı 429'da solo streak ilerler ve
+   `MaxRateLimitRetries` sonunda `RateLimited` olur. Sahte saatle "monitör önce çalışır" sıralaması testi.
+3. **P2 — Probe'da HEAD başarılı + GET 429/503 → HEAD sonucuna DÜŞME.** Bugün `ProbeAsync` GET hatasında `headResult`'u döndürüyor; HEAD'de
+   Accept-Ranges yoksa bu Range'siz sonuç devamda "Range kaybı" sayılıp `.part`'ı silebilir. GET 429/503 ise throttle hatası olarak yeniden deneme
+   yoluna gitsin (Retry-After'a uyarak); tekrar denemede mümkünse yalnız GET adımı yinelensin. Kapı her gerçek HTTP gönderimini (HEAD ve GET) saysın.
+   Re-probe için de aynı. Test: HEAD 200 (Accept-Ranges yok) + GET önce 429 sonra 206 → devam journal ofsetinden, `.part` silinmez.
+4. **P2 — `Retry-After: 0` / eksik.** 429 işlenirken (bilet bırakılmadan önce) kapıya pozitif bir asgari kapanma (`RateLimitBaseDelay`) yazılsın;
+   bekleme ve aralık aynı 429 için tek yerde hesaplansın.
+5. **P2 — `RestartFromScratch` hedef yolu henüz yokken.** Baştan başlatma niyeti ayrı bir (kalıcı olmayabilir) alanla taşınsın ve `BuildRequest`
+   `FinalPath` olmasa da `ResumeMode.Never` versin; silme yalnız hata veren hedef/journal sahipliği kilit altında doğrulanınca.
+6. **P3 — Bilet ilk pozitif gövde okumasında bırakılsın** (başlıkta değil); boş yanıt/hata/iptal mevcut `finally` ile.
+7. **P3 — Araç ipucu nedeni.** "Sunucu kaldığı yerden devamı desteklemiyor" yalnız Range kaybıyla baştan başlandıysa; kullanıcının "Baştan indir"
+   eylemi için yalnız "Baştan indiriliyor". (Ayrı bayrak/neden alanı.)
+
+Alınmayanlar (gerekçe):
+- Codex 6 (re-probe bütçesi, süresi dolan URL + 429 birlikte): nadir birleşim, rc4 davranışından kötü değil; sonraki faza not.
+- Codex 8 (bağlantı kurma için deneme başına 10 sn): en kötü ~67 sn, ama artık deneme/bekleme durum yazısı görünüyor; handler ortak
+  `ConnectTimeout`'una dokunmak HTTP/2/havuz riskli. Sonraki faza not.
+- Kapı varsayılan açık kalır (`RetryAfterGate=true`): sunucu açıkça Retry-After veriyorsa uymak doğru; eşzamanlılık sınırlı sunucularda
+  yavaşlama kabul edildi. 3 eski Faz 17b testi `false` ile kalır.
+
+## Faz 27b — REVISE 2 (Codex son kontrol: `docs/briefs/faz27-codex-review2.txt`)
+1. **P1 — Baştan başlatma hedefi kesin olsun.** `PrepareResume` `ResumeNotSafe` (ve hedef seçildikten sonraki diğer hatalar) fırlattığında hata
+   veren hedef yolu istisnayla taşınsın (ör. `BoltFetchException.TargetPath`); yönetici öğe `Failed` olurken `FinalPath`'i bununla doldursun.
+   `RestartFromScratch` / `ForceRestart` yalnız `FinalPath` doluyken `ResumeMode.Never` versin ve silme o yolla sınırlı kalsın; `FinalPath` yoksa
+   normal `Retry` gibi davransın (hiçbir şey silinmez).
+2. **P1 — `ForceRestart` adres değişince düşsün.** ChangeUrl/Replace (ve URL'yi değiştiren her yol) bayrağı ve `RestartReason`'ı temizlesin. Test.
+3. **P2 — `DiscardCorruptJournal` da katı silme kullansın** (`.meta` silinemiyorsa `.part`'a dokunma, hata).
+4. **P2 — Kalıcı 429 döngüsü.** Son 429'dan sonra akış başlamadıysa geri kazanım aralığı `max(RateLimitRecoveryInterval, son Retry-After)` olsun;
+   hızlandırılmış geri kazanım "gövde başladı" için ilk pozitif okuma (başlık değil) şartı. Test: sürekli `429 Retry-After: 45` (sahte saat) →
+   sonunda `RateLimited`.
+Alınmayanlar: yönlendirme zincirinin tek biletle iki gönderim yapması ve kapı beklemesinin son probe denemesinin süresini yemesi (Codex P2 5-6):
+nadir birleşimler; sonraki faza not.
+
+Kapandı: Faz 27 (2026-12-14).

@@ -38,6 +38,7 @@ public sealed class DownloadEngineTests : IDisposable
             SnapshotInterval = TimeSpan.FromMilliseconds(100),
             MaxReProbes = maxReProbes,
             ProbeTimeout = probeTimeout ?? TimeSpan.FromSeconds(30),
+            ProbeRetryDelays = [TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(20)], // ilk probe yeniden denemesi testte hızlı
             StateSink = sink ?? NullDownloadStateSink.Instance,
         };
 

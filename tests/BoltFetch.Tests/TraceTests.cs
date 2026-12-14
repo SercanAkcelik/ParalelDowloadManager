@@ -534,6 +534,8 @@ public sealed class TraceTests : IDisposable
                 RateLimitBaseDelay = TimeSpan.FromMilliseconds(10),
                 RateLimitMaxDelay = TimeSpan.FromMilliseconds(500),
                 RateLimitReduceCooldown = TimeSpan.FromSeconds(15),
+                // Bu test bağlantı sınırı düşüş izini sınar; Retry-After kapısı (Faz 27b) 8 isteği 1 sn arayla açıp süreyi 14 sn'ye (zaman aşımı 15 sn) çıkarıyordu.
+                RetryAfterGate = false,
             };
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var result = await new DownloadEngine(options).DownloadAsync(new DownloadRequest

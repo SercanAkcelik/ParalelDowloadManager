@@ -119,4 +119,10 @@ public sealed class BoltFetchException : Exception
     public BoltFetchErrorCode Code { get; }
 
     public HttpStatusCode? StatusCode { get; }
+
+    /// <summary>Sunucunun 429/503 yanıtındaki Retry-After bekleme süresi (üst sınırsız ham değer); yoksa null.</summary>
+    public TimeSpan? RetryAfter { get; init; }
+
+    /// <summary>Motor hedef yolu seçtikten sonra oluşan hatada o hedef (yönetici öğenin <c>FinalPath</c>'ini bununla doldurur); yoksa null.</summary>
+    public string? TargetPath { get; internal set; }
 }

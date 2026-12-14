@@ -531,6 +531,42 @@ public sealed partial class DownloadManager : IAsyncDisposable, IDuplicateLookup
         return ok;
     }
 
+    /// <summary>
+    /// Failed → Queued, ama kısmi veri (.part + devam bilgisi) atılarak baştan: motor <see cref="ResumeMode.Never"/> ile çalışır.
+    /// Sunucu devamı güvenle doğrulayamadığında (<see cref="BoltFetchErrorCode.ResumeNotSafe"/>) <see cref="Retry"/> aynı hatayı
+    /// verirdi; bu yol o durumun "Baştan indir" eylemidir. Öğe "İndiriliyor (baştan)" olarak işaretlenir.
+    /// </summary>
+    public bool RestartFromScratch(Guid id)
+    {
+        var p = new Pending();
+        bool ok;
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            var e = Find(id);
+            ok = e is { Removing: false, Item: { State: DownloadState.Failed, CredentialsRequired: false, Media: MediaKind.File } };
+            if (ok)
+            {
+                SetItem(e!, e!.Item with
+                {
+                    State = DownloadState.Queued,
+                    ErrorCode = null,
+                    ErrorMessage = null,
+                    HttpStatus = null,
+                    FinishedAt = null,
+                    ForceRestart = e.Item.FinalPath is not null, // yalnız hedef kesinse Never; FinalPath yoksa normal Retry gibi (hiçbir şey silinmez)
+                    RestartReason = e.Item.FinalPath is not null ? RestartReason.UserRequested : e.Item.RestartReason,
+                    RestartedFromScratch = e.Item.RestartedFromScratch || e.Item.FinalPath is not null,
+                    PersistedBytes = e.Item.FinalPath is not null ? 0 : e.Item.PersistedBytes,
+                }, p);
+                ScheduleLocked(p);
+            }
+        }
+
+        Complete(p);
+        return ok;
+    }
+
     /// <summary>Başlamamış/aktif/duraklatılmış öğeyi iptal eder (dosyalara dokunmaz; silmek için <see cref="RemoveAsync"/>).</summary>
     public async Task<bool> CancelAsync(Guid id)
     {
@@ -1097,6 +1133,7 @@ public sealed partial class DownloadManager : IAsyncDisposable, IDuplicateLookup
             };
             e.Run = run;
             control.TargetSelected += info => OnTargetSelected(e, run, info);
+            control.ProbeStatus += info => OnProbeStatus(e, run, info);
             SetItem(e, e.Item with { State = DownloadState.Starting, GrantedConnections = granted }, p);
             p.Starts.Add((e, run));
             active++;

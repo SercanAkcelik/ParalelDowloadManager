@@ -47,7 +47,12 @@ public sealed class DownloadItemViewModel : ObservableObject
 
     public string StatusText => Formatting.State(_item);
 
-    public string StatusTooltip => _item.ErrorMessage ?? (_item.CanResume == false ? "Sunucu devam etmeyi desteklemiyor; duraklatılırsa indirme baştan başlar." : StatusText);
+    public string StatusTooltip => _item.ErrorMessage
+        ?? (_item.State == DownloadState.Downloading && _item.RestartReason == RestartReason.RangeLost
+            ? "Sunucu kaldığı yerden devamı desteklemiyor; baştan indiriliyor."
+            : _item.State == DownloadState.Downloading && _item.RestartReason == RestartReason.UserRequested
+                ? "Baştan indiriliyor."
+                : _item.CanResume == false ? "Sunucu devam etmeyi desteklemiyor; duraklatılırsa indirme baştan başlar." : StatusText);
 
     public bool IsFailed => _item.State == DownloadState.Failed;
 

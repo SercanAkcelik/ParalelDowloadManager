@@ -23,6 +23,12 @@ public sealed class DownloadControl
     /// </summary>
     public event Action<TargetSelectedInfo>? TargetSelected;
 
+    /// <summary>
+    /// İlk probe yeniden denenirken (bağlanılamadı / sunucu meşgul) indirmeyi yürüten iş parçacığında çağrılır; işleyici hızlı olmalı
+    /// ve fırlatmamalıdır (fırlatırsa yok sayılır). <see cref="TargetSelected"/> gelince durum kendiliğinden biter.
+    /// </summary>
+    public event Action<ProbeStatusInfo>? ProbeStatus;
+
     /// <summary>İstenen en çok eşzamanlı bağlantı (<see cref="SetConnections"/>); hiç verilmediyse null.</summary>
     public int? RequestedConnections
     {
@@ -88,6 +94,18 @@ public sealed class DownloadControl
     }
 
     internal void RaiseTargetSelected(TargetSelectedInfo info) => TargetSelected?.Invoke(info);
+
+    internal void RaiseProbeStatus(ProbeStatusInfo info)
+    {
+        try
+        {
+            ProbeStatus?.Invoke(info);
+        }
+        catch (Exception)
+        {
+            // Durum bildirimi indirmeyi düşürmemeli.
+        }
+    }
 
     /// <summary>Başlamadan verilen bağlantı değeri (yoksa null).</summary>
     internal int? PendingConnections => RequestedConnections;

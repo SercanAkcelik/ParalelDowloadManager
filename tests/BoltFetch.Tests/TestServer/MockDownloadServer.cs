@@ -384,6 +384,25 @@ public sealed class MockDownloadServer : IAsyncDisposable
     private int _concurrentGets;
     private int _getRequests;
     private int _tooManySent;
+    private int _headsSeen;
+    private int _probeGets;
+    private readonly Lock _intervalGate = new();
+    private long _lastAcceptedTimestamp;
+    private readonly List<TimeSpan> _getArrivals = [];
+    private readonly List<TimeSpan> _rateLimitedAt = [];
+    private readonly long _startTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+
+    /// <summary>Sunucunun başlangıcından beri içerik GET'lerinin geliş zamanları (429 alanlar dahil).</summary>
+    public IReadOnlyList<TimeSpan> GetArrivals
+    {
+        get { lock (_intervalGate) { return [.. _getArrivals]; } }
+    }
+
+    /// <summary>429 gönderilen isteklerin (GET ve HEAD) zamanları.</summary>
+    public IReadOnlyList<TimeSpan> RateLimitedAt
+    {
+        get { lock (_intervalGate) { return [.. _rateLimitedAt]; } }
+    }
 
     private async Task ServeEntityAsync(HttpContext ctx)
     {
@@ -391,7 +410,26 @@ public sealed class MockDownloadServer : IAsyncDisposable
         var concurrent = isGet ? Interlocked.Increment(ref _concurrentGets) : 0;
         try
         {
-            if (isGet && ShouldRateLimit(concurrent))
+            var headLimited = HttpMethods.IsHead(ctx.Request.Method) && Interlocked.Increment(ref _headsSeen) <= Options.HeadRateLimitCount;
+            if (headLimited)
+            {
+                lock (_intervalGate)
+                {
+                    _rateLimitedAt.Add(System.Diagnostics.Stopwatch.GetElapsedTime(_startTimestamp));
+                }
+            }
+
+            var probeGetLimited = isGet && ctx.Request.Headers.Range == "bytes=0-0"
+                && Interlocked.Increment(ref _probeGets) <= Options.ProbeGetRateLimitCount;
+            if (probeGetLimited)
+            {
+                lock (_intervalGate)
+                {
+                    _rateLimitedAt.Add(System.Diagnostics.Stopwatch.GetElapsedTime(_startTimestamp));
+                }
+            }
+
+            if (headLimited || probeGetLimited || (isGet && ShouldRateLimit(concurrent)))
             {
                 if (Options.RateLimitResponseDelay > TimeSpan.Zero)
                 {
@@ -486,7 +524,33 @@ public sealed class MockDownloadServer : IAsyncDisposable
         var number = Interlocked.Increment(ref _getRequests);
         var limited = (Options.MaxConcurrentRequests is { } max && concurrent > max)
             || (Options.TooManyRequestsAfter is { } after && number > after);
-        return limited && Interlocked.Increment(ref _tooManySent) <= Options.TooManyRequestsCount;
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        lock (_intervalGate)
+        {
+            _getArrivals.Add(System.Diagnostics.Stopwatch.GetElapsedTime(_startTimestamp, now));
+            if (!limited && Options.MinRequestInterval is { } interval)
+            {
+                if (_lastAcceptedTimestamp != 0 && System.Diagnostics.Stopwatch.GetElapsedTime(_lastAcceptedTimestamp, now) < interval)
+                {
+                    limited = true;
+                }
+                else
+                {
+                    _lastAcceptedTimestamp = now;
+                }
+            }
+        }
+
+        var send = limited && Interlocked.Increment(ref _tooManySent) <= Options.TooManyRequestsCount;
+        if (send)
+        {
+            lock (_intervalGate)
+            {
+                _rateLimitedAt.Add(System.Diagnostics.Stopwatch.GetElapsedTime(_startTimestamp, now));
+            }
+        }
+
+        return send;
     }
 
     private async Task ServeEntityCoreAsync(HttpContext ctx)
@@ -504,7 +568,7 @@ public sealed class MockDownloadServer : IAsyncDisposable
             return;
         }
 
-        if (Options.AcceptRanges)
+        if (Options.AcceptRanges && !Options.HideAcceptRangesHeader)
         {
             response.Headers.AcceptRanges = "bytes";
         }
@@ -603,7 +667,7 @@ public sealed class MockDownloadServer : IAsyncDisposable
             effectiveBps = Options.SlowBytesPerSecond;
         }
 
-        if (Options.StallRangeStart is { } stallStart && stallStart == start
+        if (((Options.StallRangeStart is { } stallStart && stallStart == start) || (Options.StallAnyRange && start >= 0))
             && Interlocked.Increment(ref _stalls) <= Options.StallCount)
         {
             try

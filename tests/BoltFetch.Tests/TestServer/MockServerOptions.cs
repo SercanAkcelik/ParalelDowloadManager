@@ -129,6 +129,24 @@ public sealed class MockServerOptions
     /// <summary><see cref="TooManyRequestsAfter"/> için toplam 429 sayısı; varsayılan sınırsız (kalıcı).</summary>
     public int TooManyRequestsCount { get; init; } = int.MaxValue;
 
+    /// <summary>
+    /// Doluysa kabul edilen iki içerik GET'i arasında en az bu süre olmalı; daha sıkısı 429 alır (proof.ovh.net'in "IP başına N sn'de 1 yeni istek"
+    /// davranışı). 429 yanıtları kabul edilen isteğin zamanını ilerletmez.
+    /// </summary>
+    public TimeSpan? MinRequestInterval { get; init; }
+
+    /// <summary>true ise Accept-Ranges başlığı gönderilmez ama Range işlenir (HEAD'den Range desteği anlaşılmaz; probe GET bytes=0-0'a düşer).</summary>
+    public bool HideAcceptRangesHeader { get; init; }
+
+    /// <summary>İlk bu kadar probe GET'i (Range: bytes=0-0) 429 alır; Retry-After <see cref="RetryAfter"/> ile verilir.</summary>
+    public int ProbeGetRateLimitCount { get; set; }
+
+    /// <summary>true ise <see cref="StallRangeStart"/> yerine gelen ilk <see cref="StallCount"/> Range'li gövde (başlıklar gider, bayt gelmez) durur.</summary>
+    public bool StallAnyRange { get; init; }
+
+    /// <summary>İlk bu kadar HEAD isteği 429 alır (probe hız sınırı simülasyonu); Retry-After <see cref="RetryAfter"/> ile verilir.</summary>
+    public int HeadRateLimitCount { get; init; }
+
     /// <summary>429 yanıtına eklenecek Retry-After ham değeri (saniye ya da HTTP-date); null = yok.</summary>
     public string? RetryAfter { get; init; }
 

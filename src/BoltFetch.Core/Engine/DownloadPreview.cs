@@ -44,4 +44,44 @@ public sealed record DownloadPreview(ProbeResult Probe, ResumeValidatorKind Vali
 public sealed record TargetSelectedInfo(string FinalPath, DownloadPreview Preview, bool Resuming)
 {
     public bool CanResume => Preview.CanResume;
+
+    /// <summary>
+    /// Geçerli bir journal/.part vardı ama sunucu artık bayt aralığı (Range) desteklemediğini bildirdiği için motor onları silip
+    /// indirmeyi baştan başlattı (<see cref="ResumeMode.Auto"/>).
+    /// </summary>
+    public bool RestartedFromScratch { get; init; }
+}
+
+/// <summary>Probe yeniden deneme durumunun türü.</summary>
+public enum ProbeStatusKind
+{
+    /// <summary>Bir sonraki denemeye geçildi: sunucuya bağlanılıyor.</summary>
+    Connecting,
+
+    /// <summary>Deneme başarısız; bekleniyor (sunucu meşgul/yanıt vermedi).</summary>
+    Waiting,
+}
+
+/// <summary>İlk probe yeniden deneme durumu (<see cref="DownloadControl.ProbeStatus"/>).</summary>
+/// <param name="Kind">Bağlanılıyor ya da bekleniyor.</param>
+/// <param name="Attempt">Şu an çalışan (<see cref="ProbeStatusKind.Connecting"/>) ya da bekleme sonrası başlayacak (<see cref="ProbeStatusKind.Waiting"/>) deneme, 1 tabanlı.</param>
+/// <param name="MaxAttempts">Toplam deneme hakkı.</param>
+/// <param name="RetryIn">Bekleme süresi (yalnız <see cref="ProbeStatusKind.Waiting"/>).</param>
+/// <param name="ServerBusy">Bekleme sunucunun 429/503 yanıtı yüzünden.</param>
+public sealed record ProbeStatusInfo(ProbeStatusKind Kind, int Attempt, int MaxAttempts, TimeSpan RetryIn = default, bool ServerBusy = false)
+{
+    /// <summary>Kullanıcıya gösterilecek kısa durum metni.</summary>
+    public string Text
+    {
+        get
+        {
+            var seconds = Math.Max(1, (int)Math.Ceiling(RetryIn.TotalSeconds));
+            return Kind switch
+            {
+                ProbeStatusKind.Connecting => $"Sunucuya bağlanılıyor (deneme {Attempt}/{MaxAttempts})…",
+                _ when ServerBusy => $"Sunucu meşgul, {seconds} sn sonra yeniden denenecek (deneme {Attempt}/{MaxAttempts})",
+                _ => $"Sunucuya ulaşılamadı, {seconds} sn sonra yeniden denenecek (deneme {Attempt}/{MaxAttempts})",
+            };
+        }
+    }
 }

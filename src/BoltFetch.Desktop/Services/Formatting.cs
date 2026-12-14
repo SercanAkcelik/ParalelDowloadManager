@@ -75,7 +75,7 @@ public static class Formatting
     public static string State(DownloadItem item) => item.State switch
     {
         DownloadState.Queued => "Sırada",
-        DownloadState.Starting => "Başlıyor",
+        DownloadState.Starting => item.StatusNote ?? "Başlıyor",
         DownloadState.Downloading => item.RestartedFromScratch ? "İndiriliyor (baştan)" : "İndiriliyor",
         DownloadState.Pausing => "Duraklatılıyor",
         DownloadState.Paused => item.CredentialsRequired ? "Duraklatıldı (kimlik bilgisi gerekli)" : "Duraklatıldı",

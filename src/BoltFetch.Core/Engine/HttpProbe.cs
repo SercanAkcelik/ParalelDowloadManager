@@ -30,6 +30,23 @@ public sealed class HttpProbe(HttpMessageInvoker client)
     /// <summary>İsteğe bağlı teşhis kaydı; her gönderim (yönlendirme adımları dahil) <c>request</c> olarak yazılır.</summary>
     public IDownloadTrace? Trace { get; init; }
 
+    /// <summary>Doluysa her gerçek HTTP gönderimi (HEAD ve GET ayrı ayrı) kapıdan geçer ve 429 kapıyı kapatır.</summary>
+    internal RequestGate? Gate { get; init; }
+
+    /// <summary>
+    /// Yeniden denemeler arasında taşınan probe ilerlemesi: HEAD zaten yanıtlandıysa (başarılı önceki adım) tekrarlanmaz,
+    /// yalnız GET adımı yinelenir.
+    /// </summary>
+    internal sealed class ProbeProgress
+    {
+        public bool HeadAnswered { get; set; }
+
+        public ProbeResult? HeadResult { get; set; }
+    }
+
+    /// <summary>Retry-After tarih biçimi için saat kaynağı.</summary>
+    public TimeProvider Time { get; init; } = TimeProvider.System;
+
     /// <summary>İndirme genelinde artan HTTP istek kimliği (yalnız kayıt açıkken çağrılır).</summary>
     internal int NextRequestId() => Interlocked.Increment(ref _ids);
 
@@ -40,48 +57,66 @@ public sealed class HttpProbe(HttpMessageInvoker client)
 
     private TraceRequestInfo? Info(string phase) => Trace is null ? null : new TraceRequestInfo(phase, -1, -1, NextRequestId());
 
-    public async Task<ProbeResult> ProbeAsync(DownloadRequest request, CancellationToken cancellationToken = default, string phase = "probe")
+    public Task<ProbeResult> ProbeAsync(DownloadRequest request, CancellationToken cancellationToken = default, string phase = "probe") =>
+        ProbeAsync(request, cancellationToken, phase, progress: null);
+
+    internal async Task<ProbeResult> ProbeAsync(DownloadRequest request, CancellationToken cancellationToken, string phase, ProbeProgress? progress)
     {
         ArgumentNullException.ThrowIfNull(request);
+        progress ??= new ProbeProgress();
 
-        ProbeResult? headResult = null;
-        try
+        if (!progress.HeadAnswered)
         {
-            using var head = await SendFollowingRedirectsAsync(
-                request, HttpMethod.Head, null, request.Uri, keepHeaders: true, cancellationToken, null, Info(phase)).ConfigureAwait(false);
-            if (head.Response.IsSuccessStatusCode)
+            try
             {
-                headResult = BuildResult(head, request);
-                // Accept-Ranges açıkça bildirildiyse (bytes/none) ek istek gerekmez.
-                if (head.Response.Headers.AcceptRanges.Count > 0 && headResult.TotalBytes is not null)
+                using var head = await SendGatedAsync(request, HttpMethod.Head, null, cancellationToken, phase).ConfigureAwait(false);
+                ThrowIfThrottled(head.Response);
+                progress.HeadAnswered = true;
+                if (head.Response.IsSuccessStatusCode)
                 {
-                    return headResult;
+                    progress.HeadResult = BuildResult(head, request);
+                    // Accept-Ranges açıkça bildirildiyse (bytes/none) ek istek gerekmez.
+                    if (head.Response.Headers.AcceptRanges.Count > 0 && progress.HeadResult.TotalBytes is not null)
+                    {
+                        var done = progress.HeadResult;
+                        progress.HeadAnswered = false;
+                        progress.HeadResult = null;
+                        return done;
+                    }
                 }
             }
+            catch (HttpRequestException)
+            {
+                // HEAD başarısız: GET ile dene.
+            }
         }
-        catch (HttpRequestException)
-        {
-            // HEAD başarısız: GET ile dene.
-        }
+
+        var headResult = progress.HeadResult;
 
         try
         {
-            return await ProbeWithRangeGetAsync(request, cancellationToken, phase).ConfigureAwait(false);
+            var result = await ProbeWithRangeGetAsync(request, cancellationToken, phase).ConfigureAwait(false);
+            progress.HeadAnswered = false; // başarı: bir sonraki probe baştan başlasın
+            progress.HeadResult = null;
+            return result;
         }
         catch (HttpRequestException) when (headResult is not null)
         {
+            progress.HeadAnswered = false;
+            progress.HeadResult = null;
             return headResult;
         }
-        catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.HttpStatus && headResult is not null)
+        catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.HttpStatus && headResult is not null && !IsThrottleStatus(ex.StatusCode))
         {
+            progress.HeadAnswered = false;
+            progress.HeadResult = null;
             return headResult;
         }
     }
 
     private async Task<ProbeResult> ProbeWithRangeGetAsync(DownloadRequest request, CancellationToken ct, string phase)
     {
-        using var get = await SendFollowingRedirectsAsync(
-            request, HttpMethod.Get, (0, 0), request.Uri, keepHeaders: true, ct, null, Info(phase)).ConfigureAwait(false);
+        using var get = await SendGatedAsync(request, HttpMethod.Get, (0, 0), ct, phase).ConfigureAwait(false);
         var response = get.Response;
 
         // 416: boş dosya (Content-Range: bytes */0). Toplamı oradan al.
@@ -90,6 +125,7 @@ public sealed class HttpProbe(HttpMessageInvoker client)
             return BuildResult(get, request);
         }
 
+        ThrowIfThrottled(response);
         if (!response.IsSuccessStatusCode)
         {
             throw new BoltFetchException(
@@ -100,6 +136,45 @@ public sealed class HttpProbe(HttpMessageInvoker client)
 
         // Gövde okunmaz; using bitince yanıt (ve 200 dönmüşse tam gövde akışı) hemen kapanır.
         return BuildResult(get, request);
+    }
+
+    /// <summary>Kapıdan (aralıklı kipteyse) sırasını bekleyerek tek bir probe isteği gönderir; 429 kapıyı kapatır. Bilet yanıt başlığında bırakılır.</summary>
+    private async Task<RedirectedResponse> SendGatedAsync(
+        DownloadRequest request, HttpMethod method, (long From, long ToInclusive)? range, CancellationToken ct, string phase)
+    {
+        using var ticket = Gate is null ? null : await Gate.AcquireAsync(ct).ConfigureAwait(false);
+        var response = await SendFollowingRedirectsAsync(
+            request, method, range, request.Uri, keepHeaders: true, ct, null, Info(phase)).ConfigureAwait(false);
+        if (Gate is not null && response.Response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            var retryAfter = RetryAfterHeader.Parse(response.Response, Time);
+            Gate.OnRateLimited(retryAfter ?? TimeSpan.Zero, retryAfter);
+        }
+
+        return response;
+    }
+
+    internal static bool IsThrottleStatus(HttpStatusCode? status) =>
+        status is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable;
+
+    /// <summary>
+    /// 429/503: sunucu şu an istek kabul etmiyor. HEAD'den sonra ek GET denenmez (hız sınırlı sunucuda her deneme iki istek olurdu);
+    /// Retry-After taşıyan hata fırlatılır ve çağıran bekleyip yeniden dener.
+    /// </summary>
+    private void ThrowIfThrottled(HttpResponseMessage response)
+    {
+        if (!IsThrottleStatus(response.StatusCode))
+        {
+            return;
+        }
+
+        throw new BoltFetchException(
+            BoltFetchErrorCode.HttpStatus,
+            $"Sunucu {(int)response.StatusCode} {response.ReasonPhrase} döndü.",
+            response.StatusCode)
+        {
+            RetryAfter = RetryAfterHeader.Parse(response, Time),
+        };
     }
 
     private static ProbeResult BuildResult(RedirectedResponse redirected, DownloadRequest request)

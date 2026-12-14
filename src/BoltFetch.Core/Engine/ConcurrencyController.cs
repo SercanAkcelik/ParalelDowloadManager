@@ -146,15 +146,20 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
         }
     }
 
-    /// <summary>Uzun süre sinyal gelmediyse sınırı 1 artırır (monitor çağırır). Artırdıysa true.</summary>
-    public bool TryRecover()
+    /// <summary>
+    /// Uzun süre sinyal gelmediyse sınırı 1 artırır (monitor çağırır). Artırdıysa true.
+    /// <paramref name="serverPacing"/> (sunucunun Retry-After aralığı) varsa ve <see cref="DownloadEngineOptions.RateLimitRecoveryInterval"/>'dan
+    /// kısaysa bekleme o kadar olur: sunucu "her N sn'de bir yeni istek" diyorsa bağlantılar N sn'de bir eklenebilir.
+    /// </summary>
+    public bool TryRecover(TimeSpan? interval = null)
     {
+        var needed = interval is { } given && given > TimeSpan.Zero ? given : options.RateLimitRecoveryInterval;
         var now = _time.GetTimestamp();
         int limit = 0, userLimit = 0;
         lock (_lock)
         {
             if ((_cooldownStartLimit == 0 && _reductions == 0)
-                || _time.GetElapsedTime(_lastSignalTimestamp, now) < options.RateLimitRecoveryInterval)
+                || _time.GetElapsedTime(_lastSignalTimestamp, now) < needed)
             {
                 return false;
             }

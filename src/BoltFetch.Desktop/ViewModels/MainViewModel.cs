@@ -959,6 +959,11 @@ public sealed partial class MainViewModel : ObservableObject
                 {
                     Restart(item.Id);
                 }
+                else if (code is BoltFetchErrorCode.ResumeNotSafe)
+                {
+                    // Devam doğrulanamıyor: Retry aynı hatayı verir; kısmi veriyi atıp baştan başlat.
+                    _manager.RestartFromScratch(item.Id);
+                }
                 else
                 {
                     _dialogs.ShowMessage("Baştan indir", "Bu hata için otomatik baştan başlatma yok; öğeyi silip yeniden ekleyin.");

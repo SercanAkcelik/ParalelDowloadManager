@@ -108,7 +108,7 @@ public sealed partial class DownloadManager
             ExpectedHash = item.ExpectedHash,
             ComputeHash = e.ComputeHash,
             ForceResume = e.ForceResume,
-            ResumeMode = item.FinalPath is not null && item.CanResume == false ? ResumeMode.Never : ResumeMode.Auto,
+            ResumeMode = item.FinalPath is not null && (item.ForceRestart || item.CanResume == false) ? ResumeMode.Never : ResumeMode.Auto,
             Proxy = e.Proxy,
             OverwriteExisting = false,
             AvoidSameUrlPartials = item.FinalPath is null && item.AvoidSameUrlPartials,
@@ -132,7 +132,7 @@ public sealed partial class DownloadManager
             using var journalLock = ResumeJournal.Acquire(finalPath);
             if (ResumeJournal.TryLoad(finalPath).Status == JournalLoadStatus.Corrupt)
             {
-                ResumeJournal.DiscardFiles(finalPath, includePart: true);
+                ResumeJournal.DiscardFilesStrict(finalPath); // meta silinemezse .part'a dokunulmaz, hata yayılır
             }
         }
         catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.DownloadInProgress)
@@ -149,8 +149,32 @@ public sealed partial class DownloadManager
             CanResume = info.CanResume,
             FinalUrl = info.Preview.FinalUri,
             ValidatorKind = info.Preview.ValidatorKind,
+            StatusNote = null,
+            // Devamdaki probe Range desteğinin kalktığını gösterdi; motor .part'ı atıp baştan başladı: "İndiriliyor (baştan)".
+            RestartedFromScratch = item.RestartedFromScratch || info.RestartedFromScratch,
+            RestartReason = info.RestartedFromScratch ? RestartReason.RangeLost : item.RestartReason,
+            ForceRestart = false,
+            PersistedBytes = info.RestartedFromScratch ? 0 : item.PersistedBytes,
             State = item.State == DownloadState.Starting ? DownloadState.Downloading : item.State,
         });
+
+    /// <summary>İlk probe yeniden denenirken durum metni (yalnız bellekte; kuyruk dosyası ayrıca yazılmaz).</summary>
+    private void OnProbeStatus(Entry e, Run run, ProbeStatusInfo info)
+    {
+        var p = new Pending();
+        lock (_lock)
+        {
+            if (!ReferenceEquals(e.Run, run) || e.Item.State != DownloadState.Starting)
+            {
+                return;
+            }
+
+            SetItem(e, e.Item with { StatusNote = info.Text }, p);
+            p.Write = false; // geçici metin: kuyruk dosyasını tetiklemez
+        }
+
+        Complete(p);
+    }
 
     private void ApplyTargetSelected(Entry e, Run run, Func<DownloadItem, DownloadItem> update)
     {
@@ -860,7 +884,8 @@ public sealed partial class DownloadManager
 
     private void ApplyOutcomeLocked(Entry e, Run run, DownloadResult? result, Exception? error, Pending p)
     {
-        var item = e.Item with { GrantedConnections = null };
+        // ForceRestart yalnız hedef seçilince (silme yapılınca) temizlenir; probe hatasıyla biten çalışmada niyet korunur.
+        var item = e.Item with { GrantedConnections = null, StatusNote = null, RestartReason = e.Item.ForceRestart ? e.Item.RestartReason : RestartReason.None };
         var now = _time.GetUtcNow();
         if (result is not null)
         {
@@ -925,6 +950,8 @@ public sealed partial class DownloadManager
                 HttpStatus = httpStatus,
                 ErrorMessage = Redact(e, error!.Message),
                 FinishedAt = now,
+                // Motor hedefi seçtikten sonra hata verdiyse (ör. ResumeNotSafe) hedef kesin bilinir: "Baştan indir" yalnız bu yolla çalışır.
+                FinalPath = item.FinalPath ?? (error as BoltFetchException)?.TargetPath,
             }, p);
             return;
         }

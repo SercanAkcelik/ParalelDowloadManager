@@ -25,7 +25,8 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         using var invoker = new HttpMessageInvoker(ConnectionFactory.CreateHandler(request, _options.ConfigureHandler), disposeHandler: true);
-        var info = await ProbeWithTimeoutAsync(new HttpProbe(invoker), request, cancellationToken).ConfigureAwait(false);
+        var info = await ProbeWithTimeoutAsync(
+            new HttpProbe(invoker) { Time = _options.TimeProvider }, request, cancellationToken, attempts: 1).ConfigureAwait(false);
         return DownloadPreview.From(info, _options.TimeProvider);
     }
 
@@ -53,14 +54,20 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             ("http", request.HttpVersion), ("max_speed", request.MaxBytesPerSecond), ("expected_hash", request.ExpectedHash is not null || request.ExpectedSha256 is not null));
         DownloadResult? result = null;
         Exception? error = null;
+        var targetHolder = new string?[1];
         try
         {
-            result = await DownloadCoreAsync(request, progress, cancellationToken, control).ConfigureAwait(false);
+            result = await DownloadCoreAsync(request, progress, cancellationToken, control, targetHolder).ConfigureAwait(false);
             return result;
         }
         catch (Exception ex)
         {
             error = ex;
+            if (ex is BoltFetchException { TargetPath: null } coded && targetHolder[0] is { } chosen)
+            {
+                coded.TargetPath = chosen; // hedef seçildikten sonraki hata: yönetici FinalPath'i bununla doldurur
+            }
+
             throw;
         }
         finally
@@ -80,7 +87,8 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
     }
 
     private async Task<DownloadResult> DownloadCoreAsync(
-        DownloadRequest request, IProgress<DownloadProgress>? progress, CancellationToken cancellationToken, DownloadControl? control)
+        DownloadRequest request, IProgress<DownloadProgress>? progress, CancellationToken cancellationToken, DownloadControl? control,
+        string?[] targetHolder)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(request.Connections, 1);
         var expectedHash = ParseExpectedHash(request); // ağa çıkmadan önce hatalı girdiyi yakala
@@ -97,8 +105,10 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         }
 
         using var invoker = new HttpMessageInvoker(handler, disposeHandler: true);
-        var probe = new HttpProbe(invoker) { Trace = _options.Trace };
-        var info = await ProbeWithTimeoutAsync(probe, request, cancellationToken).ConfigureAwait(false);
+        var gate = new RequestGate(_options); // ilk probe'daki 429 de kapıyı bilgilendirir: worker'lar ilk dalgada patlamaz
+        var probe = new HttpProbe(invoker) { Trace = _options.Trace, Time = time, Gate = gate };
+        var info = await ProbeWithTimeoutAsync(
+            probe, request, cancellationToken, Math.Max(1, _options.ProbeMaxAttempts), control, gate).ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(info.ContentEncoding)
             && !string.Equals(info.ContentEncoding.Trim(), "identity", StringComparison.OrdinalIgnoreCase))
@@ -114,11 +124,15 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
 
         // Kilit sırası: önce journal kilidi, sonra .part yazıcısı; bırakma ters sırada. Hedef, kilit ALTINDA doğrulanarak seçilir.
         using var journal = AcquireTarget(request, info.FileName, _options.TimeProvider, warnings, out var finalPath);
+        targetHolder[0] = finalPath;
         var partPath = ResumeJournal.PartPathFor(finalPath);
         // Trace dosyası hedefle/.part/journal ile çakışıyorsa hiçbir şeye dokunulmadan (PrepareResume silmeden önce) hata.
         (_options.Trace as ITraceTargetGuard)?.OnTargetSelected(finalPath, partPath, ResumeJournal.MetaPathFor(finalPath));
-        var resume = PrepareResume(request, info, rangeMode, finalPath, journal, warnings);
-        control?.RaiseTargetSelected(new TargetSelectedInfo(finalPath, DownloadPreview.From(info, time), resume is not null)); // ilk bayttan ve .part'tan önce
+        var resume = PrepareResume(request, info, rangeMode, finalPath, journal, warnings, out var rangeLost);
+        control?.RaiseTargetSelected(new TargetSelectedInfo(finalPath, DownloadPreview.From(info, time), resume is not null)
+        {
+            RestartedFromScratch = rangeLost,
+        }); // ilk bayttan ve .part'tan önce
 
         RandomAccessFileWriter writer;
         long existingPartLength = resume is null ? 0 : new FileInfo(partPath).Length;
@@ -165,7 +179,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             var sink = new CompositeStateSink(journal, _options.StateSink);
             var result = await RunAsync(
                 request, info, probe, writer, manager, sink, total, rangeMode, ifRange, resume is not null,
-                progress, startTimestamp, control, ceiling, initialConnections, cancellationToken).ConfigureAwait(false);
+                progress, startTimestamp, control, ceiling, initialConnections, gate, cancellationToken).ConfigureAwait(false);
             await writer.DisposeAsync().ConfigureAwait(false); // doğrulama/taşıma öncesi kilit/handle bırakılır
 
             string? hashHex = null;
@@ -231,14 +245,16 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
     /// eski artıkları temizler ve null döndürür. Uyuşmazlıklar <see cref="BoltFetchException"/> olur (RemoteFileChanged → journal silinir).
     /// </summary>
     private DownloadMetadata? PrepareResume(
-        DownloadRequest request, ProbeResult info, bool rangeMode, string finalPath, ResumeJournal journal, List<string> warnings)
+        DownloadRequest request, ProbeResult info, bool rangeMode, string finalPath, ResumeJournal journal, List<string> warnings,
+        out bool rangeLost)
     {
+        rangeLost = false;
         var partPath = ResumeJournal.PartPathFor(finalPath);
         var mode = request.ResumeMode;
 
         if (mode == ResumeMode.Never)
         {
-            ResumeJournal.DiscardFiles(finalPath, includePart: true);
+            ResumeJournal.DiscardFilesStrict(finalPath);
             return null;
         }
 
@@ -258,7 +274,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                     throw new BoltFetchException(BoltFetchErrorCode.NothingToResume, $"'{finalPath}' için devam edilecek indirme (journal) bulunamadı.");
                 }
 
-                ResumeJournal.DiscardFiles(finalPath, includePart: true); // sahipsiz .part güvenilmez
+                ResumeJournal.DiscardFilesStrict(finalPath); // sahipsiz .part güvenilmez
                 return null;
 
             case JournalLoadStatus.Corrupt:
@@ -269,7 +285,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                 }
 
                 warnings.Add("Journal bozuktu; yarım dosya güvenilmediği için indirme baştan başlatıldı.");
-                ResumeJournal.DiscardFiles(finalPath, includePart: true);
+                ResumeJournal.DiscardFilesStrict(finalPath);
                 return null;
         }
 
@@ -291,7 +307,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             }
 
             warnings.Add($"Journal ile .part tutarsız ({reason}); indirme baştan başlatıldı.");
-            ResumeJournal.DiscardFiles(finalPath, includePart: true);
+            ResumeJournal.DiscardFilesStrict(finalPath);
             return null;
         }
 
@@ -305,7 +321,8 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
 
             // Auto: devam mümkün değil; sahibi bu indirme olan (URL eşleşti) meta + .part atılır, baştan (sıralı) başlanır.
             warnings.Add("Sunucu artık bayt aralığı (Range) desteklediğini bildirmiyor; devam edilemedi, indirme baştan başlatıldı.");
-            ResumeJournal.DiscardFiles(finalPath, includePart: true);
+            ResumeJournal.DiscardFilesStrict(finalPath);
+            rangeLost = true; // yönetici "baştan indiriliyor" bilgisini göstersin (uyarı yalnız sonuçta kalırdı)
             return null;
         }
 
@@ -355,19 +372,145 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         }
     }
 
-    private async Task<ProbeResult> ProbeWithTimeoutAsync(HttpProbe probe, DownloadRequest request, CancellationToken ct)
+    /// <summary>
+    /// Segment çalışırken URL yenileme probe'u. 429/503 geçici hata olur (worker'ın normal yeniden deneme yoluna düşer, Retry-After
+    /// bekleme olarak taşınır) ve kapıyı kapatır; böylece sunucu yoğunken re-probe indirmeyi öldürmez.
+    /// </summary>
+    private async Task<ProbeResult> ReProbeAsync(HttpProbe probe, DownloadRequest request, HttpProbe.ProbeProgress progress, CancellationToken ct)
     {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(_options.ProbeTimeout);
         try
         {
-            return await probe.ProbeAsync(request, timeoutCts.Token).ConfigureAwait(false);
+            return await probe.ProbeAsync(request, ct, "reprobe", progress).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        catch (BoltFetchException ex) when (ex.Code == BoltFetchErrorCode.HttpStatus && HttpProbe.IsThrottleStatus(ex.StatusCode))
         {
-            throw new BoltFetchException(
-                BoltFetchErrorCode.ProbeTimeout,
-                $"Sunucu {_options.ProbeTimeout.TotalSeconds:0.#} sn içinde yanıt vermedi (ilk probe).");
+            var wait = ex.RetryAfter is { } ra && ra > _options.MaxRetryAfter ? _options.MaxRetryAfter : ex.RetryAfter;
+            throw new TransientFailureException(ex.Message, ex, wait) { HttpStatus = (int?)ex.StatusCode };
+        }
+    }
+
+    /// <summary>
+    /// İlk probe. <paramref name="attempts"/> &gt; 1 ise (indirme başlangıcı/devam) geçici hatalarda yeniden dener: bağlanamama, zaman aşımı,
+    /// 429 (Retry-After'a uyar) ve 503 AYNI deneme bütçesini paylaşır; denemeler arasında <see cref="DownloadEngineOptions.ProbeRetryDelays"/>
+    /// (sunucu Retry-After'ı daha uzunsa o) beklenir. Kullanıcı iptali beklemeyi de hemen keser. Tek denemede (ön izleme) davranış eskisi gibidir:
+    /// yalnız zaman aşımı <see cref="BoltFetchErrorCode.ProbeTimeout"/> olur, diğer hatalar olduğu gibi yayılır.
+    /// </summary>
+    private async Task<ProbeResult> ProbeWithTimeoutAsync(
+        HttpProbe probe, DownloadRequest request, CancellationToken ct, int attempts = 1, DownloadControl? control = null, RequestGate? gate = null)
+    {
+        var time = _options.TimeProvider;
+        var progress = new HttpProbe.ProbeProgress(); // HEAD başarılı, GET 429 ise yeniden deneme yalnız GET'i yineler
+        for (var attempt = 1; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (attempt > 1)
+            {
+                control?.RaiseProbeStatus(new ProbeStatusInfo(ProbeStatusKind.Connecting, attempt, attempts));
+            }
+
+            var budget = attempts == 1
+                ? _options.ProbeTimeout
+                : TimeSpan.FromTicks(Math.Min(_options.ProbeTimeout.Ticks, _options.ProbeAttemptTimeout.Ticks * attempt));
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(budget);
+            Exception failure;
+            try
+            {
+                var result = await probe.ProbeAsync(request, timeoutCts.Token, "probe", progress).ConfigureAwait(false);
+                gate?.NoteOpened(); // başarılı probe de bir istekti: kapı aralıklıysa ilk worker isteği aralığı bekler
+                return result;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+            {
+                failure = new BoltFetchException(
+                    BoltFetchErrorCode.ProbeTimeout,
+                    $"Sunucu {budget.TotalSeconds:0.#} sn içinde yanıt vermedi (ilk probe).");
+            }
+            catch (BoltFetchException ex) when (attempts > 1 && ex.Code == BoltFetchErrorCode.HttpStatus && HttpProbe.IsThrottleStatus(ex.StatusCode))
+            {
+                failure = ex;
+            }
+            catch (Exception ex) when (attempts > 1 && !ct.IsCancellationRequested && IsConnectFailure(ex))
+            {
+                failure = ex;
+            }
+
+            if (attempt >= attempts)
+            {
+                throw attempts == 1 ? failure : FinalProbeFailure(failure, attempts);
+            }
+
+            var throttled = failure is BoltFetchException { Code: BoltFetchErrorCode.HttpStatus };
+            var delays = _options.ProbeRetryDelays;
+            var delay = delays.Count == 0 ? TimeSpan.Zero : delays[Math.Min(attempt - 1, delays.Count - 1)];
+            if (failure is BoltFetchException { RetryAfter: { } serverWait })
+            {
+                serverWait = serverWait > _options.MaxRetryAfter ? _options.MaxRetryAfter : serverWait;
+                if (serverWait > delay)
+                {
+                    delay = serverWait;
+                }
+
+                if (((BoltFetchException)failure).StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+                {
+                    gate?.OnRateLimited(delay, serverWait);
+                }
+            }
+            else if (throttled && ((BoltFetchException)failure).StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+            {
+                gate?.OnRateLimited(delay, null);
+            }
+
+            control?.RaiseProbeStatus(new ProbeStatusInfo(ProbeStatusKind.Waiting, attempt + 1, attempts, delay, throttled));
+            _options.Trace?.Write(
+                "probe_retry", -1, -1, 0,
+                ("attempt", attempt), ("delay_ms", delay.TotalMilliseconds), ("server_busy", throttled), ("error", TraceError.From(failure).Type));
+            await Task.Delay(delay, time, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Probe'u yeniden denemeye değer, geçici bağlantı hatası mı (DNS/TLS/proxy hataları değil).</summary>
+    private static bool IsConnectFailure(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            switch (e)
+            {
+                case OperationCanceledException:
+                    return false;
+                case HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded
+                    or HttpRequestError.Unknown }:
+                    return true;
+                case System.Net.Sockets.SocketException:
+                case IOException:
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static BoltFetchException FinalProbeFailure(Exception failure, int attempts)
+    {
+        const string keep = "İndirilen bir bölüm varsa korunur; daha sonra Devam'a basarak sürdürebilirsiniz.";
+        switch (failure)
+        {
+            case BoltFetchException { Code: BoltFetchErrorCode.HttpStatus, StatusCode: System.Net.HttpStatusCode.TooManyRequests } rl:
+                return new BoltFetchException(
+                    BoltFetchErrorCode.RateLimited,
+                    $"Sunucu hız sınırı uyguluyor (429): {attempts} denemede de istek kabul edilmedi. {keep}",
+                    System.Net.HttpStatusCode.TooManyRequests, rl);
+            case BoltFetchException { Code: BoltFetchErrorCode.HttpStatus } busy:
+                return new BoltFetchException(
+                    BoltFetchErrorCode.HttpStatus,
+                    $"Sunucu şu an hizmet vermiyor ({(int?)busy.StatusCode}): {attempts} denemede de yanıt alınamadı. {keep}",
+                    busy.StatusCode, busy);
+            case BoltFetchException { Code: BoltFetchErrorCode.ProbeTimeout } timeout:
+                return new BoltFetchException(
+                    BoltFetchErrorCode.ProbeTimeout, $"Sunucuya ulaşılamadı: {attempts} denemede yanıt alınamadı. {keep}", inner: timeout);
+            default:
+                return new BoltFetchException(
+                    BoltFetchErrorCode.ProbeTimeout, $"Sunucuya ulaşılamadı: {attempts} denemede bağlantı kurulamadı. {keep}", inner: failure);
         }
     }
 
@@ -375,13 +518,14 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         DownloadRequest request, ProbeResult info, HttpProbe probe, RandomAccessFileWriter writer,
         SegmentManager manager, IDownloadStateSink sink, long? total, bool rangeMode, string? ifRange, bool resumed,
         IProgress<DownloadProgress>? progress, long startTimestamp, DownloadControl? control, int ceiling, int initialConnections,
-        CancellationToken ct)
+        RequestGate gate, CancellationToken ct)
     {
         var time = _options.TimeProvider;
         var maxWorkers = rangeMode ? ceiling : 1;
         manager.ConnectionCostFactor = _options.ConnectionCostFactor;
 
-        var refresher = new UrlRefresher(info, token => probe.ProbeAsync(request, token, "reprobe"), _options.ProbeTimeout);
+        var reProbeProgress = new HttpProbe.ProbeProgress(); // yeniden denemelerde başarılı HEAD adımı tekrarlanmaz
+        var refresher = new UrlRefresher(info, token => ReProbeAsync(probe, request, reProbeProgress, token), _options.ProbeTimeout);
         var speed = new SpeedTracker(TimeSpan.FromSeconds(5), time);
         // İstekteki --max-speed eskisi gibi tam kova (bir saniyelik başlangıç patlamasıyla) başlar; yalnız çalışırken
         // SetMaxSpeed ile sınırsızdan sınırlıya geçişte patlama verilmez.
@@ -390,7 +534,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             : SharedTokenBucket.CreateUnlimited(time);
 
         var session = new DownloadSession(
-            request, _options, probe, refresher, writer, manager, bucket, speed, total, rangeMode, ifRange, resumed, ceiling, initialConnections);
+            request, _options, probe, refresher, writer, manager, bucket, speed, total, rangeMode, ifRange, resumed, ceiling, initialConnections, gate);
         var watchdog = new WorkerWatchdog(_options, () => session.IsThrottled); // hız sınırı çalışırken değişebilir (K6)
         var trace = _options.Trace;
         var traceStart = trace is null ? 0 : time.GetTimestamp();

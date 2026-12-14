@@ -301,6 +301,36 @@ public sealed class ResumeJournal : IDownloadStateSink, IDisposable
         TryDelete(MetaPath);
     }
 
+    /// <summary>
+    /// <see cref="DiscardFiles"/>'ın katı sürümü: önce meta geçersiz kılınır; silinemezse (paylaşım ihlali vb.) <c>.part</c>'a DOKUNULMAZ
+    /// ve hata fırlatılır (eski journal + yeni/boş .part eşleşmesi oluşmaz). Meta silindikten sonra .part silinemezse de hata verilir.
+    /// </summary>
+    public static void DiscardFilesStrict(string finalPath)
+    {
+        TryDelete(MetaPathFor(finalPath) + TmpSuffix);
+        var meta = MetaPathFor(finalPath);
+        try
+        {
+            File.Delete(PathHelper.ToLongPath(meta));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new BoltFetchException(
+                BoltFetchErrorCode.DiskWriteFailed,
+                $"Eski devam bilgisi silinemedi ({ex.Message}); kısmi indirmeye dokunulmadı. Dosyayı kullanan programı kapatıp yeniden deneyin.", inner: ex);
+        }
+
+        try
+        {
+            File.Delete(PathHelper.ToLongPath(PartPathFor(finalPath)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new BoltFetchException(
+                BoltFetchErrorCode.DiskWriteFailed, $"Kısmi indirme dosyası silinemedi: {ex.Message}", inner: ex);
+        }
+    }
+
     private static void TryDelete(string path)
     {
         try

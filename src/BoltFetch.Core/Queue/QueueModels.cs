@@ -201,8 +201,26 @@ public sealed record DownloadItem
     /// <summary>Diske yazılmış bayt (son bilinen).</summary>
     public long PersistedBytes { get; init; }
 
-    /// <summary>Resume edilemeyen öğe duraklatılıp devam ettirildiği için indirme baştan başladı.</summary>
+    /// <summary>
+    /// Resume edilemeyen öğe duraklatılıp devam ettirildiği için ya da sunucu devamdaki probe'da Range desteğini bildirmediği için
+    /// indirme baştan başladı.
+    /// </summary>
     public bool RestartedFromScratch { get; init; }
+
+    /// <summary>
+    /// Başlıyor durumunda kullanıcıya gösterilen geçici ayrıntı (ör. "Sunucuya bağlanılıyor (deneme 2/3)…"). Yalnız bellekte tutulur,
+    /// <c>queue.json</c>'a YAZILMAZ; hedef seçilince ya da çalışma bitince temizlenir.
+    /// </summary>
+    public string? StatusNote { get; init; }
+
+    /// <summary>
+    /// Kullanıcı "Baştan indir" dedi: sonraki çalışma <see cref="FinalPath"/> henüz kayıtlı olmasa da <c>ResumeMode.Never</c> ile başlar
+    /// (eski journal/.part kilit altında doğrulanan hedefte silinir). Yalnız bellekte; hedef seçilince ya da çalışma bitince temizlenir.
+    /// </summary>
+    public bool ForceRestart { get; init; }
+
+    /// <summary>Baştan başlamanın nedeni (araç ipucu için); yalnız bellekte.</summary>
+    public RestartReason RestartReason { get; init; }
 
     /// <summary>Kimlik bilgileri (başlık/cookie/proxy) geri yüklenemedi; <see cref="DownloadManager.SetCredentials"/> ile yeniden verilmeli.</summary>
     public bool CredentialsRequired { get; init; }
@@ -275,6 +293,18 @@ public sealed record RemoveResult(bool Removed, IReadOnlyList<string> FailedPath
 public sealed record ItemProgressEventArgs(Guid Id, DownloadProgress Progress);
 
 /// <summary>Yöneticinin bağımlılıkları ve ayarları (testler hepsini geçersiz kılar).</summary>
+/// <summary><see cref="DownloadItem.RestartedFromScratch"/> nedeni (yalnız bellekte).</summary>
+public enum RestartReason
+{
+    None,
+
+    /// <summary>Sunucu devamdaki probe'da Range desteğini bildirmedi.</summary>
+    RangeLost,
+
+    /// <summary>Kullanıcı "Baştan indir" eylemini seçti.</summary>
+    UserRequested,
+}
+
 public sealed class DownloadManagerOptions
 {
     /// <summary>Kuyruk dosyası; null → <c>%LOCALAPPDATA%\BoltFetch\queue.json</c>.</summary>

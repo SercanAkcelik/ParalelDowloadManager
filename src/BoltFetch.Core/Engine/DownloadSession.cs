@@ -20,7 +20,8 @@ internal sealed class DownloadSession(
     string? ifRange,
     bool resumed,
     int connectionCeiling,
-    int initialConnections)
+    int initialConnections,
+    RequestGate? requestGate = null)
 {
     private int _rangeHonored;
 
@@ -46,6 +47,9 @@ internal sealed class DownloadSession(
     public ConcurrencyController Concurrency { get; } = new(rangeMode ? connectionCeiling : 1, options, rangeMode ? initialConnections : 1);
 
     public ConcurrencyGate Gate => Concurrency.Gate;
+
+    /// <summary>Retry-After kapısı: 429 sonrası yeni isteklerin ne zaman atılabileceğini belirler (bağlantı sınırından bağımsız).</summary>
+    public RequestGate RequestGate { get; } = requestGate ?? new RequestGate(options);
 
     public int RateLimitCount => Volatile.Read(ref _rateLimits);
 
@@ -131,7 +135,7 @@ internal sealed class DownloadSession(
     /// <summary>Uzun süre sinyal gelmediyse sınırı 1 artırır (monitor çağırır).</summary>
     public void TryRecoverLimit()
     {
-        if (Concurrency.TryRecover())
+        if (Concurrency.TryRecover(RequestGate.RecoveryInterval(Options.RateLimitRecoveryInterval)))
         {
             NotifyWorkChanged();
         }

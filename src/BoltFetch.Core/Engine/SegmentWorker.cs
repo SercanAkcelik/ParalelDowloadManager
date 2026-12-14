@@ -62,6 +62,9 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
     private bool _yieldingSlot;
     private bool _attemptSolo;
 
+    // Aralıklı Retry-After kipinde (RequestGate) bu denemenin bileti; yanıt akmaya başlayınca ya da deneme bitince bırakılır.
+    private RequestGate.Ticket? _ticket;
+
     // Kapasite sinyalinde (başka bağlantılar var) parça havuza geri verilir; bekleme parçasız ve yuvasız yapılır.
     // _yieldingSlot'tan ayrı tutulur (o, sınır düşüşünde yuva iadesi içindir).
     private bool _segmentReturned;
@@ -392,6 +395,11 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                 var backoff = TimeSpan.FromTicks(Math.Min(
                     maxDelay.Ticks, baseDelay.Ticks * (1L << Math.Clamp(signal.BackoffStreak - 1, 0, 20))));
                 var wait = rl?.RetryAfter is { } serverWait && serverWait > backoff ? serverWait : backoff; // Retry-After: 0 sıkı döngü yapmaz
+                if (rl is not null)
+                {
+                    session.RequestGate.OnRateLimited(wait, rl.RetryAfter); // yeni istekler (diğer worker'lar dahil) en az bu kadar bekler
+                }
+
                 var releaseSegment = session.RangeMode
                     && (rl is not null ? rl.Streaming + rl.AwaitingHeaders > 0 : observedCapacity > 0);
                 session.Trace?.Write(
@@ -430,6 +438,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                 session.Trace?.Write("retry_wait", activity.Id, segment.Id, _attemptId, ("reason", "reprobe"), ("delay_ms", 0), ("retry_after", false));
                 try
                 {
+                    // Re-probe'un her HTTP gönderimi (HEAD/GET) HttpProbe içinde kapıdan geçer.
                     await session.Refresher.RefreshAsync(generation, ct).ConfigureAwait(false);
                     continue;
                 }
@@ -516,7 +525,26 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
     private static bool IsTransient(Exception ex) =>
         ex is TransientFailureException or HttpRequestException or IOException or OperationCanceledException or TimeoutException;
 
+    private void ReleaseTicket() => Interlocked.Exchange(ref _ticket, null)?.Dispose();
+
+    /// <summary>
+    /// Yeni istek göndermeden önce Retry-After kapısı (aralıklı kipte) beklenir. Bekleme deneme BAŞLAMADAN yapılır: watchdog
+    /// (InAttempt), bağlantı sayacı ve tek-bağlantı hata serisi (<c>OnSignal</c>) kapı beklemesinden etkilenmez.
+    /// </summary>
     private async Task AttemptAsync(Segment segment, CancellationToken ct)
+    {
+        _ticket = await session.RequestGate.AcquireAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await AttemptCoreAsync(segment, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ReleaseTicket();
+        }
+    }
+
+    private async Task AttemptCoreAsync(Segment segment, CancellationToken ct)
     {
         var manager = session.Manager;
         if (!session.RangeMode)
@@ -700,8 +728,11 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
 
         if (rateLimited)
         {
+            var retryAfter = ParseRetryAfter(response);
+            // Kapı HEMEN kapanır (bilet bırakılmadan önce): sıradaki istek kapanma süresini görsün.
+            session.RequestGate.OnRateLimited(retryAfter ?? TimeSpan.Zero, retryAfter); // asgari pozitif kapanmayı kapı uygular
             throw new RateLimitedException(
-                $"Sunucu 429 {response.ReasonPhrase} döndü.", ParseRetryAfter(response), observation.Streaming, observation.AwaitingHeaders);
+                $"Sunucu 429 {response.ReasonPhrase} döndü.", retryAfter, observation.Streaming, observation.AwaitingHeaders);
         }
 
         var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
@@ -714,6 +745,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             var currentEnd = end;
             var unknownLength = !session.RangeMode && session.TotalBytes is null;
             var pendingFirstByte = tr is not null;
+            var streamStarted = false;
 
             async ValueTask FlushAsync()
             {
@@ -766,6 +798,14 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                     activity.Touch(_time);
                     activity.MarkBytes();
                     session.NoteBytes();
+                    if (!streamStarted)
+                    {
+                        // İlk pozitif gövde okuması: kapıdaki sıradaki istek (aralık dolunca) geçebilir; boş yanıt/hata/iptal finally ile bırakır.
+                        streamStarted = true;
+                        ReleaseTicket();
+                        session.RequestGate.NoteStreamStarted();
+                    }
+
                     session.Speed.Record(activity.Id, read);
                     if (pendingFirstByte)
                     {
@@ -820,24 +860,19 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             }
             finally
             {
+                if (streamStarted)
+                {
+                    session.RequestGate.NoteStreamEnded();
+                }
+
                 ArrayPool<byte>.Shared.Return(buffer);
             }
         }
     }
 
     /// <summary>Retry-After (saniye veya HTTP-date) → bekleme; <see cref="DownloadEngineOptions.MaxRetryAfter"/> ile sınırlı. Yoksa/geçersizse null.</summary>
-    private TimeSpan? ParseRetryAfter(HttpResponseMessage response)
-    {
-        var header = response.Headers.RetryAfter;
-        TimeSpan? wait = header?.Delta ?? (header?.Date is { } date ? date - _time.GetUtcNow() : null);
-        if (wait is null)
-        {
-            return null;
-        }
-
-        var max = session.Options.MaxRetryAfter;
-        return wait.Value < TimeSpan.Zero ? TimeSpan.Zero : wait.Value > max ? max : wait.Value;
-    }
+    private TimeSpan? ParseRetryAfter(HttpResponseMessage response) =>
+        RetryAfterHeader.Parse(response, _time, session.Options.MaxRetryAfter);
 
     private void ValidateResponse(HttpResponseMessage response, long start, long end, int generation)
     {

@@ -120,7 +120,7 @@ public sealed class SegmentReturnTests : IDisposable
         {
             var options = new DownloadEngineOptions
             {
-                Trace = new GateAfterRejectsTrace(trace, 3, headersGate), MinSplitBytes = size / 8, TailMinSplitBytes = 0,
+                Trace = new GateAfterRejectsTrace(trace, 3, headersGate), MinSplitBytes = size / 8, TailMinSplitBytes = 0, RetryAfterGate = false,
                 RateLimitBaseDelay = TimeSpan.FromMilliseconds(10), RateLimitMaxDelay = TimeSpan.FromMilliseconds(500),
                 RateLimitReduceCooldown = TimeSpan.FromSeconds(15),
             };
@@ -182,7 +182,7 @@ public sealed class SegmentReturnTests : IDisposable
         {
             var options = new DownloadEngineOptions
             {
-                Trace = trace, MinSplitBytes = size / 8, TailMinSplitBytes = 0, MaxRetries = 40,
+                Trace = trace, MinSplitBytes = size / 8, TailMinSplitBytes = 0, MaxRetries = 40, RetryAfterGate = false,
                 RetryBaseDelay = TimeSpan.FromMilliseconds(10), RetryMaxDelay = TimeSpan.FromMilliseconds(50),
                 RateLimitBaseDelay = TimeSpan.FromMilliseconds(10), RateLimitMaxDelay = TimeSpan.FromMilliseconds(500),
             };
@@ -217,7 +217,7 @@ public sealed class SegmentReturnTests : IDisposable
         var path = Path.Combine(_dir, "early.bin");
         var options = new DownloadEngineOptions
         {
-            MinSplitBytes = size / 4, TailMinSplitBytes = 0, RateLimitBaseDelay = TimeSpan.FromMilliseconds(10),
+            MinSplitBytes = size / 4, TailMinSplitBytes = 0, RateLimitBaseDelay = TimeSpan.FromMilliseconds(10), RetryAfterGate = false,
         };
         var watch = System.Diagnostics.Stopwatch.StartNew();
         await new DownloadEngine(options).DownloadAsync(Req(server, "early.bin", 4)).WaitAsync(TimeSpan.FromSeconds(30));

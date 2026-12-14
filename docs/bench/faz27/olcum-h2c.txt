@@ -1,0 +1,62 @@
+﻿  Geri yüklenecek projeler belirleniyor...
+  Geri yükleme için tüm projeler güncel.
+h2: scheme=http size=209715200 limitPerResponse=4194304 elapsed=7,484s bodyTcp=1 allTcp=1 peakServed=8
+  server HTTP/2 0HNQPEVTIJ8AU HEAD -
+  server HTTP/2 0HNQPEVTIJ8AU GET bytes=52428800-78643199
+  server HTTP/2 0HNQPEVTIJ8AU GET bytes=0-26214399
+  server HTTP/2 0HNQPEVTIJ8AU GET bytes=157286400-183500799
+  server HTTP/2 0HNQPEVTIJ8AU GET bytes=131072000-157286399
+  server HTTP/2 0HNQPEVTIJ8AU GET bytes=26214400-52428799
+  server HTTP/2 0HNQPEVTIJ8AU GET bytes=104857600-131071999
+  server HTTP/2 0HNQPEVTIJ8AU GET bytes=78643200-104857599
+  server HTTP/2 0HNQPEVTIJ8AU GET bytes=183500800-209715199
+  initial=8 ceiling=32 segments=8
+  segment 0 worker=1 start=0 connectMs=12,3 firstByteMs=28,5 persisted=26214400
+  segment 1 worker=3 start=26214400 connectMs=12,3 firstByteMs=28,6 persisted=26214400
+  segment 2 worker=2 start=52428800 connectMs=12,3 firstByteMs=28,6 persisted=26214400
+  segment 3 worker=4 start=78643200 connectMs=12,3 firstByteMs=28,6 persisted=26214400
+  segment 4 worker=7 start=104857600 connectMs=12,3 firstByteMs=28,5 persisted=26214400
+  segment 5 worker=6 start=131072000 connectMs=12,3 firstByteMs=28,5 persisted=26214400
+  segment 6 worker=0 start=157286400 connectMs=12,3 firstByteMs=28,5 persisted=26214400
+  segment 7 worker=5 start=183500800 connectMs=12,3 firstByteMs=28,6 persisted=26214400
+h1: scheme=http size=209715200 limitPerResponse=4194304 elapsed=7,155s bodyTcp=8 allTcp=8 peakServed=8
+  server HTTP/1.1 0HNQPEVTIJ8AV HEAD -
+  server HTTP/1.1 0HNQPEVTIJ8AV GET bytes=0-26214399
+  server HTTP/1.1 0HNQPEVTIJ8B1 GET bytes=78643200-104857599
+  server HTTP/1.1 0HNQPEVTIJ8B0 GET bytes=52428800-78643199
+  server HTTP/1.1 0HNQPEVTIJ8B2 GET bytes=131072000-157286399
+  server HTTP/1.1 0HNQPEVTIJ8B3 GET bytes=26214400-52428799
+  server HTTP/1.1 0HNQPEVTIJ8B4 GET bytes=104857600-131071999
+  server HTTP/1.1 0HNQPEVTIJ8B6 GET bytes=183500800-209715199
+  server HTTP/1.1 0HNQPEVTIJ8B5 GET bytes=157286400-183500799
+  initial=8 ceiling=32 segments=8
+  segment 0 worker=1 start=0 connectMs=0,1 firstByteMs=3,9 persisted=26214400
+  segment 1 worker=0 start=26214400 connectMs=0,1 firstByteMs=4,1 persisted=26214400
+  segment 2 worker=2 start=52428800 connectMs=0,4 firstByteMs=3,7 persisted=26214400
+  segment 3 worker=7 start=78643200 connectMs=0,5 firstByteMs=3,7 persisted=26214400
+  segment 4 worker=3 start=104857600 connectMs=1,0 firstByteMs=4,3 persisted=26214400
+  segment 5 worker=6 start=131072000 connectMs=1,1 firstByteMs=3,9 persisted=26214400
+  segment 6 worker=4 start=157286400 connectMs=1,4 firstByteMs=4,2 persisted=26214400
+  segment 7 worker=5 start=183500800 connectMs=1,5 firstByteMs=4,0 persisted=26214400
+h2-hold-1: scheme=http size=209715200 limitPerResponse=7340032 elapsed=1,909s bodyTcp=1 allTcp=1 peakServed=1
+  server HTTP/2 0HNQPEVTIJ8B7 HEAD -
+  server HTTP/2 0HNQPEVTIJ8B7 GET bytes=0-26214399
+  server HTTP/2 0HNQPEVTIJ8B7 GET bytes=52428800-78643199
+  server HTTP/2 0HNQPEVTIJ8B7 GET bytes=78643200-104857599
+  server HTTP/2 0HNQPEVTIJ8B7 GET bytes=26214400-52428799
+  server HTTP/2 0HNQPEVTIJ8B7 GET bytes=104857600-131071999
+  server HTTP/2 0HNQPEVTIJ8B7 GET bytes=183500800-209715199
+  server HTTP/2 0HNQPEVTIJ8B7 GET bytes=131072000-157286399
+  server HTTP/2 0HNQPEVTIJ8B7 GET bytes=157286400-183500799
+  initial=8 ceiling=32 segments=8
+  segment 0 worker=0 start=0 connectMs=0,0 firstByteMs=- persisted=0
+  segment 1 worker=2 start=26214400 connectMs=0,1 firstByteMs=- persisted=0
+  segment 2 worker=7 start=52428800 connectMs=0,1 firstByteMs=1,0 persisted=9699328
+  segment 3 worker=1 start=78643200 connectMs=0,1 firstByteMs=- persisted=0
+  segment 4 worker=6 start=104857600 connectMs=0,1 firstByteMs=- persisted=0
+  segment 5 worker=3 start=131072000 connectMs=0,1 firstByteMs=- persisted=0
+  segment 6 worker=4 start=157286400 connectMs=0,2 firstByteMs=- persisted=0
+  segment 7 worker=5 start=183500800 connectMs=0,2 firstByteMs=- persisted=0
+pause/resume: Start=True Failure=ProbeTimeout Seconds=30,296 BlockedConnects=1 ServerRequests=0 CanResume=True Validator=StrongETag PartAndMetaIdentical=True ResumeFailed=False
+retry: sessionStarts=2 resumed=True serverRanges=bytes=62128128-78643199,bytes=0-26214399,bytes=26214400-52428799,bytes=78643200-104857599,bytes=157286400-183500799,bytes=183500800-209715199,bytes=104857600-131071999,bytes=131072000-157286399
+range-lost: resumed=False rangeMode=False CanResume=False RestartedFromScratch=False MetaExists=False

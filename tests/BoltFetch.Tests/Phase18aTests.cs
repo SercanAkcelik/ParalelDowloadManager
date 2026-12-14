@@ -69,6 +69,7 @@ public sealed class Phase18aTests : IDisposable
                 ProgressInterval = TimeSpan.FromMilliseconds(40),
                 SnapshotInterval = TimeSpan.FromMilliseconds(100),
                 ProbeTimeout = probeTimeout ?? TimeSpan.FromSeconds(30),
+                ProbeRetryDelays = [TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(20)], // ilk probe yeniden denemesi testte hızlı
                 ConfigureHandler = handler => handler.ConnectCallback = async (ctx, ct) =>
                 {
                     if (_gate is { } gate && ctx.DnsEndPoint.Port == Volatile.Read(ref _gatePort))

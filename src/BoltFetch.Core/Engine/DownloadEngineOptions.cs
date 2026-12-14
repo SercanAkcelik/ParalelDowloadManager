@@ -39,6 +39,21 @@ public sealed class DownloadEngineOptions
     /// <summary>403/410 sonrası re-probe için en uzun bekleme (G2); aşılırsa geçici hata sayılır.</summary>
     public TimeSpan ProbeTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// İlk probe (indirme başlangıcı/devam) için en çok deneme sayısı. Bağlanamama, zaman aşımı, 429 ve 503 hepsi aynı bütçeyi paylaşır.
+    /// Ön izleme probe'u (<see cref="DownloadEngine.ProbeAsync"/>) tek denemedir.
+    /// </summary>
+    public int ProbeMaxAttempts { get; init; } = 3;
+
+    /// <summary>
+    /// İlk probe'un deneme başına süresi: n. deneme <c>min(<see cref="ProbeTimeout"/>, ProbeAttemptTimeout × n)</c> alır
+    /// (10 sn → 20 sn → 30 sn). Bağlanamayan sunucuda ilk vazgeçiş hızlı olur, yavaş ama canlı sunucu sonraki denemelerde yine yetişir.
+    /// </summary>
+    public TimeSpan ProbeAttemptTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>İlk probe denemeleri arasındaki bekleme (1→2. ve 2→3. deneme arası; kısa liste son değerle sürer). Sunucu Retry-After'ı daha uzunsa o geçerlidir.</summary>
+    public IReadOnlyList<TimeSpan> ProbeRetryDelays { get; init; } = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)];
+
     /// <summary>İlerlemesiz ardışık geçici hata sınırı (segment başına).</summary>
     public int MaxRetries { get; init; } = 5;
 
@@ -59,6 +74,13 @@ public sealed class DownloadEngineOptions
 
     /// <summary>İki bağlantı sınırı düşürmesi arasındaki en kısa süre (eşzamanlı 429 patlaması tek düşürme sayılır).</summary>
     public TimeSpan RateLimitReduceCooldown { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// true (varsayılan): 429 sonrası aynı indirmedeki YENİ istekler (diğer worker'ların istekleri, re-probe) Retry-After süresince bekler ve sonra
+    /// tek tek, aralıklı açılır (<c>RequestGate</c>). false: eski davranış, yalnız 429 alan worker bekler (eşzamanlılık sınırlı sunucu
+    /// modelleyen testler ve olası bir acil kapatma için).
+    /// </summary>
+    public bool RetryAfterGate { get; init; } = true;
 
     /// <summary>Bu süre 429 gelmezse bağlantı sınırı 1 artırılır.</summary>
     public TimeSpan RateLimitRecoveryInterval { get; init; } = TimeSpan.FromSeconds(30);

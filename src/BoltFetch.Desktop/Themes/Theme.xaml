@@ -210,6 +210,13 @@
     </Style>
 
     <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
+        <Setter Property="SelectionBrush" Value="{DynamicResource TextControlSelectionHighlightColor}" />
+        <Setter Property="SelectionTextBrush" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="SelectionOpacity" Value="1" />
+    </Style>
+
+    <Style TargetType="PasswordBox" BasedOn="{StaticResource DefaultPasswordBoxStyle}">
+        <Setter Property="SelectionBrush" Value="{DynamicResource TextControlSelectionHighlightColor}" />
         <Setter Property="SelectionTextBrush" Value="{DynamicResource TextPrimaryBrush}" />
         <Setter Property="SelectionOpacity" Value="1" />
     </Style>

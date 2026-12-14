@@ -363,6 +363,8 @@ public sealed partial class DownloadManager
                 {
                     Url = newUrl,
                     FinalUrl = null,
+                    ForceRestart = false, // "Baştan indir" niyeti eski adrese aitti
+                    RestartReason = RestartReason.None,
                     ErrorCode = null,
                     ErrorMessage = null,
                     HttpStatus = null,
