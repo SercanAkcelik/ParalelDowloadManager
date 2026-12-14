@@ -19,9 +19,9 @@ rc5, `%USERPROFILE%\PDM` klasörüne kuruldu (önceki ayarların ve listen duruy
    PDM penceresi gelince **İptal**'e bas. Beklenen: listeye yeni satır eklenmez, Opera da indirmez.
 
 ## E. Büyük dosya: çoklu bağlantı, duraklat / devam
-7. Opera'da aç: https://nbg1-speed.hetzner.com/1GB.bin → **İndir**.
-   Opera "ERR_EMPTY_RESPONSE / hiç veri göndermedi" derse (Opera'nın VPN'i ya da ağı bu sunucuya ulaşamıyor; PDM'in sorunu değil):
-   PDM'de **Ekle** → adresi yapıştır → **İndir**. Aynı adres olmazsa `https://fsn1-speed.hetzner.com/1GB.bin` dene.
+7. PDM'de **Ekle** → `https://nbg1-speed.hetzner.com/1GB.bin` yapıştır → **İndir**.
+   (Opera'da açma: Hetzner bu sunucuda tarayıcı kimliğiyle gelen istekleri ve HEAD'i yanıtsız kapatıyor,
+   Opera "ERR_EMPTY_RESPONSE / hiç veri göndermedi" der. PDM kendi kimliğiyle gittiği için iner.)
    Beklenen: birkaç saniye içinde satırda "8 bağlantı"ya yakın sayı ve parça çubuğunda birden çok parça ilerler.
 8. ~%20'de **Duraklat**, 5 sn bekle, **Devam**.
    Beklenen: en çok birkaç saniye "Başlatılıyor", sonra kaldığı yüzdeden sürer (sıfırlanmaz).
