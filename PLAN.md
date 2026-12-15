@@ -507,3 +507,12 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - Testler 1264/1264, uzantı 17/17. 4 eski zamanlama testi `RetryAfterGate=false` ile (kapının beklenen yavaşlaması).
 - Sonraki faza: re-probe bütçesi + süresi dolan URL + 429; yönlendirme zincirinde tek bilet; kapı beklemesinin son probe denemesini yemesi; bağlantı kurma için deneme başına ayrı süre; Range gövdeleri için HTTP/1.1 çoklu TCP seçeneği (h2'de tüm segmentler tek TCP).
 - rc5 testi (2026-12-14): B, C, F ve E 7-9 geçti (Hetzner IP başına 2 eşzamanlı bağlantı veriyor, fazlasına 429; PDM 2'de kaldı, 1 GB tam indi). İYİLEŞTİRME: proof.ovh.net 1Gb.dat %5'te sunucu IP'yi düşürünce (TCP zaman aşımı) satır ~4 dk (17:25:48→17:29:54) "İndiriliyor"da mesajsız bekledi, sonra doğru şekilde AllStalled + korunan .part + Devam ile düştü. Sonsuz döngü değil; ama bekleme süresince satırda "Sunucuya ulaşılamıyor, yeniden deneniyor (n/5)" gibi durum yazısı yok ve süre uzun. Devam %5'ten doğru sürdü; ardından Duraklat→Devam sonrası OVH IP'yi ~1 dk içinde yine düşürdü (18:37:52'den sonra bayt yok, curl de zaman aşımı): devam patlaması (probe + segment istekleri) OVH'nin engelini tetikliyor olabilir, host başına istek sıklığı ölçülmeli.
+
+## Faz 28 — rc5 testi iyileştirmeleri ✅ (2026-12-15)
+- 28.1 ölçüm (Codex, docs/briefs/faz28-olcum.md): Devam, öğrenilen 429 sınırını unutup 8 GET patlatıyordu (8×429).
+- 28.2 HostMemory: host başına uygulama ömrü boyunca öğrenilmiş sınır + Retry-After (10 dk TTL, sürümlü); devam/yeni indirme öğrenilen sınırla ve kapı süresi dolunca başlar; sınır artınca worker da açılır.
+- 28.3 ConnectTimeout 30→10 sn (DownloadEngineOptions); bağlantı kurulamayınca AllStalled ("Sunucu yanıt vermeyi kesti… korundu").
+- 28.4 Downloading sırasında durum notu: "Sunucuya ulaşılamıyor, yeniden deneniyor (n/5)" / "Sunucu meşgul, N sn…"; hız kovası beklemesi duruk sayılmaz.
+- 28.5 Tek onay penceresi: yeni yakalama açık onayı iptal eder (PendingRequestPump + SupersedingQueue).
+- 28.6 Geçmiş: yeniden açılışta önceki Completed'lar Archived; İndirmeler/Geçmiş geçişi, arama, aç/klasör/kaldır/sil.
+- Codex 4 tur inceleme (REVİZE 1-3 REVIEW-ARSIV'de). Testler 1305/1305. WPF görünümü (Geçmiş, tek onay) elle doğrulanmadı → rc6 testinde.

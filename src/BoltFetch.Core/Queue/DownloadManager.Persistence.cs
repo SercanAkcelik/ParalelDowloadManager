@@ -169,6 +169,7 @@ public sealed partial class DownloadManager
                 MaxBytesPerSecond = i.MaxBytesPerSecond,
                 ExpectedHash = i.ExpectedHash,
                 CanResume = i.CanResume,
+                Archived = i.Archived,
                 ValidatorKind = i.ValidatorKind,
                 PersistedBytes = i.PersistedBytes,
                 RestartedFromScratch = i.RestartedFromScratch,
@@ -278,6 +279,8 @@ public sealed partial class DownloadManager
                 MaxBytesPerSecond = p.MaxBytesPerSecond,
                 ExpectedHash = p.ExpectedHash,
                 CanResume = p.CanResume,
+                // Açılışta bir kez: önceki oturumdan kalan tamamlananlar geçmişe geçer (eski dosyalarda alan yok → burada işaretlenir).
+                Archived = p.State == DownloadState.Completed, // yalnız Completed: Archived:true taşıyan Paused/Failed ana listeye döner
                 ValidatorKind = p.ValidatorKind is { } vk && Enum.IsDefined(vk) ? vk : null,
                 PersistedBytes = p.PersistedBytes,
                 RestartedFromScratch = p.RestartedFromScratch,

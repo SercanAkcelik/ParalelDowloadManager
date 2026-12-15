@@ -45,6 +45,15 @@ public sealed class DownloadItemViewModel : ObservableObject
         ? $"{_item.Url}\n{error}"
         : _item.Url.ToString();
 
+    /// <summary>Geçmiş görünümü: bitiş tarihi (yerel saat); bilinmiyorsa "—".</summary>
+    public string FinishedText => _item.FinishedAt is { } at ? at.ToLocalTime().ToString("g", System.Globalization.CultureInfo.CurrentCulture) : "—";
+
+    /// <summary>Geçmiş sıralaması: bitiş zamanı (yoksa eklenme zamanı).</summary>
+    public DateTimeOffset FinishedSortKey => _item.FinishedAt ?? _item.AddedAt;
+
+    /// <summary>Geçmiş görünümü: dosyanın klasörü (nihai yol yoksa hedef klasör).</summary>
+    public string FolderText => _item.FinalPath is { Length: > 0 } path && System.IO.Path.GetDirectoryName(path) is { Length: > 0 } dir ? dir : _item.TargetFolder;
+
     public string StatusText => Formatting.State(_item);
 
     public string StatusTooltip => _item.ErrorMessage

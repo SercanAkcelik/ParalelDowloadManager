@@ -276,6 +276,12 @@ public sealed record DownloadItem
     /// <summary>Tamamlanan indirmenin üzerine yazma denemesi başarısız olduysa kullanıcıya açıklama (dosya numaralı adla kaldı); aksi halde null.</summary>
     public string? ReplaceNote { get; init; }
 
+    /// <summary>
+    /// Faz 28.6: önceki oturumdan kalan tamamlanmış indirme; arayüzde ana liste yerine "Geçmiş"te gösterilir. Açılışta bir kez
+    /// işaretlenir (yalnız <see cref="DownloadState.Completed"/>); yinelenen denetimi (Faz 25) bu kayıtları yine görür.
+    /// </summary>
+    public bool Archived { get; init; }
+
     public bool IsActive => State is DownloadState.Starting or DownloadState.Downloading or DownloadState.Pausing;
 }
 

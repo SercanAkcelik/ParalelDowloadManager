@@ -29,6 +29,12 @@ public sealed class DownloadControl
     /// </summary>
     public event Action<ProbeStatusInfo>? ProbeStatus;
 
+    /// <summary>
+    /// İndirme sürerken (probe sonrası) bekleme durumu: tüm bağlantılar veri alamıyor ve yeniden deneniyor ya da 429 kapısı bekliyor.
+    /// Metin yalnız DEĞİŞİNCE gelir; null = not temizlendi (bayt akmaya başladı). İşleyici hızlı olmalı, fırlatırsa yok sayılır.
+    /// </summary>
+    public event Action<string?>? WaitStatus;
+
     /// <summary>İstenen en çok eşzamanlı bağlantı (<see cref="SetConnections"/>); hiç verilmediyse null.</summary>
     public int? RequestedConnections
     {
@@ -100,6 +106,18 @@ public sealed class DownloadControl
         try
         {
             ProbeStatus?.Invoke(info);
+        }
+        catch (Exception)
+        {
+            // Durum bildirimi indirmeyi düşürmemeli.
+        }
+    }
+
+    internal void RaiseWaitStatus(string? text)
+    {
+        try
+        {
+            WaitStatus?.Invoke(text);
         }
         catch (Exception)
         {

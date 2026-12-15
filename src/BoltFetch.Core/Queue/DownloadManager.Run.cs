@@ -176,6 +176,25 @@ public sealed partial class DownloadManager
         Complete(p);
     }
 
+    /// <summary>İndirme sürerken bekleme notu (hepsi durdu / 429 kapısı); null = temizle. Yalnız bellekte; kuyruk dosyası yazılmaz.</summary>
+    private void OnWaitStatus(Entry e, Run run, string? text)
+    {
+        var p = new Pending();
+        lock (_lock)
+        {
+            if (!ReferenceEquals(e.Run, run) || e.Item.State != DownloadState.Downloading
+                || string.Equals(e.Item.StatusNote, text, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            SetItem(e, e.Item with { StatusNote = text }, p);
+            p.Write = false;
+        }
+
+        Complete(p);
+    }
+
     private void ApplyTargetSelected(Entry e, Run run, Func<DownloadItem, DownloadItem> update)
     {
         lock (_lock)

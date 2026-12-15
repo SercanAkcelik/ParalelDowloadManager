@@ -21,9 +21,15 @@ internal sealed class DownloadSession(
     bool resumed,
     int connectionCeiling,
     int initialConnections,
-    RequestGate? requestGate = null)
+    RequestGate? requestGate = null,
+    Action<string?>? waitStatus = null,
+    HostMemory? hosts = null)
 {
     private int _rangeHonored;
+    private readonly Lock _waitLock = new();
+    private string? _waitText;
+    private int _waitShown;
+    private int _unreachableAttempt;
 
     private readonly Lock _ttfbGate = new();
     private double _ttfbSeconds;
@@ -50,6 +56,34 @@ internal sealed class DownloadSession(
 
     /// <summary>Retry-After kapısı: 429 sonrası yeni isteklerin ne zaman atılabileceğini belirler (bağlantı sınırından bağımsız).</summary>
     public RequestGate RequestGate { get; } = requestGate ?? new RequestGate(options);
+
+    /// <summary>Worker başlatıcı (<c>DownloadEngine.RunAsync</c> atar): etkin sınır artınca eksik worker'lar açılır.</summary>
+    public Action<int>? EnsureWorkers { get; set; }
+
+    private readonly Lock _versionLock = new();
+    private readonly Dictionary<string, long> _hostVersions = [];
+
+    private static string HostKey(Uri uri) => $"{uri.Scheme}://{uri.IdnHost}:{uri.Port}";
+
+    /// <summary>Bu oturumun host kaydı için en son gördüğü sürüm (kendi 429 yazımı ya da başlangıçta okuduğu).</summary>
+    public void NoteHostVersion(Uri uri, long version)
+    {
+        lock (_versionLock)
+        {
+            _hostVersions[HostKey(uri)] = version;
+        }
+    }
+
+    private bool TryGetHostVersion(Uri uri, out long version)
+    {
+        lock (_versionLock)
+        {
+            return _hostVersions.TryGetValue(HostKey(uri), out version);
+        }
+    }
+
+    /// <summary>Probe sonrası nihai (yönlendirme sonrası) adres; host belleği geri kazanım güncellemesi için.</summary>
+    public Uri? FinalUri { get; set; }
 
     public int RateLimitCount => Volatile.Read(ref _rateLimits);
 
@@ -95,9 +129,16 @@ internal sealed class DownloadSession(
 
     public void EndStreamingResponse()
     {
+        int remaining;
         lock (_responseGate)
         {
-            Volatile.Write(ref _streamingResponses, _streamingResponses - 1);
+            remaining = _streamingResponses - 1;
+            Volatile.Write(ref _streamingResponses, remaining);
+        }
+
+        if (remaining == 0 && waitStatus is not null)
+        {
+            ReportServerBusyIfClosed(); // 429 anında açık gövde yüzünden atlanan "sunucu meşgul" notu: akış bitti, kapı hâlâ kapalıysa
         }
     }
 
@@ -137,12 +178,126 @@ internal sealed class DownloadSession(
     {
         if (Concurrency.TryRecover(RequestGate.RecoveryInterval(Options.RateLimitRecoveryInterval)))
         {
+            if (hosts is not null)
+            {
+                foreach (var uri in new[] { Request.Uri, FinalUri })
+                {
+                    if (uri is not null && TryGetHostVersion(uri, out var version))
+                    {
+                        hosts.RecordLimit(uri, Gate.Limit, version);
+                    }
+                }
+            }
+
+            EnsureWorkers?.Invoke(Gate.Limit); // sınır arttı: (öğrenilmiş sınırla az worker başlamış olabilir) worker sayısı da artar
             NotifyWorkChanged();
         }
     }
 
     /// <summary>Herhangi bir worker'dan bayt geldi (her okumada).</summary>
-    public void NoteBytes() => Volatile.Write(ref _lastByteTimestamp, Options.TimeProvider.GetTimestamp());
+    public void NoteBytes()
+    {
+        Interlocked.Exchange(ref _lastByteTimestamp, Options.TimeProvider.GetTimestamp()); // tam bariyer: aşağıdaki _waitShown okumasından önce görünür
+        if (Volatile.Read(ref _waitShown) != 0)
+        {
+            ClearWaitStatus();
+        }
+    }
+
+    /// <summary>
+    /// "Hepsi durdu" bekleme notu: hiçbir bağlantı gövde almıyorsa ve StallTimeout süresince bayt gelmediyse bildirilir.
+    /// Başka bir bağlantı akıyorsa not verilmez. Kontrol ve yayınlama tek kilit altında; yayınladıktan sonra yeniden kontrol edilir,
+    /// böylece araya giren bir bayt eski notu geri getirmez (bayt tarafı <see cref="NoteBytes"/> bayrağı görüp temizler). Birden çok
+    /// worker'da sayaç geriye gitmesin diye en büyük deneme sayısı kullanılır.
+    /// </summary>
+    public void ReportUnreachable(int attempt, int maxAttempts)
+    {
+        if (waitStatus is null)
+        {
+            return;
+        }
+
+        lock (_waitLock)
+        {
+            if (!UnreachableNow())
+            {
+                return;
+            }
+
+            _unreachableAttempt = Math.Max(_unreachableAttempt, attempt);
+            SetWaitLocked($"Sunucuya ulaşılamıyor, yeniden deneniyor ({_unreachableAttempt}/{maxAttempts})");
+            if (!UnreachableNow())
+            {
+                ClearLocked(); // not yayınlanırken bayt geldi
+            }
+        }
+    }
+
+    /// <summary>Bayt zamanına göre: başlık almış ama bayt akmayan yanıtlar "akıyor" sayılmaz.</summary>
+    private bool UnreachableNow() => NoRecentProgress();
+
+    /// <summary>429 kapısı bekliyor ve hiçbir bağlantı gövde almıyor: "sunucu meşgul" notu.</summary>
+    /// <param name="wait">Yalnız bilgi: yayınlanan süre, kapının o anki kalanıdır (kilit altında okunur; bayat/dolmuş değer yazdırılmaz).</param>
+    public void ReportServerBusy(TimeSpan wait)
+    {
+        if (waitStatus is null)
+        {
+            return;
+        }
+
+        ReportServerBusyIfClosed(); // akış varsa yayınlanmaz; akış bitince (EndStreamingResponse) kapı hâlâ kapalıysa yeniden değerlendirilir
+    }
+
+    /// <summary>
+    /// Kapı hâlâ kapalıysa kalan süreyi KİLİT ALTINDA okuyup yayınlar (kilit dışında okunan değer bayatlar/süresi dolmuş notu yazdırırdı);
+    /// süresi dolmuşsa yayınlanmaz.
+    /// </summary>
+    public void ReportServerBusyIfClosed()
+    {
+        lock (_waitLock)
+        {
+            if (StreamingResponses > 0 || RequestGate.ClosedRemaining is not { Ticks: > 0 } closed)
+            {
+                return;
+            }
+
+            SetWaitLocked($"Sunucu meşgul, {Math.Max(1, (int)Math.Ceiling(closed.TotalSeconds))} sn sonra yeniden denenecek");
+        }
+    }
+
+    public void ClearWaitStatus()
+    {
+        if (waitStatus is null)
+        {
+            return;
+        }
+
+        lock (_waitLock)
+        {
+            ClearLocked();
+        }
+    }
+
+    private void ClearLocked()
+    {
+        _unreachableAttempt = 0;
+        if (_waitText is not null)
+        {
+            SetWaitLocked(null);
+        }
+    }
+
+    private void SetWaitLocked(string? text)
+    {
+        if (string.Equals(_waitText, text, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _waitText = text;
+        Interlocked.Exchange(ref _waitShown, text is null ? 0 : 1);
+        waitStatus!(text);
+    }
 
     /// <summary>
     /// Bir denemenin başlangıcından (<paramref name="attemptStart"/>) beri, hâlâ yakın zamanda (StallTimeout içinde) başka bir
@@ -157,6 +312,11 @@ internal sealed class DownloadSession(
     /// <summary>Hiçbir worker'dan StallTimeout süresince bayt gelmedi mi (hiç gelmediyse de true): "hepsi durdu" ölçütü.</summary>
     public bool NoRecentProgress()
     {
+        if (Volatile.Read(ref _bucketWaiters) > 0)
+        {
+            return false; // hız kovasında bekleyen worker var: veri alınmış, kısıtlama bekliyor
+        }
+
         var last = Volatile.Read(ref _lastByteTimestamp);
         return last == 0 || Options.TimeProvider.GetElapsedTime(last) >= Options.StallTimeout;
     }
@@ -222,12 +382,25 @@ internal sealed class DownloadSession(
     /// <summary>Önce indirme kovası, sonra küresel kova (ikisi de sınırsızsa beklemez).</summary>
     public async ValueTask ConsumeAsync(int bytes, CancellationToken ct)
     {
-        await Bucket.ConsumeAsync(bytes, ct).ConfigureAwait(false);
-        if (Options.SharedBucket is { } shared)
+        // Hız kovası beklemesi durma sayılmaz (watchdog'daki activity.Throttled ile aynı ölçüt): bekleyen worker varken "hepsi durdu" denmez.
+        Interlocked.Increment(ref _bucketWaiters);
+        try
         {
-            await shared.ConsumeAsync(bytes, ct).ConfigureAwait(false);
+            await Bucket.ConsumeAsync(bytes, ct).ConfigureAwait(false);
+            if (Options.SharedBucket is { } shared)
+            {
+                await shared.ConsumeAsync(bytes, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            // Önce zaman damgası, sonra sayaç: bekleme > StallTimeout sürse bile çıkış anında "bayt yok" görünmesin.
+            Interlocked.Exchange(ref _lastByteTimestamp, Options.TimeProvider.GetTimestamp());
+            Interlocked.Decrement(ref _bucketWaiters);
         }
     }
+
+    private int _bucketWaiters;
 
     public SpeedTracker Speed { get; } = speed;
 

@@ -159,6 +159,11 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <!-- Faz 28.6: İndirmeler / Geçmiş -->
+                    <RadioButton Style="{StaticResource SubtleToggleButton}" GroupName="MainView" Content="İndirmeler"
+                                 IsChecked="{Binding ShowDownloads, Mode=TwoWay}" AutomationProperties.Name="İndirmeler" />
+                    <RadioButton Style="{StaticResource SubtleToggleButton}" GroupName="MainView" Content="Geçmiş" Margin="0,0,12,0"
+                                 IsChecked="{Binding ShowHistory, Mode=TwoWay}" AutomationProperties.Name="Geçmiş" />
                     <ToggleButton Style="{StaticResource SubtleToggleButton}" Margin="0,0,4,0"
                                   IsChecked="{Binding IsExpanded, ElementName=DetailsExpander, Mode=TwoWay}"
                                   AutomationProperties.Name="Ayrıntılar">
@@ -399,7 +404,17 @@
 
         <!-- 3. Liste -->
         <Grid x:Name="ListHost" MinHeight="120">
-            <DataGrid x:Name="Grid" Style="{StaticResource DownloadGrid}" ItemsSource="{Binding Items}" Margin="8,4"
+            <Grid x:Name="DownloadsHost">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ShowHistory}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+            <DataGrid x:Name="Grid" Style="{StaticResource DownloadGrid}" ItemsSource="{Binding DownloadsView}" Margin="8,4"
                       HorizontalScrollBarVisibility="Disabled" SelectionMode="Extended"
                       CanUserResizeRows="False" CanUserResizeColumns="False" CanUserSortColumns="False" CanUserReorderColumns="False"
                       RowHeight="56"
@@ -481,7 +496,7 @@
                     <Style TargetType="StackPanel">
                         <Setter Property="Visibility" Value="Collapsed" />
                         <Style.Triggers>
-                            <DataTrigger Binding="{Binding Items.Count}" Value="0">
+                            <DataTrigger Binding="{Binding DownloadsView.Count}" Value="0">
                                 <Setter Property="Visibility" Value="Visible" />
                             </DataTrigger>
                         </Style.Triggers>
@@ -491,6 +506,91 @@
                 <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,0" HorizontalAlignment="Center"
                            Text="Başlamak için Ekle'ye tıklayın ya da bir bağlantıyı buraya sürükleyin." />
             </StackPanel>
+            </Grid>
+
+            <!-- Faz 28.6: Geçmiş görünümü (önceki oturumlardan kalan tamamlananlar) -->
+            <Grid x:Name="HistoryHost">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ShowHistory}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBox x:Name="HistorySearchBox" Margin="16,8,16,4" MaxWidth="360" HorizontalAlignment="Left" Width="360"
+                         Text="{Binding HistorySearch, UpdateSourceTrigger=PropertyChanged}"
+                         AutomationProperties.Name="Geçmişte ara" ToolTip="Ada ya da klasöre göre ara" />
+                <DataGrid x:Name="HistoryGrid" Grid.Row="1" Style="{StaticResource DownloadGrid}" ItemsSource="{Binding HistoryView}" Margin="8,4"
+                          HorizontalScrollBarVisibility="Disabled" SelectionMode="Extended"
+                          CanUserResizeRows="False" CanUserResizeColumns="False" CanUserSortColumns="False" CanUserReorderColumns="False"
+                          RowHeight="48"
+                          EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
+                          VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                          ScrollViewer.CanContentScroll="True"
+                          PreviewMouseRightButtonDown="OnGridRightButtonDown" SelectionChanged="OnSelectionChanged"
+                          MouseDoubleClick="OnRowDoubleClick" PreviewKeyDown="OnGridKeyDown">
+                    <DataGrid.ContextMenu>
+                        <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                            <MenuItem Header="Dosyayı aç" Command="{Binding OpenFileCommand}" />
+                            <MenuItem Header="Klasörü aç" Command="{Binding ShowInFolderCommand}" />
+                            <Separator />
+                            <MenuItem Header="Geçmişten kaldır" Command="{Binding RemoveFromListCommand}" />
+                            <MenuItem Header="Dosyayla birlikte sil…" Command="{Binding DeleteWithFilesCommand}" />
+                        </ContextMenu>
+                    </DataGrid.ContextMenu>
+                    <DataGrid.Columns>
+                        <DataGridTemplateColumn Header="Ad" Width="*" MinWidth="200" HeaderStyle="{StaticResource DownloadGridHeader}">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Style="{StaticResource BodyText}" Text="{Binding Name}" ToolTip="{Binding Name}"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="Boyut" Width="100" HeaderStyle="{StaticResource DownloadGridHeader}">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Style="{StaticResource CaptionText}" Text="{Binding SizeText}" VerticalAlignment="Center" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="Bitiş tarihi" Width="150" HeaderStyle="{StaticResource DownloadGridHeader}">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Style="{StaticResource CaptionText}" Text="{Binding FinishedText}" VerticalAlignment="Center" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="Klasör" Width="260" HeaderStyle="{StaticResource DownloadGridHeader}">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Style="{StaticResource CaptionText}" Text="{Binding FolderText}" ToolTip="{Binding FolderText}"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+                <TextBlock Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Text="Geçmişte kayıt yok">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HistoryView.Count}" Value="0">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
 
             <Border Visibility="{Binding IsClosing, Converter={StaticResource BoolToVis}}" Background="{DynamicResource ClosingOverlayBrush}">
                 <TextBlock Style="{StaticResource SubtitleText}" HorizontalAlignment="Center" VerticalAlignment="Center"

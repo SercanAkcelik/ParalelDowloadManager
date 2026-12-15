@@ -1134,6 +1134,7 @@ public sealed partial class DownloadManager : IAsyncDisposable, IDuplicateLookup
             e.Run = run;
             control.TargetSelected += info => OnTargetSelected(e, run, info);
             control.ProbeStatus += info => OnProbeStatus(e, run, info);
+            control.WaitStatus += text => OnWaitStatus(e, run, text);
             SetItem(e, e.Item with { State = DownloadState.Starting, GrantedConnections = granted }, p);
             p.Starts.Add((e, run));
             active++;

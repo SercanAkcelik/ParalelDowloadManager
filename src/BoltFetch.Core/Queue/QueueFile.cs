@@ -54,6 +54,9 @@ internal sealed class PersistedItem
 
     public bool? CanResume { get; set; }
 
+    /// <summary>Geçmişe taşındı (eski dosyalarda yok → false; sürüm numarası değişmez).</summary>
+    public bool Archived { get; set; }
+
     [JsonConverter(typeof(JsonStringEnumConverter<ResumeValidatorKind>))]
     public ResumeValidatorKind? ValidatorKind { get; set; }
 

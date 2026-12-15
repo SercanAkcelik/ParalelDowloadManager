@@ -18,6 +18,9 @@ public interface IDialogService
     /// <summary>Tarayıcıdan yakalanan indirme için küçük onay penceresi; İndir/Sonra indir → true, iptal → false. Varsayılan: gösterilmez.</summary>
     bool ShowCaptureConfirm(CaptureConfirmViewModel viewModel) => false;
 
+    /// <summary>Açık duran yakalama onay penceresini İptal'e basılmış gibi kapatır (yeni yakalama geldi); açık yoksa false.</summary>
+    bool CancelCaptureConfirm() => false;
+
     bool ShowCredentials(CredentialsViewModel viewModel) => false;
 
     /// <summary>Ayarlar penceresini açar; kaydedilirse yeni ayarlar, iptalde null.</summary>

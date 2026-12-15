@@ -42,6 +42,15 @@ public sealed class HttpProbe(HttpMessageInvoker client)
         public bool HeadAnswered { get; set; }
 
         public ProbeResult? HeadResult { get; set; }
+
+        /// <summary>
+        /// Deneme zaman aşımını BAŞLATIR (motor verir). Her istek, kapı beklemesi (Retry-After kapanışı ve aralıklı bilet) bittikten
+        /// sonra, gönderilmeden hemen önce çağırır; böylece kapı beklemesi (HEAD→GET geçişindeki ikinci istek dahil) bütçeyi yemez.
+        /// </summary>
+        public Action? ArmTimeout { get; set; }
+
+        /// <summary>Çalışan deneme zaman aşımını DURDURUR (her istekte kapı beklemesinden önce; ardından <see cref="ArmTimeout"/> yeniden kurar).</summary>
+        public Action? DisarmTimeout { get; set; }
     }
 
     /// <summary>Retry-After tarih biçimi için saat kaynağı.</summary>
@@ -69,7 +78,7 @@ public sealed class HttpProbe(HttpMessageInvoker client)
         {
             try
             {
-                using var head = await SendGatedAsync(request, HttpMethod.Head, null, cancellationToken, phase).ConfigureAwait(false);
+                using var head = await SendGatedAsync(request, HttpMethod.Head, null, cancellationToken, phase, progress).ConfigureAwait(false);
                 ThrowIfThrottled(head.Response);
                 progress.HeadAnswered = true;
                 if (head.Response.IsSuccessStatusCode)
@@ -95,7 +104,7 @@ public sealed class HttpProbe(HttpMessageInvoker client)
 
         try
         {
-            var result = await ProbeWithRangeGetAsync(request, cancellationToken, phase).ConfigureAwait(false);
+            var result = await ProbeWithRangeGetAsync(request, cancellationToken, phase, progress).ConfigureAwait(false);
             progress.HeadAnswered = false; // başarı: bir sonraki probe baştan başlasın
             progress.HeadResult = null;
             return result;
@@ -114,9 +123,9 @@ public sealed class HttpProbe(HttpMessageInvoker client)
         }
     }
 
-    private async Task<ProbeResult> ProbeWithRangeGetAsync(DownloadRequest request, CancellationToken ct, string phase)
+    private async Task<ProbeResult> ProbeWithRangeGetAsync(DownloadRequest request, CancellationToken ct, string phase, ProbeProgress progress)
     {
-        using var get = await SendGatedAsync(request, HttpMethod.Get, (0, 0), ct, phase).ConfigureAwait(false);
+        using var get = await SendGatedAsync(request, HttpMethod.Get, (0, 0), ct, phase, progress).ConfigureAwait(false);
         var response = get.Response;
 
         // 416: boş dosya (Content-Range: bytes */0). Toplamı oradan al.
@@ -140,15 +149,25 @@ public sealed class HttpProbe(HttpMessageInvoker client)
 
     /// <summary>Kapıdan (aralıklı kipteyse) sırasını bekleyerek tek bir probe isteği gönderir; 429 kapıyı kapatır. Bilet yanıt başlığında bırakılır.</summary>
     private async Task<RedirectedResponse> SendGatedAsync(
-        DownloadRequest request, HttpMethod method, (long From, long ToInclusive)? range, CancellationToken ct, string phase)
+        DownloadRequest request, HttpMethod method, (long From, long ToInclusive)? range, CancellationToken ct, string phase,
+        ProbeProgress? progress = null)
     {
+        // Retry-After kapanışı zaman aşımı sayılmadan beklenir; zaman aşımı ancak istek gönderilmeden hemen önce (bilet alındıktan sonra) başlar.
+        // Önceki isteğin (ör. HEAD) kurduğu zamanlayıcı da bekleme boyunca durdurulur; bekleme sonrası ArmTimeout yeniden kurar.
+        progress?.DisarmTimeout?.Invoke();
+        while (Gate is not null && Gate.ClosedRemaining is { Ticks: > 0 } closed)
+        {
+            await Task.Delay(closed, Time, ct).ConfigureAwait(false);
+        }
+
         using var ticket = Gate is null ? null : await Gate.AcquireAsync(ct).ConfigureAwait(false);
+        progress?.ArmTimeout?.Invoke();
         var response = await SendFollowingRedirectsAsync(
             request, method, range, request.Uri, keepHeaders: true, ct, null, Info(phase)).ConfigureAwait(false);
         if (Gate is not null && response.Response.StatusCode == HttpStatusCode.TooManyRequests)
         {
             var retryAfter = RetryAfterHeader.Parse(response.Response, Time);
-            Gate.OnRateLimited(retryAfter ?? TimeSpan.Zero, retryAfter);
+            Gate.OnRateLimited(retryAfter ?? TimeSpan.Zero, retryAfter, response.Response.RequestMessage?.RequestUri ?? request.Uri);
         }
 
         return response;

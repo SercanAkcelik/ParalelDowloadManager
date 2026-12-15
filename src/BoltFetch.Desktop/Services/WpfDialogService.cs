@@ -35,8 +35,30 @@ public sealed class WpfDialogService(Func<MainViewModel> mainViewModel) : IChang
         return window.ShowDialog() == true ? vm.Result : null;
     }
 
-    public bool ShowCaptureConfirm(CaptureConfirmViewModel viewModel) =>
-        new CaptureConfirmWindow(viewModel) { Owner = Owner }.ShowDialog() == true;
+    private readonly SingleDialogSlot _captureConfirmSlot = new();
+
+    /// <summary>
+    /// Faz 28.5: ekranda en çok bir onay penceresi. Yeni istek gelince açık duran eski pencere İptal'e basılmış gibi kapanır
+    /// (o çağrı false döner: dosya inmez, listeye eklenmez); "aynı indirme / dosya var" seçenekleri aynı pencerenin parçasıdır.
+    /// </summary>
+    public bool CancelCaptureConfirm() => _captureConfirmSlot.CancelCurrent();
+
+    public bool ShowCaptureConfirm(CaptureConfirmViewModel viewModel)
+    {
+        var window = new CaptureConfirmWindow(viewModel) { Owner = Owner };
+        using var slot = _captureConfirmSlot.Enter(() =>
+        {
+            try
+            {
+                window.DialogResult = false;
+            }
+            catch (InvalidOperationException)
+            {
+                window.Close(); // modal döngü henüz başlamadıysa
+            }
+        });
+        return window.ShowDialog() == true;
+    }
 
     public AppSettings? ShowSettings(AppSettings current)
     {

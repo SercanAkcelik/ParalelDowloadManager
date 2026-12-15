@@ -12,8 +12,10 @@ public static class ConnectionFactory
     /// Handler bağlantı tavanı; null ise <see cref="DownloadRequest.Connections"/>. Çalışma anında bağlantı sayısı artırılabilen
     /// indirmelerde (<see cref="DownloadControl"/>) tavan verilir; gerçek eşzamanlılığı yine <c>ConcurrencyGate</c> sınırlar.
     /// </param>
+    /// <param name="connectTimeout">TCP/TLS kurulum süresi; null ise 30 sn (motor dışı çağıranlar). Motor <see cref="DownloadEngineOptions.ConnectTimeout"/> verir.</param>
     public static SocketsHttpHandler CreateHandler(
-        DownloadRequest request, Action<SocketsHttpHandler>? configure = null, int? maxConnectionsPerServer = null)
+        DownloadRequest request, Action<SocketsHttpHandler>? configure = null, int? maxConnectionsPerServer = null,
+        TimeSpan? connectTimeout = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         EnsureHttpVersionSupported(request.HttpVersion);
@@ -25,7 +27,7 @@ public static class ConnectionFactory
             UseCookies = false, // Cookie yalnız kullanıcı başlığı olarak, RedirectPolicy kurallarıyla gider.
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
-            ConnectTimeout = TimeSpan.FromSeconds(30),
+            ConnectTimeout = connectTimeout ?? TimeSpan.FromSeconds(30),
             MaxConnectionsPerServer = Math.Max(1, maxConnectionsPerServer ?? request.Connections),
             EnableMultipleHttp2Connections = true,
             ResponseHeaderEncodingSelector = static (name, _) =>

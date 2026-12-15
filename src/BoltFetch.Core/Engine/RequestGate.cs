@@ -36,6 +36,28 @@ internal sealed class RequestGate(DownloadEngineOptions options)
     private int _opened;
     private TaskCompletionSource _changed = NewSignal();
 
+    /// <summary>Faz 28.2: 429 bilgisinin yazılacağı host belleği (null = yazılmaz).</summary>
+    public HostMemory? Hosts { get; set; }
+
+    /// <summary>Bellek kaydına yazılacak etkin bağlantı sınırı (oturum yokken, ör. ilk probe: null → mevcut sınır korunur).</summary>
+    public Func<int?>? LimitProvider { get; set; }
+
+    /// <summary>Bu kapının yazdığı kayıt sürümü bildirimi (oturum, geri kazanım artışını yalnız kendi gördüğü sürüme yazar).</summary>
+    public Action<Uri, long>? Recorded { get; set; }
+
+    /// <summary>Retry-After kapanışının bitmesine kalan süre (kapalı değilse sıfır). Probe zaman aşımı bu beklemeyi yememeli.</summary>
+    public TimeSpan ClosedRemaining
+    {
+        get
+        {
+            lock (_lock)
+            {
+                var now = Now;
+                return _closedUntil > now ? _closedUntil - now : TimeSpan.Zero;
+            }
+        }
+    }
+
     private TimeSpan Now => _time.GetElapsedTime(_origin);
 
     /// <summary>Aralıklı kipte (kapıdan geçen) bilet verilen istek sayısı; test/teşhis içindir.</summary>
@@ -82,7 +104,8 @@ internal sealed class RequestGate(DownloadEngineOptions options)
     /// kapanma ve aralık en az <see cref="DownloadEngineOptions.RateLimitBaseDelay"/> (Retry-After: 0/eksik sıkı döngü yapmaz) ve en çok
     /// <see cref="DownloadEngineOptions.MaxRetryAfter"/> olur. Aralık = Retry-After (yoksa taban). Eşzamanlı 429'lar en geç kapanma süresini korur.
     /// </summary>
-    public void OnRateLimited(TimeSpan wait, TimeSpan? retryAfter)
+    /// <param name="host">429'u veren yanıtın (yönlendirme sonrası) gerçek adresi; verilirse <see cref="Hosts"/> belleğine yazılır (Faz 28.2).</param>
+    public void OnRateLimited(TimeSpan wait, TimeSpan? retryAfter, Uri? host = null)
     {
         if (!options.RetryAfterGate)
         {
@@ -95,6 +118,12 @@ internal sealed class RequestGate(DownloadEngineOptions options)
         if (retryAfter is { } rawRetryAfter)
         {
             retryAfter = rawRetryAfter > cap ? cap : rawRetryAfter;
+        }
+
+        if (host is not null && Hosts is { } hosts)
+        {
+            var version = hosts.RecordRateLimit(host, LimitProvider?.Invoke(), wait, retryAfter);
+            Recorded?.Invoke(host, version);
         }
 
         lock (_lock)

@@ -31,8 +31,11 @@ internal sealed class SilentLimitException(string message, int? observedCapacity
 }
 
 /// <summary>429: sunucu hız sınırı uyguluyor. Normal hata sayacını tüketmez; bağlantı sınırı düşürülür.</summary>
-internal sealed class RateLimitedException(string message, TimeSpan? retryAfter, int streaming, int awaitingHeaders) : Exception(message)
+internal sealed class RateLimitedException(string message, TimeSpan? retryAfter, int streaming, int awaitingHeaders, Uri? host = null) : Exception(message)
 {
+    /// <summary>429'u veren yanıtın (yönlendirme sonrası) adresi.</summary>
+    public Uri? Host { get; } = host;
+
     public TimeSpan? RetryAfter { get; } = retryAfter;
     public int Streaming { get; } = streaming;
     public int AwaitingHeaders { get; } = awaitingHeaders;
@@ -397,7 +400,13 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
                 var wait = rl?.RetryAfter is { } serverWait && serverWait > backoff ? serverWait : backoff; // Retry-After: 0 sıkı döngü yapmaz
                 if (rl is not null)
                 {
-                    session.RequestGate.OnRateLimited(wait, rl.RetryAfter); // yeni istekler (diğer worker'lar dahil) en az bu kadar bekler
+                    // yeni istekler (diğer worker'lar dahil) en az bu kadar bekler; host belleğine (sınır düşürüldükten sonraki etkin sınırla) yazılır
+                    session.RequestGate.OnRateLimited(wait, rl.RetryAfter, rl.Host ?? session.Request.Uri);
+                }
+
+                if (rl is not null)
+                {
+                    session.ReportServerBusy(wait);
                 }
 
                 var releaseSegment = session.RangeMode
@@ -456,7 +465,8 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
 
             if (++failures > options.MaxRetries)
             {
-                if (transient is TransientFailureException { IsStall: true } && session.NoRecentProgress())
+                if ((transient is TransientFailureException { IsStall: true } || IsConnectFailure(transient!))
+                    && session.NoRecentProgress())
                 {
                     // Her şey durdu: yalnız bu segment değil, hiçbir worker StallTimeout süresince bayt almadı.
                     throw new BoltFetchException(
@@ -473,6 +483,7 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
             }
 
             session.AddRetry();
+            session.ReportUnreachable(failures, options.MaxRetries);
             // Gövde akarken (bu denemede ilerleme var) kopan bağlantının ilk yeniden denemesi beklemesizdir; ardışık ikinci hızlı deneme
             // (ilerleme-kopma-ilerleme-kopma döngüsünde sıkı döngü olmasın) ve sonraki hatalar mevcut üstel beklemeyi kullanır.
             if (_time.GetElapsedTime(_attemptStart) >= FastRetrySeriesReset)
@@ -517,6 +528,29 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         {
             furthest = persisted;
             return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Bağlantı kurulamadı / kurulum zaman aşımı (sunucu IP'yi düşürdü): hiçbir bağlantıdan veri gelmiyorsa kullanıcıya "yanıt vermeyi kesti"
+    /// (<see cref="BoltFetchErrorCode.AllStalled"/>) denir; HTTP durum hataları ve sunucu kapanışları buna girmez.
+    /// </summary>
+    private static bool IsConnectFailure(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            switch (e)
+            {
+                case System.Net.Sockets.SocketException
+                {
+                    SocketErrorCode: System.Net.Sockets.SocketError.TimedOut or System.Net.Sockets.SocketError.HostUnreachable
+                        or System.Net.Sockets.SocketError.NetworkUnreachable or System.Net.Sockets.SocketError.ConnectionRefused
+                }:
+                case TimeoutException:
+                    return true; // bağlantı KURULAMADI (ConnectTimeout dahil); kurulmuş bağlantının kapanması/sıfırlanması bunun dışındadır
+            }
         }
 
         return false;
@@ -730,9 +764,9 @@ internal sealed class SegmentWorker(DownloadSession session, WorkerActivity acti
         {
             var retryAfter = ParseRetryAfter(response);
             // Kapı HEMEN kapanır (bilet bırakılmadan önce): sıradaki istek kapanma süresini görsün.
-            session.RequestGate.OnRateLimited(retryAfter ?? TimeSpan.Zero, retryAfter); // asgari pozitif kapanmayı kapı uygular
+            session.RequestGate.OnRateLimited(retryAfter ?? TimeSpan.Zero, retryAfter, response.RequestMessage?.RequestUri); // asgari pozitif kapanmayı kapı uygular
             throw new RateLimitedException(
-                $"Sunucu 429 {response.ReasonPhrase} döndü.", retryAfter, observation.Streaming, observation.AwaitingHeaders);
+                $"Sunucu 429 {response.ReasonPhrase} döndü.", retryAfter, observation.Streaming, observation.AwaitingHeaders, response.RequestMessage?.RequestUri);
         }
 
         var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);

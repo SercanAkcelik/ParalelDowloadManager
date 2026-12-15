@@ -26,14 +26,12 @@ public partial class App : Application
     /// <summary>İşlenmeyi bekleyen Ekle isteği (komut satırı/pipe tek URL; sürükle-bırak ve pano çok/tek URL; start=false → Ekle penceresi).</summary>
     private sealed record PendingAdd(IReadOnlyList<Uri> Urls, bool Start, CaptureOptions? Capture = null);
 
-    private readonly Queue<PendingAdd> _pending = new();
-    private int _outstanding; // kabul edilmiş ama henüz işlenmemiş istekler (sunucu + UI iş parçacığı)
+    private readonly PendingRequestPump<PendingAdd> _pump; // kabul edilmiş ama işlenmemiş istekler (sunucu + UI iş parçacığı); onay istekleri birbirini ezer
     private SingleInstancePipeServer? _server;
     private MainViewModel? _viewModel;
     private DispatcherTimer? _retryTimer;
     private bool _ready;
     private bool _shown; // ana pencere gösterildi (Loaded) ya da hiç gösterilmeyecek (tepsi): Ekle penceresi (Start=false) ancak bundan sonra açılır
-    private bool _pumping;
     private TrayIcon? _tray;
     private CompletionWindow? _completionWindow;
     private PowerCountdownWindow? _powerCountdownWindow;
@@ -42,6 +40,20 @@ public partial class App : Application
     private ThemeService? _themeService;
     private ContextMenu? _trayMenu;
     private MenuItem? _pauseAllItem;
+
+    public App()
+    {
+        _pump = new PendingRequestPump<PendingAdd>(static r => !r.Start && r.Capture is { Refresh: false } c && CaptureConfirmViewModel.Applies(c))
+        {
+            CanRun = () => _ready && _viewModel is not null,
+            IsClosing = () => _viewModel!.IsClosing,
+            IsBlocked = IsMainWindowBlocked,
+            OnBlocked = ScheduleRetry,
+            MustWait = r => !_shown && !r.Start, // Ekle penceresi ana pencere gösterilene kadar bekler; Loaded Pump'ı yeniden çağırır
+            Process = ProcessRequest,
+            CancelOpenSupersedable = () => _viewModel?.CancelOpenCaptureConfirm(),
+        };
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -158,13 +170,13 @@ public partial class App : Application
         {
             _ready = true;
             _shown = true;
-            Pump();
+            _pump.Pump();
         };
         window.UrlsDropped += urls => QueueLocalAdd(new PendingAdd(urls, false));
         if (request is { Kind: CommandKind.Add, Url: { } firstUrl })
         {
-            Interlocked.Increment(ref _outstanding);
-            _pending.Enqueue(new PendingAdd([firstUrl], request.Start));
+            _pump.Reserve();
+            _pump.Enqueue(new PendingAdd([firstUrl], request.Start));
         }
 
         SetUpTray(window, viewModel, settings.Settings);
@@ -187,7 +199,7 @@ public partial class App : Application
 
         _ready = true;
         _shown = hiddenToTray; // pencere hiç gösterilmeyecek: Loaded gelmez; diğer kiplerde Loaded sonrası Ekle penceresi açılır
-        Pump();
+        _pump.Pump();
         if (!hiddenToTray)
         {
             // Show() (pencere oluşturma + ilk çizim) Background önceliğiyle ertelenir: açılışta pipe'tan gelen ve Normal
@@ -344,18 +356,9 @@ public partial class App : Application
         }
 
         // Üst sınır: işlenmemiş istek sayısı 32'yi aşarsa red.
-        while (true)
+        if (!_pump.TryReserve(MaxPendingRequests))
         {
-            var current = Volatile.Read(ref _outstanding);
-            if (current >= MaxPendingRequests)
-            {
-                return false;
-            }
-
-            if (Interlocked.CompareExchange(ref _outstanding, current + 1, current) == current)
-            {
-                break;
-            }
+            return false;
         }
 
         Dispatcher.BeginInvoke(() => Enqueue(request));
@@ -366,7 +369,7 @@ public partial class App : Application
     {
         if (_viewModel is not { IsClosing: false })
         {
-            Interlocked.Decrement(ref _outstanding);
+            _pump.Release();
             return;
         }
 
@@ -375,16 +378,18 @@ public partial class App : Application
             // Adres değiştirme yakalaması yalnız tarayıcı kaynaklı isteklerde (Capture != null); komut satırı --add bu yolu tüketemez.
             if (request.Capture is not null && _viewModel.TryCaptureChangeUrl(url, request.Capture))
             {
-                Interlocked.Decrement(ref _outstanding);
+                _pump.Release();
                 return;
             }
 
             var start = request.Start && request.Capture is null; // yakalamalar her zaman sorulur (uzantının start bayrağı yok sayılır)
-            _pending.Enqueue(new PendingAdd([url], start, request.Capture)); // sayaç Pump'ta kuyruktan çıkarılınca düşer
+            // Yeni onay isteği: kuyruktaki eski onaylar iptal sayılır (sayaç düşer) ve AÇIK onay penceresi İptal gibi kapanır;
+            // yeni onay, eski ShowDialog dönünce Pump döngüsünde açılır (Pump yeniden girişi engellidir). Faz 28.5.
+            _pump.Enqueue(new PendingAdd([url], start, request.Capture));
             if (start)
             {
-                Pump(); // indirme önce başlar; pencereyi Pump öne getirir
-                if (_pending.Count > 0)
+                _pump.Pump(); // indirme önce başlar; pencereyi Pump öne getirir
+                if (_pump.Count > 0)
                 {
                     BringToFront(); // bekleyen (diyalog açık) istek: pencere yine de öne gelsin
                 }
@@ -392,107 +397,72 @@ public partial class App : Application
             else
             {
                 BringToFront();
-                Pump();
+                _pump.Pump();
             }
         }
         else
         {
             BringToFront();
-            Interlocked.Decrement(ref _outstanding);
+            _pump.Release();
         }
     }
 
-    /// <summary>İstekleri sırayla işler; bir diyalog açıksa (ana pencere devre dışı) bekler ve yeniden dener.</summary>
-    private void Pump()
+    /// <summary>Tek bir bekleyen isteği işler (<see cref="PendingRequestPump{T}"/> Process kancası; UI iş parçacığı).</summary>
+    private void ProcessRequest(PendingAdd request)
     {
-        if (!_ready || _pumping || _viewModel is null)
+        var viewModel = _viewModel!;
+        if (request.Urls.Count == 0)
         {
             return;
         }
 
-        _pumping = true;
-        try
+        if (request.Capture is { Refresh: true } capture)
         {
-            while (_pending.Count > 0)
+            BringToFront();
+            viewModel.OpenRefreshDialog(request.Urls[0], capture);
+            return;
+        }
+
+        if (request.Start)
+        {
+            // Komut satırı --add --start (yakalama yok): önce indirme başlar, pencere ardından öne gelir (gösterim/çizim isteği geciktirmez).
+            foreach (var url in request.Urls)
             {
-                if (_viewModel.IsClosing)
+                viewModel.AddAndStart(url, request.Capture);
+            }
+
+            BringToFront();
+            return;
+        }
+
+        if (CaptureConfirmViewModel.Applies(request.Capture))
+        {
+            BringToFront();
+            foreach (var url in request.Urls)
+            {
+                try
                 {
-                    Interlocked.Add(ref _outstanding, -_pending.Count);
-                    _pending.Clear();
-                    return;
+                    viewModel.OpenCaptureConfirm(url, request.Capture!);
                 }
-
-                if (IsMainWindowBlocked())
+                catch (Exception ex)
                 {
-                    ScheduleRetry();
-                    return;
-                }
-
-                if (!_shown && !_pending.Peek().Start)
-                {
-                    return; // Ekle penceresi ana pencere gösterilene kadar bekler; Loaded Pump'ı yeniden çağırır
-                }
-
-                var request = _pending.Dequeue();
-                Interlocked.Decrement(ref _outstanding);
-                if (request.Urls.Count == 0)
-                {
-                    continue;
-                }
-
-                if (request.Capture is { Refresh: true } capture)
-                {
-                    BringToFront();
-                    _viewModel.OpenRefreshDialog(request.Urls[0], capture);
-                    continue;
-                }
-
-                if (request.Start)
-                {
-                    // Komut satırı --add --start (yakalama yok): önce indirme başlar, pencere ardından öne gelir (gösterim/çizim isteği geciktirmez).
-                    foreach (var url in request.Urls)
-                    {
-                        _viewModel.AddAndStart(url, request.Capture);
-                    }
-
-                    BringToFront();
-                    continue;
-                }
-
-                if (CaptureConfirmViewModel.Applies(request.Capture))
-                {
-                    BringToFront();
-                    foreach (var url in request.Urls)
-                    {
-                        try
-                        {
-                            _viewModel.OpenCaptureConfirm(url, request.Capture!);
-                        }
-                        catch (Exception ex)
-                        {
-                            // Onay penceresi açılamazsa yakalama sessizce kaybolmasın; Ekle penceresine düş.
-                            Trace.TraceError("PDM: onay penceresi açılamadı: " + ex);
-                            _viewModel.OpenAddDialogFor(url, request.Capture);
-                        }
-                    }
-
-                    continue;
-                }
-
-                BringToFront(); // gizliyse (tepside) pencere önce geri gelir; Ekle penceresi görünmeyen sahibe bağlanmaz
-                if (request.Urls.Count == 1)
-                {
-                    _viewModel.OpenAddDialogFor(request.Urls[0], request.Capture);
-                }
-                else
-                {
-                    _viewModel.OpenAddDialogFor(request.Urls);
+                    // Onay penceresi açılamazsa yakalama sessizce kaybolmasın; Ekle penceresine düş.
+                    Trace.TraceError("PDM: onay penceresi açılamadı: " + ex);
+                    viewModel.OpenAddDialogFor(url, request.Capture);
                 }
             }
+
+            return;
         }
-        finally
+
+        BringToFront(); // gizliyse (tepside) pencere önce geri gelir; Ekle penceresi görünmeyen sahibe bağlanmaz
+        if (request.Urls.Count == 1)
         {
-            _pumping = false;
+            viewModel.OpenAddDialogFor(request.Urls[0], request.Capture);
+        }
+        else
+        {
+            viewModel.OpenAddDialogFor(request.Urls);
         }
     }
 
@@ -507,7 +477,7 @@ public partial class App : Application
         _retryTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) =>
         {
             _retryTimer!.Stop();
-            Pump();
+            _pump.Pump();
         }, Dispatcher);
         _retryTimer.Start();
     }
@@ -674,10 +644,10 @@ public partial class App : Application
                 return;
             }
 
-            Interlocked.Increment(ref _outstanding);
-            _pending.Enqueue(add);
+            _pump.Reserve();
+            _pump.Enqueue(add);
             BringToFront();
-            Pump();
+            _pump.Pump();
         });
 
     /// <summary>Tek geri getirme yolu: tepsi simgesi/menü, balon tıklaması, IPC ve diyalog öncesi. Gizliyse Show, küçültülmüşse Normal.</summary>

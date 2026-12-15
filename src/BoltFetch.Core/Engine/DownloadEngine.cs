@@ -17,6 +17,11 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
 {
     private readonly DownloadEngineOptions _options = options ?? new DownloadEngineOptions();
 
+    // Faz 28.2: motor örneği ömrünce host başına öğrenilmiş 429 sınırı (yönetici tek motor kullanır; diske yazılmaz).
+    private readonly HostMemory _hosts = new(options ?? new DownloadEngineOptions());
+
+    internal HostMemory Hosts => _hosts; // test erişimi
+
     /// <summary>
     /// İndirmeden önce ön izleme: CLI <c>probe</c> ile aynı yol (HEAD, olmazsa Range GET). Ad, boyut ve resume edilebilirlik
     /// (Range modu + G3'e göre geçerli doğrulayıcı) döner. Hedef dosyaya/journal'a dokunmaz.
@@ -24,7 +29,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
     public async Task<DownloadPreview> ProbeAsync(DownloadRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        using var invoker = new HttpMessageInvoker(ConnectionFactory.CreateHandler(request, _options.ConfigureHandler), disposeHandler: true);
+        using var invoker = new HttpMessageInvoker(ConnectionFactory.CreateHandler(request, _options.ConfigureHandler, connectTimeout: _options.ConnectTimeout), disposeHandler: true);
         var info = await ProbeWithTimeoutAsync(
             new HttpProbe(invoker) { Time = _options.TimeProvider }, request, cancellationToken, attempts: 1).ConfigureAwait(false);
         return DownloadPreview.From(info, _options.TimeProvider);
@@ -97,7 +102,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         var ceiling = control is null ? request.Connections : Math.Max(request.Connections, _options.MaxConnectionsCeiling);
         var initialConnections = Math.Clamp(control?.PendingConnections ?? request.Connections, 1, ceiling);
 
-        var handler = ConnectionFactory.CreateHandler(request, _options.ConfigureHandler, ceiling);
+        var handler = ConnectionFactory.CreateHandler(request, _options.ConfigureHandler, ceiling, _options.ConnectTimeout);
         if (control is not null)
         {
             // Boşaltılan bir yuvanın yarım HTTP/1.1 gövdesi arka planda okunursa host bütçesini aşmaya devam eder.
@@ -106,9 +111,45 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
 
         using var invoker = new HttpMessageInvoker(handler, disposeHandler: true);
         var gate = new RequestGate(_options); // ilk probe'daki 429 de kapıyı bilgilendirir: worker'lar ilk dalgada patlamaz
+        // Faz 28.2: aynı host'ta yakın zamanda 429 görüldüyse (Duraklat→Devam, yeni indirme) kapı Retry-After kalanıyla kapalı başlar:
+        // ilk istek (probe) süre dolana kadar atılmaz; bağlantı sınırı da aşağıda öğrenilmiş değerle başlar.
+        gate.Hosts = _hosts; // probe/re-probe/segment 429'ları gerçek (yönlendirme sonrası) host'a yazılır
+        var learned = _hosts.Lookup(request.Uri);
+        // Oturumun geri kazanım sürümü, sınırı OKUDUĞU andaki sürümdür (sonradan alınan daha yeni kayıt eski sınırla ezilmesin).
+        var seenVersions = new List<(Uri Uri, long Version)>();
+        if (learned is { } firstSeen)
+        {
+            seenVersions.Add((request.Uri, firstSeen.Version));
+        }
+
+        if (learned is { Remaining.Ticks: > 0 } known)
+        {
+            gate.OnRateLimited(known.Remaining, known.RetryAfter);
+        }
+
         var probe = new HttpProbe(invoker) { Trace = _options.Trace, Time = time, Gate = gate };
         var info = await ProbeWithTimeoutAsync(
             probe, request, cancellationToken, Math.Max(1, _options.ProbeMaxAttempts), control, gate).ConfigureAwait(false);
+
+        // Yönlendirme sonrası host (CDN) için de öğrenilmiş bilgi var mı: sınır en küçük, kalan süre en büyük olanla birleşir.
+        if (!string.Equals(info.FinalUri.Authority, request.Uri.Authority, StringComparison.OrdinalIgnoreCase)
+            || info.FinalUri.Scheme != request.Uri.Scheme)
+        {
+            if (_hosts.Lookup(info.FinalUri) is { } finalLearned)
+            {
+                seenVersions.Add((info.FinalUri, finalLearned.Version));
+                if (finalLearned.Remaining > TimeSpan.Zero)
+                {
+                    gate.OnRateLimited(finalLearned.Remaining, finalLearned.RetryAfter);
+                }
+
+                learned = learned is { } first
+                    ? new HostMemory.Learned(
+                        Math.Min(first.Limit, finalLearned.Limit), first.Remaining > finalLearned.Remaining ? first.Remaining : finalLearned.Remaining,
+                        finalLearned.RetryAfter ?? first.RetryAfter)
+                    : finalLearned;
+            }
+        }
 
         if (!string.IsNullOrWhiteSpace(info.ContentEncoding)
             && !string.Equals(info.ContentEncoding.Trim(), "identity", StringComparison.OrdinalIgnoreCase))
@@ -179,7 +220,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             var sink = new CompositeStateSink(journal, _options.StateSink);
             var result = await RunAsync(
                 request, info, probe, writer, manager, sink, total, rangeMode, ifRange, resume is not null,
-                progress, startTimestamp, control, ceiling, initialConnections, gate, cancellationToken).ConfigureAwait(false);
+                progress, startTimestamp, control, ceiling, initialConnections, gate, learned, seenVersions, cancellationToken).ConfigureAwait(false);
             await writer.DisposeAsync().ConfigureAwait(false); // doğrulama/taşıma öncesi kilit/handle bırakılır
 
             string? hashHex = null;
@@ -408,11 +449,19 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                 control?.RaiseProbeStatus(new ProbeStatusInfo(ProbeStatusKind.Connecting, attempt, attempts));
             }
 
+            // Hatırlanan/alınan Retry-After kapanışı deneme süresini yememeli: kapalıyken önce burada beklenir (zaman aşımı sonra başlar).
+            while (gate is not null && gate.ClosedRemaining is { Ticks: > 0 } closed)
+            {
+                control?.RaiseProbeStatus(new ProbeStatusInfo(ProbeStatusKind.Waiting, attempt, attempts, closed, ServerBusy: true));
+                await Task.Delay(closed, time, ct).ConfigureAwait(false);
+            }
+
             var budget = attempts == 1
                 ? _options.ProbeTimeout
                 : TimeSpan.FromTicks(Math.Min(_options.ProbeTimeout.Ticks, _options.ProbeAttemptTimeout.Ticks * attempt));
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(budget);
+            progress.DisarmTimeout = () => timeoutCts.CancelAfter(Timeout.InfiniteTimeSpan);
+            progress.ArmTimeout = () => timeoutCts.CancelAfter(budget); // kapı beklemesinden sonra, her istekten hemen önce (HttpProbe)
             Exception failure;
             try
             {
@@ -518,7 +567,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
         DownloadRequest request, ProbeResult info, HttpProbe probe, RandomAccessFileWriter writer,
         SegmentManager manager, IDownloadStateSink sink, long? total, bool rangeMode, string? ifRange, bool resumed,
         IProgress<DownloadProgress>? progress, long startTimestamp, DownloadControl? control, int ceiling, int initialConnections,
-        RequestGate gate, CancellationToken ct)
+        RequestGate gate, HostMemory.Learned? learned, IReadOnlyList<(Uri Uri, long Version)> seenVersions, CancellationToken ct)
     {
         var time = _options.TimeProvider;
         var maxWorkers = rangeMode ? ceiling : 1;
@@ -534,14 +583,29 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             : SharedTokenBucket.CreateUnlimited(time);
 
         var session = new DownloadSession(
-            request, _options, probe, refresher, writer, manager, bucket, speed, total, rangeMode, ifRange, resumed, ceiling, initialConnections, gate);
+            request, _options, probe, refresher, writer, manager, bucket, speed, total, rangeMode, ifRange, resumed, ceiling, initialConnections, gate,
+            control is null ? null : control.RaiseWaitStatus, _hosts);
+        session.FinalUri = info.FinalUri;
+        gate.Recorded = session.NoteHostVersion;
+        foreach (var (hostUri, version) in seenVersions)
+        {
+            session.NoteHostVersion(hostUri, version);
+        }
+
+        gate.LimitProvider = () => rangeMode ? session.Gate.Limit : null;
+        if (rangeMode && learned is { Limit: < int.MaxValue } seed)
+        {
+            session.Concurrency.SeedLearned(seed.Limit);
+            _options.Trace?.Write("host_memory", -1, -1, 0, ("limit", seed.Limit), ("remaining_ms", seed.Remaining.TotalMilliseconds));
+        }
+
         var watchdog = new WorkerWatchdog(_options, () => session.IsThrottled); // hız sınırı çalışırken değişebilir (K6)
         var trace = _options.Trace;
         var traceStart = trace is null ? 0 : time.GetTimestamp();
         trace?.Write(
             "transfer_start", -1, -1, 0,
             ("url", TraceSanitizer.Url(request.Uri)), ("total_bytes", total), ("range_mode", rangeMode), ("resumed", resumed),
-            ("connections", initialConnections), ("ceiling", ceiling), ("segments", manager.GetSegments().Count),
+            ("connections", session.Gate.Limit), ("ceiling", ceiling), ("segments", manager.GetSegments().Count),
             ("min_split", _options.MinSplitBytes), ("cost_factor", _options.ConnectionCostFactor),
             ("stall_timeout_ms", _options.StallTimeout.TotalMilliseconds), ("slow_ratio", _options.SlowRatio),
             ("slow_duration_ms", _options.SlowDuration.TotalMilliseconds), ("slow_min_workers", _options.SlowRuleMinWorkers));
@@ -608,6 +672,7 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
             session.NotifyWorkChanged(); // boşta bekleyenler yeni sınıra göre yeniden baksın
         }
 
+        session.EnsureWorkers = EnsureWorkers;
         var attached = false;
         try
         {

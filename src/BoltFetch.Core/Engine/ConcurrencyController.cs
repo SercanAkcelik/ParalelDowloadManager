@@ -131,6 +131,25 @@ internal sealed class ConcurrencyController(int max, DownloadEngineOptions optio
         return result;
     }
 
+    /// <summary>
+    /// Faz 28.2: yeni çalıştırma host için öğrenilmiş sınırla başlar (kullanıcı sınırı değişmez; <see cref="TryRecover"/> sınırı yine artırabilir).
+    /// Worker'lar başlamadan, <see cref="DownloadControl"/> bağlanmadan önce çağrılır.
+    /// </summary>
+    public void SeedLearned(int learnedLimit)
+    {
+        lock (_lock)
+        {
+            if (!Gate.TryReduce(learnedLimit))
+            {
+                return;
+            }
+
+            // Geri kazanım (TryRecover) bu çalıştırmada da işlesin: sanki sınır bir 429 ile düşmüş gibi.
+            _cooldownStartLimit = Math.Max(_cooldownStartLimit, Gate.UserLimit);
+            _lastSignalTimestamp = _time.GetTimestamp();
+        }
+    }
+
     /// <summary>Diske bayt yazıldı: ilerlemesiz sinyal serileri sıfırlanır.</summary>
     public void NoteProgress()
     {

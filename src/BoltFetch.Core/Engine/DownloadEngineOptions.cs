@@ -27,6 +27,12 @@ public sealed class DownloadEngineOptions
     /// <summary>K6(a): bu süre hiç bayt gelmezse istek iptal edilip yeniden denenir.</summary>
     public TimeSpan StallTimeout { get; init; } = TimeSpan.FromSeconds(15);
 
+    /// <summary>
+    /// TCP/TLS bağlantı kurma süresi (<c>SocketsHttpHandler.ConnectTimeout</c>). Yanıt beklemeyi etkilemez (o <see cref="StallTimeout"/>).
+    /// Sunucu IP'yi düşürünce her deneme bu kadar bekler; kısa tutmak <c>AllStalled</c> hatasına daha çabuk varır.
+    /// </summary>
+    public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
     /// <summary>K6(b): worker hızı medyanın bu oranının altındaysa "yavaş" sayılır.</summary>
     public double SlowRatio { get; init; } = 0.10;
 
@@ -81,6 +87,11 @@ public sealed class DownloadEngineOptions
     /// modelleyen testler ve olası bir acil kapatma için).
     /// </summary>
     public bool RetryAfterGate { get; init; } = true;
+
+    /// <summary>
+    /// Faz 28.2: bir host'ta bu süre 429 görülmezse öğrenilmiş sınır/Retry-After bilgisi unutulur (uygulama ömrü boyunca bellekte; diske yazılmaz).
+    /// </summary>
+    public TimeSpan HostMemoryTtl { get; init; } = TimeSpan.FromMinutes(10);
 
     /// <summary>Bu süre 429 gelmezse bağlantı sınırı 1 artırılır.</summary>
     public TimeSpan RateLimitRecoveryInterval { get; init; } = TimeSpan.FromSeconds(30);

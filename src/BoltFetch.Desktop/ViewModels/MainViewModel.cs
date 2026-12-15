@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Windows.Data;
 using System.Windows.Threading;
 using BoltFetch.Desktop.Services;
 using BoltFetch.Engine;
@@ -72,6 +73,59 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ObservableCollection<DownloadItemViewModel> Items { get; } = [];
 
+    // Faz 28.6: ana liste = arşivlenmemiş satırlar, Geçmiş = önceki oturumlardan kalan tamamlananlar (en yeni üstte, arama süzgeçli).
+    // Görünümler tembel kurulur (yalnız arayüz kullanır); satırın Archived değeri çalışma anında değişmez.
+    private ListCollectionView? _downloadsView;
+    private ListCollectionView? _historyView;
+
+    public ListCollectionView DownloadsView => _downloadsView ??= new ListCollectionView(Items)
+    {
+        Filter = static o => o is DownloadItemViewModel { Item.Archived: false },
+    };
+
+    public ListCollectionView HistoryView => _historyView ??= CreateHistoryView();
+
+    private ListCollectionView CreateHistoryView()
+    {
+        var view = new ListCollectionView(Items)
+        {
+            Filter = o => o is DownloadItemViewModel { Item.Archived: true } row && MatchesHistorySearch(row),
+        };
+        view.SortDescriptions.Add(new System.ComponentModel.SortDescription("FinishedSortKey", System.ComponentModel.ListSortDirection.Descending));
+        return view;
+    }
+
+    private bool MatchesHistorySearch(DownloadItemViewModel row)
+    {
+        var text = HistorySearch?.Trim();
+        return string.IsNullOrEmpty(text)
+            || row.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)
+            || row.FolderText.Contains(text, StringComparison.CurrentCultureIgnoreCase);
+    }
+
+    /// <summary>Üst çubuk geçişi: false = İndirmeler, true = Geçmiş.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowDownloads))]
+    private bool _showHistory;
+
+    /// <summary>"İndirmeler" düğmesi (<see cref="ShowHistory"/>'nin tersi; RadioButton yalnız true yazar).</summary>
+    public bool ShowDownloads
+    {
+        get => !ShowHistory;
+        set
+        {
+            if (value)
+            {
+                ShowHistory = false;
+            }
+        }
+    }
+
+    [ObservableProperty]
+    private string _historySearch = string.Empty;
+
+    partial void OnHistorySearchChanged(string value) => _historyView?.Refresh();
+
     public QueueAutomationViewModel QueueAutomation { get; }
 
     /// <summary>Çağıran, ekleme sonrası satırı seçip görünür kılmak için kullanır.</summary>
@@ -88,6 +142,17 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (_byId.TryGetValue(id, out var row))
         {
+            // Faz 25 "göster": kayıt Geçmiş'teyse arama süzgeci temizlenip Geçmiş'e, değilse İndirmeler'e geçilir.
+            if (row.Item.Archived)
+            {
+                HistorySearch = string.Empty;
+                ShowHistory = true;
+            }
+            else
+            {
+                ShowHistory = false;
+            }
+
             ItemRevealRequested?.Invoke(row);
         }
     }
@@ -439,6 +504,9 @@ public sealed partial class MainViewModel : ObservableObject
                 break;
         }
     }
+
+    /// <summary>Yeni yakalama geldi: açık onay penceresi (varsa) İptal gibi kapanır. true = açık pencere vardı.</summary>
+    public bool CancelOpenCaptureConfirm() => _dialogs.CancelCaptureConfirm();
 
     public CaptureConfirmViewModel CreateCaptureConfirmViewModel(Uri url, CaptureOptions capture) =>
         new(CreateAddUrlViewModel(url.AbsoluteUri, capture, url), capture, _manager, _settings, RememberDuplicateChoice);

@@ -27,9 +27,24 @@ public partial class MainWindow : Window
         DataContext = viewModel;
         viewModel.ItemRevealRequested += row =>
         {
-            Grid.SelectedItems.Clear();
-            Grid.SelectedItem = row;
-            Grid.ScrollIntoView(row);
+            var grid = row.Item.Archived ? HistoryGrid : Grid;
+            if (row.Item.Archived)
+            {
+                _viewModel.ShowHistory = true; // geçmişteki kayıt: Geçmiş görünümüne geç
+            }
+
+            grid.SelectedItems.Clear();
+            grid.SelectedItem = row;
+            grid.ScrollIntoView(row);
+        };
+        // Görünüm değişince komutlar görünen listenin seçimine göre çalışsın.
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.ShowHistory))
+            {
+                var active = _viewModel.ShowHistory ? HistoryGrid : Grid;
+                _viewModel.SetSelection(active.SelectedItems.OfType<DownloadItemViewModel>());
+            }
         };
         Loaded += (_, _) => _viewModel.Initialize();
         SizeChanged += (_, _) => ClampDetailsHeight();
@@ -115,8 +130,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) =>
-        _viewModel.SetSelection(Grid.SelectedItems.OfType<DownloadItemViewModel>());
+    private void OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.DataGrid grid && grid.IsVisible)
+        {
+            _viewModel.SetSelection(grid.SelectedItems.OfType<DownloadItemViewModel>());
+        }
+    }
 
     private const double MinListHeight = 160;
     private bool _detailsSized;
@@ -164,9 +184,10 @@ public partial class MainWindow : Window
     private void OnGridRightButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.OriginalSource is DependencyObject source
-            && FindRowObject(source) is { IsSelected: false } row)
+            && FindRowObject(source) is { IsSelected: false } row
+            && sender is System.Windows.Controls.DataGrid grid)
         {
-            Grid.SelectedItems.Clear();
+            grid.SelectedItems.Clear();
             row.IsSelected = true;
         }
     }

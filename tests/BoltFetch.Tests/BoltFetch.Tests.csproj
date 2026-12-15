@@ -37,6 +37,9 @@
     <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\QueueAutomationViewModel.cs" Link="Desktop\QueueAutomationViewModel.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\ViewModels\ScheduleSettingsViewModel.cs" Link="Desktop\ScheduleSettingsViewModel.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\Services\Formatting.cs" Link="Desktop\Formatting.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\Services\SingleDialogSlot.cs" Link="Desktop\SingleDialogSlot.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\Services\PendingRequestPump.cs" Link="Desktop\PendingRequestPump.cs" />
+    <Compile Include="..\..\src\BoltFetch.Desktop\Services\SupersedingQueue.cs" Link="Desktop\SupersedingQueue.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\Services\FfmpegSetupService.cs" Link="Desktop\FfmpegSetupService.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\Services\YtDlpSetupService.cs" Link="Desktop\YtDlpSetupService.cs" />
     <Compile Include="..\..\src\BoltFetch.Desktop\Services\YouTubeServices.cs" Link="Desktop\YouTubeServices.cs" />

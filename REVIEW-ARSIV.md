@@ -407,3 +407,33 @@ Alınmayanlar: yönlendirme zincirinin tek biletle iki gönderim yapması ve kap
 nadir birleşimler; sonraki faza not.
 
 Kapandı: Faz 27 (2026-12-14).
+
+## Faz 28 — REVİZE 1 (Codex incelemesi: docs/briefs/faz28-codex-review.txt)
+Hepsi uygulanacak:
+1. P1 Geçmiş boş açılıyor: `MainWindow.xaml:512` HistoryHost'taki yerel `Visibility="Collapsed"` DataTrigger'ı eziyor; varsayılanı Style Setter'a taşı. Görünüm geçişini test et (en azından VM/XAML düzeyinde).
+2. P1 Tek onay penceresi çalışmıyor: `App.xaml.cs` Pump `_pumping` iken yeni yakalama kuyrukta bekliyor, SingleDialogSlot'a ulaşmıyor. Yeni yakalama geldiğinde (açık onay varsa) eski onay UI iş parçacığında iptal edilmeli, yeni onay eski ShowDialog döndükten sonra açılmalı. Kuyruktaki sıra/sayaç (_outstanding) bozulmasın; birden çok yakalama art arda gelirse yalnız sonuncusu kalır, aradakiler iptal sayılır. Bu akışı App/Pump düzeyinde test edilebilir bir parçaya ayırıp test et.
+3. P1 Öğrenilen sınırla başlayan devamda TryRecoverLimit sınırı artırınca yeni worker açılmıyor (EnsureWorkers çağrılmıyor); sınır artınca worker sayısı da artmalı. HostMemory'ye yalnız fiilen çalışan değil, kapı sınırı yazılıyorsa bunu da düzelt.
+4. P1 Hatırlanan Retry-After probe deneme süresini yiyor: probe denemesinin zaman aşımı kapı beklemesi bittikten sonra başlamalı (ya da kapı beklemesi probe döngüsünden önce ayrı beklenmeli, durum notu "Sunucu meşgul, N sn" ile).
+5. P2 HostMemory kaydı: ilk probe ve re-probe 429'ları da HostMemory'ye yazılsın; anahtar 429'u veren yanıtın gerçek (yönlendirme sonrası) host'u olsun.
+6. P2 WaitStatus yarışı: Report*/NoteBytes kontrol+yayınlama tek kilit altında; bayt gelmişse eski not yeniden yazılmasın. 429 anında başka gövde açık olduğu için atlanan "Sunucu meşgul" notu, akış bitip worker'lar kapıda beklerken gösterilsin.
+7. P2 Göster/Faz 25: aranan kayıt Geçmiş'te ise aramayı temizleyip Geçmiş'e geç; arşivsizse İndirmeler'e geç. Restore'da yalnız `State == Completed` arşivli olsun (`Archived:true` taşıyan Paused/Failed ana listeye dönsün).
+8. P2 ConnectTimeout testi: indirme başladıktan sonra uç düşsün; hata kodu AllStalled (ya da kullanıcıya aynı mesajı veren kod) ve süre sınırı doğrulansın. Segment bağlantı zaman aşımı yolunda AllStalled yerine RetriesExhausted çıkıyorsa düzelt (kullanıcı mesajı "Sunucu yanıt vermeyi kesti… korundu" olmalı).
+Ayrıca: `transfer_start.connections` etkin (öğrenilmiş) sınırı yazsın.
+
+## Faz 28 — REVİZE 2 (Codex: docs/briefs/faz28-codex-review2.txt)
+1–7. maddeler onaylandı (1 ve 7 tam). Kalan:
+1. P1 HEAD→Range GET geçişinde ikinci istek aynı deneme token'ıyla kapıya giriyor; Retry-After yine probe bütçesini yiyor. Kapı beklemesi her probe isteğinden önce zaman aşımının dışında olsun (HEAD→GET yolu için test).
+2. P1 Çok worker durmuşken ilk tükenen worker RetriesExhausted veriyor: AllStalled kararı başlık almış ama bayt akmayan yanıtları "akıyor" saymasın (NoRecentProgress yeterli ölçüt olsun ya da akış sayacı bayt zamanına göre). Çok worker'lı test + ConnectTimeout dalına gerçekten girildiğini doğrulayan test.
+3. P2 HostMemory: bir oturumun geri kazanımı (sınır artışı) başka oturumun daha yeni 429 kaydını ezmesin. Artış yalnız kayıt o oturumun son gördüğü 429'dan bu yana değişmediyse yazılsın (sürüm/zaman damgası); azaltma her zaman yazılır.
+4. P2 "Sunucu meşgul" yayını: ClosedRemaining kilit altında okunup yayınlansın; süresi dolmuşsa yayınlanmasın.
+5. P2 App.Pump düzeyinde test: açık onay sırasında art arda yakalamalar, _outstanding, yeni modalın açılış sırası (Pump mantığını test edilebilir parçaya ayır).
+
+## Faz 28 — REVİZE 3 (Codex: docs/briefs/faz28-codex-review3.txt)
+1. P1 Probe: HEAD'in CancelAfter zamanlayıcısı GET'in kapı beklemesinde çalışmaya devam ediyor. Her istekte kapı beklemesinden ÖNCE zamanlayıcıyı durdur (CancelAfter(Infinite)), beklemeden sonra yeniden kur. Gerçek zamanlayıcıyla (kısa bütçe < kapı süresi) HEAD→GET testi.
+2. P1 AllStalled: hız sınırı (bucket) beklemesindeki worker'lar varken sağlıklı aktarım AllStalled ile iptal edilebiliyor (REVİZE 2'nin getirdiği gerileme). Karar watchdog'la aynı ölçütü kullansın: hız kovasında bekleyen/kısılan worker'lar "duruk" sayılmaz. MaxBytesPerSecond'lu, StallTimeout'tan uzun kova beklemeli test: AllStalled olmamalı.
+3. P2 HostMemory sürümü: küresel artan sayaç kullan (TTL silip yeniden yaratınca 1'e dönmesin); oturumun sürümü kullandığı sınırı okuduğu anın sürümü olsun, RunAsync'te sonradan alınan daha yeni sürümle eski sınırla geri kazanım yazılmasın.
+4. P2 Doğrudan 429 yolundaki ReportServerBusy(wait) de kapının o anki kalan süresini kilit altında kullansın (ReportServerBusyIfClosed gibi).
+5. P2 Çoklu worker AllStalled testi: aynı anda başlık almış birden çok durmuş gövde (HTTP/1.1 çoklu bağlantı) + ConnectTimeout dalına girildiğini ayırt eden sayaç (yalnız connect-timeout iptallerini say).
+Bundan sonra yalnız P1 için yeni tur yapılacak.
+
+Kapandı: Faz 28
