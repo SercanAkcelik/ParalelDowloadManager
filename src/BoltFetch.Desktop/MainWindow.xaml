@@ -414,7 +414,7 @@
                         </Style.Triggers>
                     </Style>
                 </Grid.Style>
-            <DataGrid x:Name="Grid" Style="{StaticResource DownloadGrid}" ItemsSource="{Binding DownloadsView}" Margin="8,4"
+            <DataGrid x:Name="Grid" Style="{StaticResource DownloadGrid}" ItemsSource="{Binding DownloadsView}" IsSynchronizedWithCurrentItem="False" Margin="8,4"
                       HorizontalScrollBarVisibility="Disabled" SelectionMode="Extended"
                       CanUserResizeRows="False" CanUserResizeColumns="False" CanUserSortColumns="False" CanUserReorderColumns="False"
                       RowHeight="56"
@@ -527,7 +527,7 @@
                 <TextBox x:Name="HistorySearchBox" Margin="16,8,16,4" MaxWidth="360" HorizontalAlignment="Left" Width="360"
                          Text="{Binding HistorySearch, UpdateSourceTrigger=PropertyChanged}"
                          AutomationProperties.Name="Geçmişte ara" ToolTip="Ada ya da klasöre göre ara" />
-                <DataGrid x:Name="HistoryGrid" Grid.Row="1" Style="{StaticResource DownloadGrid}" ItemsSource="{Binding HistoryView}" Margin="8,4"
+                <DataGrid x:Name="HistoryGrid" Grid.Row="1" Style="{StaticResource DownloadGrid}" ItemsSource="{Binding HistoryView}" IsSynchronizedWithCurrentItem="False" Margin="8,4"
                           HorizontalScrollBarVisibility="Disabled" SelectionMode="Extended"
                           CanUserResizeRows="False" CanUserResizeColumns="False" CanUserSortColumns="False" CanUserReorderColumns="False"
                           RowHeight="48"

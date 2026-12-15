@@ -132,7 +132,10 @@ public partial class MainWindow : Window
 
     private void OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (sender is System.Windows.Controls.DataGrid grid && grid.IsVisible)
+        // IsVisible kullanılmaz: açılışta pencere görünmeden gelen seçim olayı atlanır, satır seçili görünür ama komutlar
+        // devre dışı kalırdı (rc6). Ölçüt, görünüm durumuna göre etkin liste.
+        if (sender is System.Windows.Controls.DataGrid grid
+            && ReferenceEquals(grid, _viewModel.ShowHistory ? HistoryGrid : Grid))
         {
             _viewModel.SetSelection(grid.SelectedItems.OfType<DownloadItemViewModel>());
         }
