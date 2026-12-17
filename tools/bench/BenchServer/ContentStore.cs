@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
-using BoltFetch.Tests.TestServer;
+using Pdm.Tests.TestServer;
 
-namespace BoltFetch.BenchServer;
+namespace Pdm.BenchServer;
 
 /// <summary>
 /// Tüm senaryolar tek seed kullanır, böylece küçük boyutlar büyüğün önekidir: tek bellek tamponu üretilir,

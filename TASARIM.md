@@ -1,21 +1,21 @@
-# BoltFetch — Teknik Tasarım (Nihai Uygulama Planı)
+# PDM — Teknik Tasarım (Nihai Uygulama Planı)
 
 > Kaynak: kullanıcının ikinci tur mimari incelemesi. Bu dosya **kurallar** belgesidir; faz takibi `PLAN.md` içindedir.
 > Uygulayıcı her fazda ilgili bölümleri buradan okur. Kurallar burada değiştirilmez; değişiklik gerekiyorsa REVIEW.md'ye not düşülür.
 
 ## 0. Ortam ve Proje Kararları
 - Hedef framework: `.NET 10 (LTS)` — `net10.0` (kurulum: `winget install Microsoft.DotNet.SDK.10`)
-- Proje konumu: `C:\dev\BoltFetch` (OneDrive dışında). Test/benchmark geçici dosyaları `%TEMP%\BoltFetchBench` altında.
-- Ad ve lisans: `BoltFetch`, MIT. Yayımlamadan önce GitHub/NuGet isim uygunluğu kontrol edilecek.
+- Proje konumu: `C:\dev\PDM` (OneDrive dışında). Test/benchmark geçici dosyaları `%TEMP%\PdmBench` altında.
+- Ad ve lisans: `PDM`, MIT. Yayımlamadan önce GitHub/NuGet isim uygunluğu kontrol edilecek.
 
 ## 1. Proje Yapısı
 ```
-C:\dev\BoltFetch\
-├── BoltFetch.sln
+C:\dev\PDM\
+├── Pdm.sln
 ├── LICENSE                                 # MIT
 ├── README.md
 ├── src/
-│   ├── BoltFetch.Core/                     # net10.0, Native AOT & trimming uyumlu
+│   ├── Pdm.Core/                     # net10.0, Native AOT & trimming uyumlu
 │   │   ├── Engine/
 │   │   │   ├── DownloadEngine.cs           # Orkestrasyon, dosya kilidi, Ctrl+C güvenli kapatma
 │   │   │   ├── HttpProbe.cs                # Manuel redirect (303->GET dahil), HEAD/Range(0-0)
@@ -35,14 +35,14 @@ C:\dev\BoltFetch\
 │   │       ├── DownloadRequest.cs          # KeepHeadersOnRedirect dahil tüm seçenekler
 │   │       ├── DownloadMetadata.cs         # System.Text.Json Source Generator
 │   │       └── DownloadResult.cs
-│   └── BoltFetch.Cli/                      # System.CommandLine 2.0 + Spectre.Console (yalnız çizim)
+│   └── Pdm.Cli/                      # System.CommandLine 2.0 + Spectre.Console (yalnız çizim)
 │       ├── app.manifest                    # longPathAware=true
 │       ├── Program.cs                      # download, resume, probe, benchmark
 │       ├── Commands/DownloadCommand.cs     # --header, --cookie, --sha256, --http, --max-speed
 │       ├── Commands/ProbeCommand.cs
 │       ├── Commands/BenchmarkCommand.cs    # aria2c -x N -s N & curl karşılaştırması
 │       └── UI/ConsoleProgressRenderer.cs
-└── tests/BoltFetch.Tests/                  # xUnit + yerel Kestrel test sunucusu
+└── tests/Pdm.Tests/                  # xUnit + yerel Kestrel test sunucusu
     ├── TestServer/MockDownloadServer.cs    # 200-ignore, değişen boyut, 403/410 süreli URL, yavaş/kopan soket
     ├── RangeValidationTests.cs
     ├── WorkStealingTests.cs
@@ -103,4 +103,4 @@ C:\dev\BoltFetch\
 - CLI ayrıştırma: `System.CommandLine` 2.0 (Spectre.Console.Cli değil). `Spectre.Console` yalnız tablo/progress çizimi.
 - JSON: `System.Text.Json` Source Generator (`[JsonSerializable]`).
 - `--http 3`: başlamadan `QuicConnection.IsSupported` kontrolü; yoksa anlaşılır hata.
-- `benchmark`: `aria2c -x N -s N` eşit N, `curl` tek bağlantı baseline; 1 ısınma turu, karıştırılmış araç sırası, `%TEMP%\BoltFetchBench`, tur sonu boyut/SHA-256 kontrolü ve temizlik.
+- `benchmark`: `aria2c -x N -s N` eşit N, `curl` tek bağlantı baseline; 1 ısınma turu, karıştırılmış araç sırası, `%TEMP%\PdmBench`, tur sonu boyut/SHA-256 kontrolü ve temizlik.

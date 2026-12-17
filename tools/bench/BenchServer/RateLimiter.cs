@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace BoltFetch.BenchServer;
+namespace Pdm.BenchServer;
 
 /// <summary>
 /// Sanal saatli hız sınırlayıcı. Take() ilgili baytı göndermeden önce beklenecek süreyi döner; küçük bir

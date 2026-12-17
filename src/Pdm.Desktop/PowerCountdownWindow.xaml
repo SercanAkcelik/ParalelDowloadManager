@@ -1,0 +1,27 @@
+<Window x:Class="Pdm.Desktop.PowerCountdownWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Icon="Assets/PDM.ico" Title="Kuyruk tamamlandı" Width="380" SizeToContent="Height"
+        Style="{StaticResource DialogWindow}"
+        WindowStartupLocation="CenterScreen" ResizeMode="NoResize" Topmost="True">
+    <Window.InputBindings>
+        <KeyBinding Key="Escape" Command="{Binding CancelCountdownCommand}" />
+    </Window.InputBindings>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Margin="24">
+            <TextBlock Text="{Binding CountdownMessage}" Style="{StaticResource BodyText}" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding RemainingSeconds, StringFormat={}{0} saniye kaldı}"
+                       Style="{StaticResource TitleText}" Margin="0,8,0,0" />
+        </StackPanel>
+
+        <Border Grid.Row="1" Style="{StaticResource DialogFooter}">
+            <Button Content="İptal" Command="{Binding CancelCountdownCommand}"
+                    Style="{StaticResource SecondaryButton}" IsDefault="True" HorizontalAlignment="Right" />
+        </Border>
+    </Grid>
+</Window>

@@ -6,9 +6,9 @@
     <LangVersion>latest</LangVersion>
     <AnalysisLevel>latest</AnalysisLevel>
     <Version>1.0.0</Version>
-    <Product>BoltFetch</Product>
-    <Company>BoltFetch contributors</Company>
-    <Copyright>Copyright (c) 2026 BoltFetch contributors</Copyright>
+    <Product>PDM</Product>
+    <Company>PDM contributors</Company>
+    <Copyright>Copyright (c) 2026 PDM contributors</Copyright>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 </Project>

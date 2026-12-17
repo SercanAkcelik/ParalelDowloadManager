@@ -1,4 +1,4 @@
-namespace BoltFetch.BenchServer;
+namespace Pdm.BenchServer;
 
 /// <summary>Bir TCP bağlantısının durumu (Kestrel ConnectionId'ye bağlı).</summary>
 internal sealed class ConnState(string id, int index)

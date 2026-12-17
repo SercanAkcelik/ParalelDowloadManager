@@ -4,7 +4,7 @@
 
 var extensionApi = globalThis.browser || globalThis.chrome;
 
-var BOLTFETCH_HOST = "com.boltfetch.host";
+var PDM_HOST = "com.pdm.host";
 var REFRESH_WINDOW_MS = 2 * 60 * 1000;
 var ALL_SITES = { origins: ["http://*/*", "https://*/*"] };
 var MEDIA_PERMISSIONS = { origins: ALL_SITES.origins, permissions: ["webRequest"] };

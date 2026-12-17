@@ -194,7 +194,7 @@ publish/
 # but database connection strings (with potential passwords) will be unencrypted
 *.pubxml
 # Uygulamanın yayın profili depoda tutulur
-!src/BoltFetch.Desktop/Properties/PublishProfiles/*.pubxml
+!src/Pdm.Desktop/Properties/PublishProfiles/*.pubxml
 *.publishproj
 
 # Microsoft Azure Web App publish settings. Comment the next line if you want to

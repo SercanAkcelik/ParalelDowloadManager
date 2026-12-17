@@ -12,7 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Logging;
 
-namespace BoltFetch.BenchServer;
+namespace Pdm.BenchServer;
 
 public sealed class BenchOptions
 {

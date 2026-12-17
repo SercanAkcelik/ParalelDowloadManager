@@ -88,7 +88,7 @@ function browserFixture() {
         onInstalled: event("installed"),
         onStartup: event("startup"),
         async sendNativeMessage(host, message) {
-          assert.equal(host, "com.boltfetch.host");
+          assert.equal(host, "com.pdm.host");
           state.sent.push(structuredClone(message));
           return state.nativeReply();
         }
@@ -185,7 +185,7 @@ for (const firefox of [false, true]) {
     const background = start(firefox);
     await background.emit("download", download);
     if (!firefox) { assert.deepEqual(await background.determine(download), []); }
-    await background.emit("menu", { menuItemId: "boltfetch-download", linkUrl: download.url });
+    await background.emit("menu", { menuItemId: "pdm-download", linkUrl: download.url });
     assert.deepEqual(state.sent.map(message => message.start), [false, false]);
   });
 }

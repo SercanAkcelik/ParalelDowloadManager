@@ -27,40 +27,40 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
   - Beklenen: Birkaç saniye içinde tepsi simgesi geri gelir.
 
 - [ ] **Windows ile başlat**: Ayar açılır, oturum kapatılıp açılınca uygulama tepside gizli başlar; ayar kapatılınca Run değeri silinir.
-  - Nasıl: Ayarlardan "Windows ile başlat"ı açın, oturumu kapatıp açın; sonra ayarı kapatıp `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` altındaki `BoltFetch` değerine bakın.
-  - Beklenen: Oturum açılınca pencere görünmez, simge tepsidedir; ayar kapatıldıktan sonra `BoltFetch` değeri yoktur.
+  - Nasıl: Ayarlardan "Windows ile başlat"ı açın, oturumu kapatıp açın; sonra ayarı kapatıp `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` altındaki `PDM` değerine bakın.
+  - Beklenen: Oturum açılınca pencere görünmez, simge tepsidedir; ayar kapatıldıktan sonra `PDM` değeri yoktur.
 
 - [ ] **Pano izleme (açıkken)**: Tarayıcıda bir indirme URL'si kopyalanınca bildirim ya da öneri çıkar.
   - Nasıl: Ayarlardan pano izlemeyi açın; tarayıcıda büyük bir dosyanın bağlantısını kopyalayın.
   - Beklenen: Bildirim ya da URL ekle önerisi görünür.
 
 - [ ] **Kaldırma sonrası temizlik**: Run değeri ve veri klasörü yok.
-  - Nasıl: Uygulamayı kapatın; README'deki "Kaldırma" adımlarını uygulayın; ardından Run değerine ve `%LOCALAPPDATA%\BoltFetch` klasörüne bakın.
-  - Beklenen: `BoltFetch` Run değeri ve `%LOCALAPPDATA%\BoltFetch` klasörü bulunmaz.
+  - Nasıl: Uygulamayı kapatın; README'deki "Kaldırma" adımlarını uygulayın; ardından Run değerine ve `%LOCALAPPDATA%\PDM` klasörüne bakın.
+  - Beklenen: `PDM` Run değeri ve `%LOCALAPPDATA%\PDM` klasörü bulunmaz.
 
 ## Faz 13 — tarayıcı
 
 - [ ] **Paketlenmemiş yükleme ve kimlik (Chrome ve Edge)**: Uzantı yüklenir, kimlik `ifbafkhbhlfifffhpiihnnfaocgadlfc` görünür.
-  - Nasıl: `BoltFetch.exe --register-browser` çalıştırın; `chrome://extensions` ve `edge://extensions` > Geliştirici modu > Paketlenmemiş öğe yükle > `extension` klasörü.
+  - Nasıl: `PDM.exe --register-browser` çalıştırın; `chrome://extensions` ve `edge://extensions` > Geliştirici modu > Paketlenmemiş öğe yükle > `extension` klasörü.
   - Beklenen: Her iki tarayıcıda hatasız yüklenir ve kimlik eşleşir.
 
-- [ ] **Bağlam menüsü (bağlantı, resim, video, ses)**: "BoltFetch ile indir" dört türde de çıkar ve URL ile dolu BoltFetch Ekle penceresini açar.
+- [ ] **Bağlam menüsü (bağlantı, resim, video, ses)**: "PDM ile indir" dört türde de çıkar ve URL ile dolu PDM Ekle penceresini açar.
   - Nasıl: Bir bağlantıya, resme, video ve ses öğesine sağ tıklayın; seçin. blob: bir video üzerinde de deneyin.
   - Beklenen: http/https öğelerde Ekle penceresi açılır; blob:/data: öğede simgede "!" rozeti çıkar.
 
-- [ ] **Uygulama kapalıyken bağlam menüsü**: BoltFetch açılır; tarayıcı ya da host kapanınca BoltFetch yaşamaya devam eder (job nesnesi).
-  - Nasıl: BoltFetch'i kapatın; menüden bir bağlantı gönderin; Ekle penceresi gelince tarayıcıyı kapatın.
-  - Beklenen: BoltFetch (tepside) açık kalır, pencere ve kuyruk bozulmaz.
+- [ ] **Uygulama kapalıyken bağlam menüsü**: PDM açılır; tarayıcı ya da host kapanınca PDM yaşamaya devam eder (job nesnesi).
+  - Nasıl: PDM'yi kapatın; menüden bir bağlantı gönderin; Ekle penceresi gelince tarayıcıyı kapatın.
+  - Beklenen: PDM (tepside) açık kalır, pencere ve kuyruk bozulmaz.
 
-- [ ] **Otomatik yakalama**: Açıkken listedeki uzantılı, eşiği aşan indirmeler BoltFetch'e geçer; kapalıyken tarayıcı indirir.
+- [ ] **Otomatik yakalama**: Açıkken listedeki uzantılı, eşiği aşan indirmeler PDM'ye geçer; kapalıyken tarayıcı indirir.
   - Nasıl: Açılır pencerede açın; bir `.zip` (>1 MB), küçük bir `.zip` (<1 MB) ve uzantı listesinde olmayan bir dosya indirin; sonra kapatıp tekrar deneyin. Eşiği değiştirip deneyin.
-  - Beklenen: Uyan indirme BoltFetch'te görünür ve tarayıcıdaki kayıt silinir; uymayanlar ve kapalıyken tüm indirmeler tarayıcıda sürer.
+  - Beklenen: Uyan indirme PDM'de görünür ve tarayıcıdaki kayıt silinir; uymayanlar ve kapalıyken tüm indirmeler tarayıcıda sürer.
 
-- [ ] **BoltFetch ulaşılamazken tarayıcı indirmesi**: Kayıt yokken (`--unregister-browser`) ya da BoltFetch kurulu değilken otomatik yakalama açıkken indirme tarayıcıda devam eder.
+- [ ] **PDM ulaşılamazken tarayıcı indirmesi**: Kayıt yokken (`--unregister-browser`) ya da PDM kurulu değilken otomatik yakalama açıkken indirme tarayıcıda devam eder.
   - Beklenen: İndirme kısa bir duraklamadan sonra tamamlanır; simgede "!" rozeti çıkar.
 
 - [ ] **Cookie seçeneği**: Açılırken izin istemi gelir; oturum gerektiren bir indirme çalışır; kapatınca izin geri alınır.
-  - Nasıl: Açılır pencerede "Cookie'leri aktar"ı açın, izni verin; giriş gerektiren bir sitede dosyaya sağ tık > BoltFetch ile indir.
+  - Nasıl: Açılır pencerede "Cookie'leri aktar"ı açın, izni verin; giriş gerektiren bir sitede dosyaya sağ tık > PDM ile indir.
   - Beklenen: İndirme oturumla başarılı olur; seçenek kapalıyken aynı indirme oturum açılmadığı için başarısız olur.
 
 - [ ] **Ayarlar > Tarayıcı entegrasyonu**: Kaydet/Kaldır düğmeleri çalışır, durum metni güncellenir.
@@ -72,8 +72,8 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
   - Beklenen: Yeni siteye Cookie/Referer gitmez.
 
 - [ ] **`--unregister-browser` sonrası**: Uzantı "host bulunamadı" hatası gösterir.
-  - Nasıl: `BoltFetch.exe --unregister-browser`; tarayıcıyı yeniden başlatıp menüden bir indirme gönderin.
-  - Beklenen: Simgede "!" rozeti ve BoltFetch ana bilgisayar uygulamasının bulunamadığını söyleyen mesaj.
+  - Nasıl: `PDM.exe --unregister-browser`; tarayıcıyı yeniden başlatıp menüden bir indirme gönderin.
+  - Beklenen: Simgede "!" rozeti ve PDM ana bilgisayar uygulamasının bulunamadığını söyleyen mesaj.
 
 ## Faz 16a — "İndirme tamamlandı" penceresi
 
@@ -122,16 +122,16 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
 - [ ] **Ayarlar ve gün seçimi.** Ayarlar → Zamanlayıcı'da etkin kutusunu işaretleyin. Geçersiz saat, iki boş saat ve hiç gün seçilmemiş durumlarda kaydı ayrı ayrı deneyin. Her durumda hata gösterilmeli. Tek saatle ve seçili günlerle kaydedin. Uygulama yeniden açılınca saat, gün, etkinlik ve uyku engelleme tercihleri korunmalı.
 - [ ] **Başlatma ve durdurma.** Bugünü seçin, yakın bir başlama ve durma saati ayarlayın ve duraklatılmış bir indirme hazırlayın. Başlama saatinde indirme devam etmeli, durma saatinde çalışan ve sırada bekleyen öğeler duraklamalı. Kimlik bilgisi bekleyen öğe duraklatılmış kalmalı. Başlama saati durma saatinden sonraysa durma seçili başlangıç gününün ertesi günü gerçekleşmeli.
 - [ ] **Duraklatma sonrası bitiş.** İlk indirme bitince ikincisi çalışırken elle veya zamanlayıcıyla kuyruğu duraklatın. “Kuyruk bitince” seçimi açıkken geri sayım çıkmamalı. Duraklatılan indirmeyi devam ettirip tamamlayınca tek geri sayım çıkmalı.
-- [ ] **Bitiş seçimi ve iptal.** “Hiçbiri” ile başarılı bir indirmeyi tamamlayın. Geri sayım çıkmamalı. “Uyku” ve “Kapat” seçeneklerinin uyarılarını ana pencerede ve yeniden açılışta kontrol edin. “Çık” seçeneğiyle bir indirmeyi tamamlayın. Pencere 60 saniyeden saymalı ve tepsideyken de görünmeli. Ayrı denemelerde İptal düğmesi, Esc ve pencerenin kapatma düğmesini kullanın. Her iptalde 60 saniye geçtikten sonra BoltFetch açık kalmalı.
+- [ ] **Bitiş seçimi ve iptal.** “Hiçbiri” ile başarılı bir indirmeyi tamamlayın. Geri sayım çıkmamalı. “Uyku” ve “Kapat” seçeneklerinin uyarılarını ana pencerede ve yeniden açılışta kontrol edin. “Çık” seçeneğiyle bir indirmeyi tamamlayın. Pencere 60 saniyeden saymalı ve tepsideyken de görünmeli. Ayrı denemelerde İptal düğmesi, Esc ve pencerenin kapatma düğmesini kullanın. Her iptalde 60 saniye geçtikten sonra PDM açık kalmalı.
 - [ ] **Otomatik uyku engeli.** Windows otomatik uyku süresini kısa tutup uzun bir indirme başlatın. “İndirme sürerken otomatik uykuyu engelle” açıkken indirme boyunca sistem uyanık kalmalı. İndirme duraklatıldığında, tamamlandığında veya ayar kapatıldığında normal otomatik uyku davranışı geri gelmeli.
 - [ ] **Gerçek güç eylemleri yalnız kullanıcı tarafından elle denenir.** Açık belgelerinizi kaydedin. “Uyku” ve “Kapat” seçeneklerini ayrı oturumlarda, küçük bir deneme indirmesiyle seçin. Süre dolana kadar beklediğinizde seçili güç eylemi gerçekleşmeli. Deneme bitince seçimi “Hiçbiri”ne alın.
 
 ## Faz 20 — Firefox uzantısı
 
-- [ ] Depo kökünde `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\extension\Package-Firefox.ps1` komutunu çalıştırın. `publish/extension-firefox/` ve `publish/boltfetch-firefox.zip` oluşmalı.
+- [ ] Depo kökünde `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\extension\Package-Firefox.ps1` komutunu çalıştırın. `publish/extension-firefox/` ve `publish/pdm-firefox.zip` oluşmalı.
 - [ ] Firefox 128 veya sonrasında `about:debugging#/runtime/this-firefox` adresini açın. **Geçici Eklenti Yükle** ile `publish/extension-firefox/manifest.json` dosyasını seçin. Uzantı kimliği `boltfetch@boltfetch.app` olmalı.
-- [ ] BoltFetch'te **Ayarlar → Tarayıcı entegrasyonu → Kaydet** düğmesine basın. `HKCU\Software\Mozilla\NativeMessagingHosts\com.boltfetch.host` anahtarının varsayılan değeri, `%LOCALAPPDATA%\BoltFetch\native-host\com.boltfetch.host.firefox.json` dosyasına işaret etmeli.
-- [ ] Uzantının açılır penceresinde **Sormadan başlat** seçeneğini açın. Firefox'ta bir HTTP(S) dosya bağlantısına sağ tıklayıp **BoltFetch ile indir** seçeneğini kullanın. İndirme BoltFetch'te başlamalı.
+- [ ] PDM'de **Ayarlar → Tarayıcı entegrasyonu → Kaydet** düğmesine basın. `HKCU\Software\Mozilla\NativeMessagingHosts\com.pdm.host` anahtarının varsayılan değeri, `%LOCALAPPDATA%\PDM\native-host\com.pdm.host.firefox.json` dosyasına işaret etmeli.
+- [ ] Uzantının açılır penceresinde **Sormadan başlat** seçeneğini açın. Firefox'ta bir HTTP(S) dosya bağlantısına sağ tıklayıp **PDM ile indir** seçeneğini kullanın. İndirme PDM'de başlamalı.
 - [ ] Açılır pencerede **Cookie'leri aktar** seçeneğine tıklayın. Firefox'un site erişimi istemi gelmeli. İzin verilirse seçenek açık kalmalı, istem reddedilirse seçenek kapanmalı. Seçeneği kapattığınızda verilen izin geri alınmalı.
 - [ ] **Kalıcı kurulum (kullanıcı işi).** Firefox paketini kendi AMO hesabınızla `web-ext sign --channel=unlisted` veya AMO'nun **kendi dağıtımın (unlisted)** akışı üzerinden imzalayın.
 
@@ -139,26 +139,26 @@ Otomatik ya da ekran denetimiyle doğrulanamayan maddeler. Her maddeyi deneyip [
 
 - [ ] Chrome/Edge'de güncel uzantıyı yükleyin veya Firefox'ta Faz 20'deki paketleme adımlarını izleyin. **Bu sayfadaki videolar** bölümünde algılama kapalı görünmeli. **Sayfadaki videoları algıla** seçeneğini açıp erişim istemini reddedin. Liste boş kalmalı. Tekrar açıp erişim verin.
 - [ ] Seçtiğiniz DRM'siz HLS test akışını bir oynatıcı sayfasında başlatın. Örneğin [hls.js demo oynatıcısı](https://hlsjs.video-dev.org/demo/) hazır akışlar sunar. İzni oynatma sırasında verdiyseniz sayfayı yenileyin. Açılır pencerede HLS etiketi, kısaltılmış adres ve sayfa başlığı görünmeli. Ana liste varyantların üstünde yer almalı ve rozet liste sayısını göstermeli. `.ts` ve `.m4s` parçaları ayrı satır olarak görünmemeli.
-- [ ] HLS ana listesinin yanındaki **BoltFetch ile indir** düğmesine basın. Masaüstünde HLS öğesi açılmalı veya **Sormadan başlat** ayarına göre doğrudan başlamalı. Önerilen ad sayfa başlığından türemeli. Bir DASH test akışında DASH etiketi görünmeli ve indirme düğmesi etkin olmalı (Faz 21c).
+- [ ] HLS ana listesinin yanındaki **PDM ile indir** düğmesine basın. Masaüstünde HLS öğesi açılmalı veya **Sormadan başlat** ayarına göre doğrudan başlamalı. Önerilen ad sayfa başlığından türemeli. Bir DASH test akışında DASH etiketi görünmeli ve indirme düğmesi etkin olmalı (Faz 21c).
 - [ ] İkinci bir sekmeye geçin, ilk sekmeye dönün ve başka bir adrese gidin. İlk listenin ve sayının yalnız ilk sayfa için göründüğünü doğrulayın. Algılamayı kapatınca liste ve sayı silinmeli, tarayıcı site iznini geri almalı. Cookie aktarımı açıksa o da kapanmalı.
 
 ## Faz 21c — DASH ve ayrı sesli HLS (ffmpeg)
 
-- [ ] ffmpeg'i **yüklü değilken** (PATH'te yok, `%LOCALAPPDATA%\BoltFetch\tools\ffmpeg` boş) **Ayarlar → ffmpeg** satırında “Bulunamadı” yazmalı.
-- [ ] **İndir ve kur…** düğmesine basın. Onay penceresinde kaynak adres, yaklaşık boyut, **GPL** lisansı ve “BoltFetch bu dosyayı GitHub'daki BtbN/FFmpeg-Builds sürümünden indirir” cümlesi görünmeli. **Hayır** deyin: hiçbir şey indirilmemeli, satır “Bulunamadı” kalmalı.
+- [ ] ffmpeg'i **yüklü değilken** (PATH'te yok, `%LOCALAPPDATA%\PDM\tools\ffmpeg` boş) **Ayarlar → ffmpeg** satırında “Bulunamadı” yazmalı.
+- [ ] **İndir ve kur…** düğmesine basın. Onay penceresinde kaynak adres, yaklaşık boyut, **GPL** lisansı ve “PDM bu dosyayı GitHub'daki BtbN/FFmpeg-Builds sürümünden indirir” cümlesi görünmeli. **Hayır** deyin: hiçbir şey indirilmemeli, satır “Bulunamadı” kalmalı.
 - [ ] Yeniden **İndir ve kur…** → **Evet**. İlerleme penceresi açılmalı ve **İptal** çalışmalı. Bir kez daha kurup tamamlayın: satır “Bulundu: …\tools\ffmpeg\ffmpeg.exe” olmalı. **Gözat…** ile elle bir `ffmpeg.exe` seçince yol satıra yazılmalı; başka adlı bir dosya kaydederken reddedilmeli.
 - [ ] Bir DASH (.mpd) test akışının adresini **URL ekle** penceresine yapıştırın. “DASH akışı” etiketi ve kalite listesi görünmeli. Ekleyin: öğe satırında **DASH** rozeti, indirme sürerken ilerleme ve “~” boyut, bitince tek `.mp4` dosyası. Dosya oynatıcıda **hem görüntü hem ses** vermeli. Duraklat/devam, **Dosyayla birlikte sil** (parça klasörü ve `.dash.json` kalmamalı) ve uygulamayı kapatıp açıp devam ettirmeyi deneyin.
 - [ ] Ses ayrı akışta olan bir HLS ana listesi (`#EXT-X-MEDIA:TYPE=AUDIO,URI=…`) ekleyin. ffmpeg yokken öğe indirmeye başlamadan **Ses ve görüntüyü birleştirmek için ffmpeg gerekli** hatasıyla düşmeli ve **ffmpeg'i kur** düğmesi görünmeli; onaylayıp kurunca öğe kendiliğinden yeniden denenmeli. Çıktı `.mp4` olmalı ve oynatıcıda ses ile görüntü eşzamanlı çalmalı.
-- [ ] Uzantıda bir DASH sayfası algılandığında açılır penceredeki **BoltFetch ile indir** düğmesi etkin olmalı; masaüstünde “DASH akışı” olarak açılmalı.
+- [ ] Uzantıda bir DASH sayfası algılandığında açılır penceredeki **PDM ile indir** düğmesi etkin olmalı; masaüstünde “DASH akışı” olarak açılmalı.
 
 ## Faz 21d — YouTube (yt-dlp)
 
-- [ ] yt-dlp **yüklü değilken** (PATH'te yok, `%LOCALAPPDATA%\BoltFetch\tools\yt-dlp` boş) **Ayarlar → yt-dlp** satırında “Bulunamadı” yazmalı. **İndir ve kur…** → onay penceresinde kaynak `github.com/yt-dlp/yt-dlp`, ~18 MB, **Unlicense** ve kullanım şartları notu görünmeli (ffmpeg metni olmamalı). **Hayır** deyin: hiçbir şey indirilmemeli. Sonra **Evet** ile kurun (ilerleme/iptal çalışmalı); **Sürümü denetle** sürümü göstermeli, 60 günden eskiyse güncelleme uyarısı çıkmalı; **Güncelle…** aynı onay akışını izlemeli.
-- [ ] **URL ekle** penceresine bir YouTube izleme adresi (`youtube.com/watch?v=…`, `youtu.be/…`, `shorts/…`) yapıştırın. İlk kullanımda kullanım şartları notu bir kez görünmeli. yt-dlp yoksa “yt-dlp'yi kur…” önerilmeli; varsa birkaç saniye içinde başlık ve **kalite listesi** (En iyi, 1080p, 720p…, Yalnız ses) gelmeli ve ad başlıktan türemeli. Kurulu yt-dlp, BoltFetch'in kendi kopyası ve 60 günden eskiyse “güncellensin mi?” sorulmalı; **Hayır** → mevcut sürümle devam.
+- [ ] yt-dlp **yüklü değilken** (PATH'te yok, `%LOCALAPPDATA%\PDM\tools\yt-dlp` boş) **Ayarlar → yt-dlp** satırında “Bulunamadı” yazmalı. **İndir ve kur…** → onay penceresinde kaynak `github.com/yt-dlp/yt-dlp`, ~18 MB, **Unlicense** ve kullanım şartları notu görünmeli (ffmpeg metni olmamalı). **Hayır** deyin: hiçbir şey indirilmemeli. Sonra **Evet** ile kurun (ilerleme/iptal çalışmalı); **Sürümü denetle** sürümü göstermeli, 60 günden eskiyse güncelleme uyarısı çıkmalı; **Güncelle…** aynı onay akışını izlemeli.
+- [ ] **URL ekle** penceresine bir YouTube izleme adresi (`youtube.com/watch?v=…`, `youtu.be/…`, `shorts/…`) yapıştırın. İlk kullanımda kullanım şartları notu bir kez görünmeli. yt-dlp yoksa “yt-dlp'yi kur…” önerilmeli; varsa birkaç saniye içinde başlık ve **kalite listesi** (En iyi, 1080p, 720p…, Yalnız ses) gelmeli ve ad başlıktan türemeli. Kurulu yt-dlp, PDM'nin kendi kopyası ve 60 günden eskiyse “güncellensin mi?” sorulmalı; **Hayır** → mevcut sürümle devam.
 - [ ] ffmpeg **yokken** ses+görüntü ayrı bir kalite seçin: “ffmpeg'i kur…” önerilmeli. Canlı yayın adresinde açık hata görünmeli ve **Ekle** kapalı kalmalı. Oynatma listesi / kanal adresi YouTube video olarak tanınmamalı.
-- [ ] Bir videoyu (hakkınız olan bir içerik) ekleyin: öğede **YouTube** rozeti, ilerleme ve “~” boyut; bitince tek dosya hedef klasörde, **ses ve görüntü birlikte** oynamalı. Hedef klasörde indirme sürerken `.boltfetch-…` hazırlık klasörü olmalı, bitince kalmamalı. Aynı ad doluysa `ad (1).uzantı` olmalı (kapsayıcı yt-dlp'nin seçimidir: mp4, webm ya da mkv olabilir).
+- [ ] Bir videoyu (hakkınız olan bir içerik) ekleyin: öğede **YouTube** rozeti, ilerleme ve “~” boyut; bitince tek dosya hedef klasörde, **ses ve görüntü birlikte** oynamalı. Hedef klasörde indirme sürerken `.pdm-…` hazırlık klasörü olmalı, bitince kalmamalı. Aynı ad doluysa `ad (1).uzantı` olmalı (kapsayıcı yt-dlp'nin seçimidir: mp4, webm ya da mkv olabilir).
 - [ ] İndirme sürerken **Duraklat** → süreç kapanmalı (Görev Yöneticisi'nde yt-dlp kalmamalı), **Devam** kaldığı yerden sürmeli. Uygulamayı kapatıp açın, devam ettirin. Duraklatılmış öğeyi **Dosyayla birlikte sil**: hazırlık klasörü silinmeli, hedefteki başka dosyalara dokunulmamalı.
-- [ ] Tarayıcı uzantısı: YouTube izleme sayfasında açılır pencerede **Bu videoyu BoltFetch ile indir** düğmesi görünmeli (başka sitede görünmemeli; tarayıcı yalnız “etkin sekme” izni kullanır, ek uyarı çıkmamalı). Düğme masaüstünde YouTube öğesini açmalı (**Sormadan başlat** açıksa en iyi kaliteyle doğrudan başlamalı).
+- [ ] Tarayıcı uzantısı: YouTube izleme sayfasında açılır pencerede **Bu videoyu PDM ile indir** düğmesi görünmeli (başka sitede görünmemeli; tarayıcı yalnız “etkin sekme” izni kullanır, ek uyarı çıkmamalı). Düğme masaüstünde YouTube öğesini açmalı (**Sormadan başlat** açıksa en iyi kaliteyle doğrudan başlamalı).
 
 ## Bilinen gözlemler
 

@@ -1,0 +1,9 @@
+
+codex
+- **P1** İlk açılışta `PDM.migrating-*` desenine uyan bir saatten eski her klasör özyinelemeli siliniyor. Bu, `PDM.migrating-backup` gibi kullanıcı yedeklerini silebilir. İkinci örnek, bir saati aşan etkin kopyayı da silebilir. [DataDirectoryMigration.cs:115](/C:/dev/BoltFetch/src/Pdm.Core/Migration/DataDirectoryMigration.cs:115)
+- **P2** `queue.json` veya `settings.json` sembolik bağlantıysa kopyada sessizce atlanıyor. Eksik hedef başarıyla `PDM` olarak yayımlanıyor ve sonraki açılışlarda geçiş atlanıyor. [DataDirectoryMigration.cs:50](/C:/dev/BoltFetch/src/Pdm.Core/Migration/DataDirectoryMigration.cs:50) · [DataDirectoryMigration.cs:91](/C:/dev/BoltFetch/src/Pdm.Core/Migration/DataDirectoryMigration.cs:91)
+- **P2** BoltFetch açıkken geçiş başlayabiliyor. Kopya alındıktan sonra eski süreç kuyruğu veya ayarları kaydederse bu değişiklikler PDM’ye geçmiyor. PDM’nin yeni mutex adı iki sürümün birlikte çalışmasına izin veriyor. [App.xaml.cs:72](/C:/dev/BoltFetch/src/Pdm.Desktop/App.xaml.cs:72) · [SingleInstancePipe.cs:33](/C:/dev/BoltFetch/src/Pdm.Core/Ipc/SingleInstancePipe.cs:33)
+- **P2** Yeni anahtarlar ve JSON’lar eşleşiyorsa `GetState()` host exe kayıpken de `Registered` dönüyor. Geçiş bu durumda `Register()` çağrısını atlayıp çalışan eski köprünün anahtarlarını silebiliyor. [BrowserRegistration.cs:141](/C:/dev/BoltFetch/src/Pdm.Core/Integration/BrowserRegistration.cs:141) · [BrowserRegistration.cs:202](/C:/dev/BoltFetch/src/Pdm.Core/Integration/BrowserRegistration.cs:202)
+- **P2** İlk geçişten önce tarayıcı kaydını kaldırmak eski anahtarları bırakıyor. Sonraki normal açılış, otomatik kayıt kapalı olsa bile bu anahtarlardan yeni kaydı yeniden oluşturuyor. [BrowserRegistration.cs:160](/C:/dev/BoltFetch/src/Pdm.Core/Integration/BrowserRegistration.cs:160) · [BrowserIntegration.cs:37](/C:/dev/BoltFetch/src/Pdm.Desktop/Services/BrowserIntegration.cs:37)
+
+**REVİZE**

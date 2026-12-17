@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  BoltFetch yayin betigi: CLI (Native AOT) + Desktop (self-contained tek dosya) + tarayici native host'u (Native AOT, Desktop'un yanina) -> publish\cli, publish\desktop.
+  PDM yayin betigi: CLI (Native AOT) + Desktop (self-contained tek dosya) + tarayici native host'u (Native AOT, Desktop'un yanina) -> publish\cli, publish\desktop.
 .NOTES
   Windows PowerShell 5.1 uyumlu. Yalniz publish\cli ve publish\desktop temizlenir (publish\ altindaki diger icerige dokunulmaz).
   Uyarilar hata sayilir (-warnaserror). Native AOT icin Visual Studio C++ araclari gerekir.
@@ -34,18 +34,18 @@ function Invoke-DotNet {
 }
 
 Write-Host '== CLI (Native AOT) ==' -ForegroundColor Cyan
-Invoke-DotNet @('publish', (Join-Path $root 'src\BoltFetch.Cli\BoltFetch.Cli.csproj'),
+Invoke-DotNet @('publish', (Join-Path $root 'src\Pdm.Cli\Pdm.Cli.csproj'),
     '-c', $Configuration, '-r', 'win-x64', '-o', $cliOut, '-warnaserror', '--nologo')
 
 Write-Host '== Desktop (tek dosya, self-contained) ==' -ForegroundColor Cyan
-Invoke-DotNet @('publish', (Join-Path $root 'src\BoltFetch.Desktop\BoltFetch.Desktop.csproj'),
+Invoke-DotNet @('publish', (Join-Path $root 'src\Pdm.Desktop\Pdm.Desktop.csproj'),
     '-c', $Configuration, '-p:PublishProfile=win-x64', "-p:PublishDir=$desktopOut\", '-warnaserror', '--nologo')
 
 Write-Host '== Tarayici native host (Native AOT, desktop klasorune) ==' -ForegroundColor Cyan
-Invoke-DotNet @('publish', (Join-Path $root 'src\BoltFetch.NativeHost\BoltFetch.NativeHost.csproj'),
+Invoke-DotNet @('publish', (Join-Path $root 'src\Pdm.NativeHost\Pdm.NativeHost.csproj'),
     '-c', $Configuration, '-r', 'win-x64', '-o', $desktopOut, '-warnaserror', '--nologo')
 # Desktop yayiniyla tutarli: host .pdb'si dagitima girmez.
-Remove-Item -LiteralPath (Join-Path $desktopOut 'BoltFetch.NativeHost.pdb') -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Path $desktopOut 'PDM.NativeHost.pdb') -Force -ErrorAction SilentlyContinue
 
 Write-Host ''
 Write-Host '== Cikti ==' -ForegroundColor Cyan

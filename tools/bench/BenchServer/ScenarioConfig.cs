@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace BoltFetch.BenchServer;
+namespace Pdm.BenchServer;
 
 /// <summary>Bir senaryonun kuralları. Hız alanları bayt/sn, 0 = sınırsız.</summary>
 public sealed class ScenarioConfig

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Pdm.Desktop</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\PDM.ico</ApplicationIcon>
+    <AssemblyName>PDM</AssemblyName>
+    <Product>PDM</Product>
+    <AssemblyTitle>PDM — Parallel Download Manager</AssemblyTitle>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Controls.Text.UseAdornerForTextboxSelectionRendering" Value="false" Trimmable="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\PDM.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Pdm.Core\Pdm.Core.csproj" />
+  </ItemGroup>
+
+</Project>

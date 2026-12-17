@@ -1,5 +1,5 @@
 using System.Globalization;
-using BoltFetch.BenchServer;
+using Pdm.BenchServer;
 
 internal static class BenchServerMain
 {

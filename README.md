@@ -2,7 +2,7 @@
 
 PDM (eski adıyla BoltFetch)
 
-PDM, çok bağlantılı (work-stealing segmentli), devam ettirilebilir ve güvenli bir komut satırı indirme yöneticisidir. .NET 10 ile yazılmıştır; çekirdek (`BoltFetch.Core`) Native AOT uyumludur ve CLI tek bir yerel `boltfetch.exe` olarak yayımlanabilir.
+PDM, çok bağlantılı (work-stealing segmentli), devam ettirilebilir ve güvenli bir komut satırı indirme yöneticisidir. .NET 10 ile yazılmıştır; çekirdek (`Pdm.Core`) Native AOT uyumludur ve CLI tek bir yerel `pdm.exe` olarak yayımlanabilir.
 
 Mimari kurallar için `TASARIM.md`, faz takibi için `PLAN.md` dosyalarına bakın.
 
@@ -31,22 +31,22 @@ dotnet test
 ### Native AOT yayını
 
 ```
-dotnet publish src/BoltFetch.Cli -c Release -r win-x64
+dotnet publish src/Pdm.Cli -c Release -r win-x64
 ```
 
-Çıktı: `src/BoltFetch.Cli/bin/Release/net10.0/win-x64/publish/boltfetch.exe`.
+Çıktı: `src/Pdm.Cli/bin/Release/net10.0/win-x64/publish/pdm.exe`.
 Native AOT için MSVC bağlayıcısı (Visual Studio "Desktop development with C++" iş yükü) gerekir. `vswhere.exe` PATH'te
 değilse `C:\Program Files (x86)\Microsoft Visual Studio\Installer` dizinini PATH'e ekleyin.
 
 ## Masaüstü uygulaması (Windows)
 
-Masaüstü uygulaması aynı indirme çekirdeğini WPF arayüzüyle sunar. `BoltFetch.exe` ve tarayıcı entegrasyonu için yanındaki `BoltFetch.NativeHost.exe` olarak yayımlanır; aynı anda yalnız bir uygulama örneği çalışır.
+Masaüstü uygulaması aynı indirme çekirdeğini WPF arayüzüyle sunar. `PDM.exe` ve tarayıcı entegrasyonu için yanındaki `PDM.NativeHost.exe` olarak yayımlanır; aynı anda yalnız bir uygulama örneği çalışır.
 
 ### Kurulum
 
-`BoltFetch.exe` self-contained'dir (.NET kurulumu gerekmez, yaklaşık 155 MB — hızlı açılış için ön derlenmiş (R2R) ve sıkıştırmasız); tarayıcı entegrasyonu için yanındaki küçük `BoltFetch.NativeHost.exe` (Native AOT) ile birlikte aynı klasörde kalmalıdır. Üretmek için depo kökünde PowerShell ile `.\build\publish.ps1` çalıştırın.
+`PDM.exe` self-contained'dir (.NET kurulumu gerekmez, yaklaşık 155 MB — hızlı açılış için ön derlenmiş (R2R) ve sıkıştırmasız); tarayıcı entegrasyonu için yanındaki küçük `PDM.NativeHost.exe` (Native AOT) ile birlikte aynı klasörde kalmalıdır. Üretmek için depo kökünde PowerShell ile `.\build\publish.ps1` çalıştırın.
 
-Çıktılar `publish\` altına yazılır: masaüstü `publish\desktop\BoltFetch.exe`, CLI (Native AOT) `publish\cli\boltfetch.exe`.
+Çıktılar `publish\` altına yazılır: masaüstü `publish\desktop\PDM.exe`, CLI (Native AOT) `publish\cli\pdm.exe`.
 
 ### Ekran görüntüsü
 
@@ -65,15 +65,15 @@ Masaüstü uygulaması aynı indirme çekirdeğini WPF arayüzüyle sunar. `Bolt
 ### Komut satırı (masaüstü)
 
 ```
-BoltFetch.exe --minimized
-BoltFetch.exe --add URL
-BoltFetch.exe --add URL --start
+PDM.exe --minimized
+PDM.exe --add URL
+PDM.exe --add URL --start
 ```
 
 - `--minimized`: uygulamayı tepside gizli başlatır.
 - `--add URL`: URL'yi çalışan örneğe gönderir; orada bu URL ile dolu bir "URL ekle" penceresi açılır. Örnek çalışmıyorsa uygulama başlatılır.
 - `--add URL --start`: URL'yi diyalog açmadan doğrudan kuyruğa ekleyip başlatır.
-- İkinci `BoltFetch.exe` çağrısı yeni bir örnek açmaz; istek çalışan örneğe iletilir.
+- İkinci `PDM.exe` çağrısı yeni bir örnek açmaz; istek çalışan örneğe iletilir.
 - Geçersiz URL'de çıkış kodu 2 döner ve bir hata kutusu gösterilir.
 
 ### Ayarlar
@@ -83,13 +83,14 @@ Ayarlar penceresinden şunlar yönetilir:
 - İndirme klasörü, eşzamanlı indirme sayısı, öğe başına bağlantı sayısı (varsayılan 4) ve host başına bağlantı bütçesi.
 - Hız sınırı (öğe ve küresel).
 - Proxy: sistem proxy'si, kapalı (`none`) ya da elle adres. Proxy parolası DPAPI ile şifrelenir; `settings.json` içinde düz metin yoktur.
-- User-Agent (varsayılan `BoltFetch/{sürüm}`) ve SHA-256 doğrulama.
+- User-Agent (varsayılan `PDM/{sürüm}`) ve SHA-256 doğrulama.
 - Pano izleme (varsayılan kapalı).
 - Windows ile başlat.
 
 ### Dosya konumları
 
-- `%LOCALAPPDATA%\BoltFetch`: `queue.json` (kuyruk), `settings.json` (ayarlar) ve diğer uygulama verisi.
+- `%LOCALAPPDATA%\PDM`: `queue.json` (kuyruk), `settings.json` (ayarlar) ve diğer uygulama verisi.
+- Eski adla (BoltFetch) kullanıyorsanız: ilk açılışta `%LOCALAPPDATA%\BoltFetch` içeriği `%LOCALAPPDATA%\PDM` altına kopyalanır (eski klasöre dokunulmaz, silinmez), eski tarayıcı kaydı (`com.boltfetch.host`) yenisiyle değiştirilir ve eski "Windows ile başlat" değeri (`BoltFetch`) silinir. `PDM` klasörü zaten varsa kopyalama yapılmaz.
 - İndirme hedefinin yanında geçici dosyalar: `.part` (veri), `.idm.meta` (devam journal'ı) ve `.lock` (indirme sürerken hedefi kilitler).
 
 ### Kaldırma
@@ -99,18 +100,18 @@ Uygulamayı kapatın, ardından:
 1. Windows ile başlat ayarını kapatın, ya da Run değerini silin:
 
    ```
-   Remove-ItemProperty -Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name BoltFetch -ErrorAction SilentlyContinue
+   Remove-ItemProperty -Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name PDM -ErrorAction SilentlyContinue
    ```
 
 2. Veri klasörünü silin (kuyruk ve ayarlar da gider):
 
    ```
-   Remove-Item -Recurse -Force "$env:LOCALAPPDATA\BoltFetch"
+   Remove-Item -Recurse -Force "$env:LOCALAPPDATA\PDM"
    ```
 
 3. Tarayıcı entegrasyonunu kaydettiyseniz kaldırın (aşağıdaki "Tarayıcı entegrasyonu" > Kaldırma) ve Chrome/Edge'den uzantıyı silin.
 
-4. `BoltFetch.exe` ve `BoltFetch.NativeHost.exe` dosyalarını silin.
+4. `PDM.exe` ve `PDM.NativeHost.exe` dosyalarını silin.
 
 ## Tarayıcı entegrasyonu (Chrome/Edge)
 
@@ -118,7 +119,7 @@ Uygulamayı kapatın, ardından:
 
 ### Kurulum
 
-1. PDM'yi yayın klasöründen (`BoltFetch.exe` ile `BoltFetch.NativeHost.exe` yan yana) bir kez açın: tarayıcı kaydı açılışta kendiliğinden yapılır (yönetici gerekmez, yalnız HKCU). Elle yapmak için `BoltFetch.exe --register-browser` ya da Ayarlar > Tarayıcı > Kaydet. Ayarlar'dan "Kaldır" derseniz otomatik kayıt da kapanır.
+1. PDM'yi yayın klasöründen (`PDM.exe` ile `PDM.NativeHost.exe` yan yana) bir kez açın: tarayıcı kaydı açılışta kendiliğinden yapılır (yönetici gerekmez, yalnız HKCU). Elle yapmak için `PDM.exe --register-browser` ya da Ayarlar > Tarayıcı > Kaydet. Ayarlar'dan "Kaldır" derseniz otomatik kayıt da kapanır.
 2. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` (Chromium tabanlı Opera'da `opera://extensions`) sayfasını açın, Geliştirici modu'nu açın, "Paketlenmemiş öğe yükle" ile depodaki `extension` klasörünü seçin.
 3. Uzantı kimliği `ifbafkhbhlfifffhpiihnnfaocgadlfc` olarak görünmelidir (sabittir; PDM yalnız bu kimliğe izin verir). Farklıysa uzantı PDM'ye bağlanamaz.
 
@@ -144,26 +145,26 @@ Uygulamayı kapatın, ardından:
 
 ### Kaldırma
 
-- `BoltFetch.exe --unregister-browser` (ya da Ayarlar > Tarayıcı entegrasyonu > Kaldır) kaydı siler. Elle: `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.boltfetch.host` ve `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.boltfetch.host` anahtarlarını ve `%LOCALAPPDATA%\BoltFetch\native-host\com.boltfetch.host.json` dosyasını silin.
+- `PDM.exe --unregister-browser` (ya da Ayarlar > Tarayıcı entegrasyonu > Kaldır) kaydı siler. Elle: `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.pdm.host` ve `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.pdm.host` anahtarlarını ve `%LOCALAPPDATA%\PDM\native-host\com.pdm.host.json` dosyasını silin.
 - Uzantıyı `chrome://extensions` / `edge://extensions` sayfasından kaldırın.
 
 ## Kullanım
 
 ```
-boltfetch download <url> [-o yol] [-c 8] [-H "Ad: Değer"]... [-b cookie] [--sha256 HEX | --hash [sha256:|sha512:]HEX]
+pdm download <url> [-o yol] [-c 8] [-H "Ad: Değer"]... [-b cookie] [--sha256 HEX | --hash [sha256:|sha512:]HEX]
                          [--http 1|2|3] [--user-agent DEĞER] [--max-speed 500K|10M|1.5MB] [--keep-headers-on-redirect]
                          [--proxy URL|none] [--force-resume] [--no-resume] [--overwrite] [--quiet] [--verbose]
-boltfetch resume   <url> [-o yol] [ağ/aktarım seçenekleri]
-boltfetch probe    <url> [-H ...] [-b ...] [--user-agent ...] [--http ...] [--keep-headers-on-redirect] [--proxy URL|none]
-boltfetch benchmark <url> [-n 8] [--runs 3] [--tools boltfetch,aria2c,curl]
+pdm resume   <url> [-o yol] [ağ/aktarım seçenekleri]
+pdm probe    <url> [-H ...] [-b ...] [--user-agent ...] [--http ...] [--keep-headers-on-redirect] [--proxy URL|none]
+pdm benchmark <url> [-n 8] [--runs 3] [--tools pdm,aria2c,curl]
 ```
 
 ### download
 
 ```
-boltfetch download https://example.com/big.iso -o D:\Indirilenler\ -c 16
-boltfetch download https://example.com/a.zip --sha256 3f2a... --max-speed 5M
-boltfetch download https://api.example.com/f -H "Authorization: Bearer TOKEN" -o f.bin
+pdm download https://example.com/big.iso -o D:\Indirilenler\ -c 16
+pdm download https://example.com/a.zip --sha256 3f2a... --max-speed 5M
+pdm download https://api.example.com/f -H "Authorization: Bearer TOKEN" -o f.bin
 ```
 
 `-o` bir dizinse (sonu `\` ya da `/`, ya da var olan dizin) dosya adı sunucudan (temizlenerek) alınır. Hedef doluysa
@@ -173,7 +174,7 @@ Ctrl+C ilk basışta tamponları yazıp journal'ı bırakarak duraklatır ve dev
 ### resume
 
 ```
-boltfetch resume https://example.com/big.iso -o D:\Indirilenler\big.iso
+pdm resume https://example.com/big.iso -o D:\Indirilenler\big.iso
 ```
 
 Devam edilecek journal yoksa hata verir (çıkış kodu 7). Güvenilir doğrulayıcı yoksa `--force-resume` gerekir.
@@ -181,7 +182,7 @@ Devam edilecek journal yoksa hata verir (çıkış kodu 7). Güvenilir doğrulay
 ### probe
 
 ```
-boltfetch probe https://example.com/big.iso
+pdm probe https://example.com/big.iso
 ```
 
 Nihai URL, boyut, Range desteği, ETag (güçlü/zayıf), Last-Modified, Date, `If-Range` için kullanılacak doğrulayıcı,
@@ -190,24 +191,24 @@ resume güvenliği, Content-Encoding, dosya adı, HTTP sürümü ve yönlendirme
 ### benchmark
 
 ```
-boltfetch benchmark https://example.com/100MB.bin -n 8 --runs 3
+pdm benchmark https://example.com/100MB.bin -n 8 --runs 3
 ```
 
 PDM (süreç içi), `aria2c -x N -s N -k1M` ve tek bağlantılı `curl` karşılaştırılır. Önce 1 ısınma turu yapılır
-(ölçüme dahil değil), her turda araç sırası karıştırılır, çıktılar `%TEMP%\BoltFetchBench\{guid}` altına yazılır; her tur
+(ölçüme dahil değil), her turda araç sırası karıştırılır, çıktılar `%TEMP%\PdmBench\{guid}` altına yazılır; her tur
 sonunda boyut + SHA-256 tüm araçlar arasında karşılaştırılır (uyuşmazlık tabloda belirtilir) ve dosyalar silinir.
 PATH'te bulunmayan araç tabloda "bulunamadı" olarak görünür. Hız MiB/s (1 MiB = 1.048.576 bayt) cinsindendir.
 
 ## User-Agent ve hız sınırı
 
-- Her istek (probe, Range GET, re-probe) varsayılan olarak `User-Agent: BoltFetch/{sürüm}` gönderir; bazı sunucular (ör. Hetzner nginx)
+- Her istek (probe, Range GET, re-probe) varsayılan olarak `User-Agent: PDM/{sürüm}` gönderir; bazı sunucular (ör. Hetzner nginx)
   User-Agent'sız istekleri yanıtsız kapatır. `--user-agent DEĞER` (download/resume/probe/benchmark) ya da `-H "User-Agent: ..."` ile
   değiştirilebilir (tek başlık gider; ikisi birden verilirse `--user-agent` kazanır). User-Agent yönlendirmede (farklı host dahil) korunur.
 - Sunucu `429`/`503` + `Retry-After` (saniye ya da HTTP-date, en çok 60 sn) döndürürse beklenir. `429` alınınca eşzamanlı bağlantı sınırı
   yarıya iner (en az 1), uzun süre 429 gelmezse yavaşça artar; özet satırında "Hız sınırı (429)" görünür. Tek bağlantıda da ilerleme
-  olmazsa `RateLimited` (çıkış kodu 3) ile durur; journal korunur: daha sonra `boltfetch resume` ya da `-c 1` deneyin.
+  olmazsa `RateLimited` (çıkış kodu 3) ile durur; journal korunur: daha sonra `pdm resume` ya da `-c 1` deneyin.
 - `--proxy URL|none` (download/resume/probe): verilmezse sistem proxy'si kullanılır; `none` proxy'yi kapatır; `http://[kullanıcı:parola@]sunucu:port` elle proxy'dir. Proxy kimlik bilgisi journal'a, loga ya da hata mesajına yazılmaz.
-- Tüm bağlantılar uzun süre bayt alamazsa (`AllStalled`, çıkış kodu 3) indirme durur ve journal korunur: daha sonra `boltfetch resume` ile devam edin.
+- Tüm bağlantılar uzun süre bayt alamazsa (`AllStalled`, çıkış kodu 3) indirme durur ve journal korunur: daha sonra `pdm resume` ile devam edin.
 
 ## Güvenlik davranışları
 

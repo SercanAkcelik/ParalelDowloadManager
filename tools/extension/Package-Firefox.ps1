@@ -5,7 +5,7 @@ $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $source = Join-Path $repoRoot 'extension'
 $publish = Join-Path $repoRoot 'publish'
 $destination = Join-Path $publish 'extension-firefox'
-$archive = Join-Path $publish 'boltfetch-firefox.zip'
+$archive = Join-Path $publish 'pdm-firefox.zip'
 $firefoxManifest = Join-Path $source 'manifest.firefox.json'
 
 # Firefox loads a classic event page script. Prepend the shared scripts so

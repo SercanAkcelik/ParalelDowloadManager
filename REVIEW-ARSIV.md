@@ -437,3 +437,13 @@ Ayrıca: `transfer_start.connections` etkin (öğrenilmiş) sınırı yazsın.
 Bundan sonra yalnız P1 için yeni tur yapılacak.
 
 Kapandı: Faz 28
+
+## Faz 29 — REVİZE 1 (Codex: docs/briefs/faz29-codex-review.txt)
+1. P1 Geçici klasör süpürme kullanıcı klasörlerini silebilir: yalnız tam olarak `PDM.migrating-<32 hex GUID "N">` deseni silinsin (ya da süpürme tamamen kaldırılsın); bir saat eşiği etkin kopyayı da silebiliyor → kilit/işaret dosyası ile etkin olanı ayırt et ya da eşiği kaldır.
+2. P2 Sembolik bağlantı olan dosyalar (queue.json/settings.json) sessizce atlanmasın: hedef içeriği kopyalansın; okunamıyorsa geçiş başarısız sayılsın (PDM yayımlanmasın).
+3. P2 Eski BoltFetch açıkken geçiş: eski tek-kopya mutex'i (`Local\BoltFetch.Desktop.{SID}`) / pipe'ı tutuluyorsa geçiş yapılmasın; kullanıcıya "Eski sürüm (BoltFetch) açık; tepsiden Çık deyip PDM'i yeniden açın" mesajı ve çıkış. Ayrıca PDM açıkken eski sürüm aynı anda çalışmasın (eski mutex de denetlensin).
+4. P2 Köprü geçişi: eski anahtarlar silinmeden önce Register() her zaman çağrılsın (idempotent) ve host exe'nin varlığı doğrulansın; yazma başarısızsa eski anahtarlar kalsın.
+5. P2 Unregister (tarayıcı kaydını kaldır) eski `com.boltfetch.host` anahtarlarını da silsin; kullanıcı kaldırdıysa sonraki açılış yeniden oluşturmasın.
+Her madde için test.
+
+Kapandı: Faz 29

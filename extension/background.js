@@ -1,11 +1,11 @@
-// BoltFetch MV3 arka plan betiği. Cookie/referer/URL değerleri loglanmaz.
+// PDM MV3 arka plan betiği. Cookie/referer/URL değerleri loglanmaz.
 "use strict";
 
 if (typeof importScripts === "function") {
   importScripts("settings.js", "media.js");
 }
 
-var MENU_ID = "boltfetch-download";
+var MENU_ID = "pdm-download";
 var SEND_TIMEOUT_MS = 20000;
 // Chromium dosya adı kararını 15 saniye bekler.
 var FILENAME_SEND_TIMEOUT_MS = 10000;
@@ -106,7 +106,7 @@ function sendToHost(message, timeoutMs = SEND_TIMEOUT_MS) {
   });
   var call = new Promise(function (resolve) {
     try {
-      extensionApi.runtime.sendNativeMessage(BOLTFETCH_HOST, message).then(function (resp) {
+      extensionApi.runtime.sendNativeMessage(PDM_HOST, message).then(function (resp) {
         if (resp && resp.ok === true) {
           resolve({ ok: true });
         } else {
@@ -539,7 +539,7 @@ async function captureAfterCreated(item) {
         await extensionApi.downloads.cancel(item.id);
         await extensionApi.downloads.erase({ id: item.id });
       } catch (e) {
-        // tarayıcı kaydı temizlenemedi; BoltFetch zaten aldı
+        // tarayıcı kaydı temizlenemedi; PDM zaten aldı
       }
     } else {
       showError(result.error);

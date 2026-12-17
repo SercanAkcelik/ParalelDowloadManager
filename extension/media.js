@@ -22,7 +22,7 @@ function classifyMedia(url, contentType) {
   return mime === "application/dash+xml" ? "dash" : null;
 }
 
-// YouTube izleme sayfası (yalnız tam eşleşen sunucu adları; BoltFetch Core'daki MediaDetector.IsYouTubeUrl ile aynı kural).
+// YouTube izleme sayfası (yalnız tam eşleşen sunucu adları; PDM Core'daki MediaDetector.IsYouTubeUrl ile aynı kural).
 // Geçerliyse sorgu/parça bilgisi atılmış kanonik adresi (oynatma listesi, zaman damgası yok), değilse null döner.
 function youtubeVideoUrl(url) {
   var address;
