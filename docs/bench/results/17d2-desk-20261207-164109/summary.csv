@@ -1,5 +1,0 @@
-﻿"config","scenario","client","n","ok","medianE2eMs","q1Ms","q3Ms","iqrMs","minMs","maxMs","medianStartMs","medianTransferMs","medianMbps","medianConnections","medianRequests","medianMaxOpenConn","medianOverfetch","sum429","sum403","sumRejected","sumAborted","sumNag","ratioVsCli","mwU","mwP"
-"default","tiny","BoltFetchDesktop","5","5","201.3","200.3","206.5","6.2","184","246.4","162","0","1.303","1","2","1","1","0","0","0","0",,,,
-"default","max2","BoltFetchDesktop","5","5","526.3","354","542.6","188.6","337.1","1148.1","165","308","99.608","2","27","2","1","0","0","48","0",,,,
-"default","perconn2m","BoltFetchDesktop","5","5","6764.4","6746.3","6765.7","19.4","6740.6","6781.1","185","6510","15.501","8","9","8","1","0","0","0","0",,,,
-"default","gofile5","BoltFetchDesktop","5","5","8716.9","8693.2","8720.2","27","8690.2","9035.9","168","8486","12.029","8","19","8","1.001","20","0","0","0",,,,

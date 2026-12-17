@@ -10,7 +10,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\bench\Run-Bench.ps1 `
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\bench\Summarize-Bench.ps1 -RunDir docs\bench\results\<klasör>
 ```
 
-Çıktı `docs\bench\results\[<Label>-]<zaman>\`: `runs.csv`, `summary.csv`, `summary.md`, `machine.json`, `bench.log`,
+Ölçülen PDM sürümleri `publish\cli` ve `publish\desktop` altından okunur; güncel kodla ölçmeden önce yeniden derle:
+
+```powershell
+dotnet publish src/BoltFetch.Cli -c Release -o publish\cli
+dotnet publish src/BoltFetch.Desktop -c Release -p:PublishProfile=win-x64 -o publish\desktop
+```
+
+Çıktı (Git'e girmez) `docs\bench\results\[<Label>-]<zaman>\`: `runs.csv`, `summary.csv`, `summary.md`, `machine.json`, `bench.log`,
 (`-VerifyCleanup` ile) `cleanup-verify.txt` (yalnız karar + satır özeti; ham registry/kuyruk içeriği yazılmaz).
 
 - **İstemciler:** `BoltFetchCli`, `BoltFetchDesktop` (çalışıyorsa atlanır), `IDM`, `MdmCli`, `MdmApp` (`-MdmDir`).

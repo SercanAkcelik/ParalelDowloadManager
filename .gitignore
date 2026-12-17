@@ -482,3 +482,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Bench çıktıları (tools/bench/Run-Bench.ps1)
+docs/bench/results/

@@ -1,9 +1,0 @@
-<Project>
-  <Target Name="UseFaz27LoopbackH2c" BeforeTargets="CoreCompile"
-          Condition="'$(MSBuildProjectName)' == 'BoltFetch.Core' And '$(Faz27H2c)' == 'true'">
-    <ItemGroup>
-      <Compile Remove="Engine\ConnectionFactory.cs;$(MSBuildProjectDirectory)\Engine\ConnectionFactory.cs" />
-      <Compile Include="$(MSBuildThisFileDirectory)artifacts/setup/ConnectionFactory.cs" />
-    </ItemGroup>
-  </Target>
-</Project>
