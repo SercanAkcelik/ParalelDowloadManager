@@ -485,3 +485,7 @@ $RECYCLE.BIN/
 
 # Bench çıktıları (tools/bench/Run-Bench.ps1)
 docs/bench/results/
+
+# Karşılaştırma testi ve raporları yalnız yerelde (Git dışı)
+tools/bench/
+docs/bench/
