@@ -942,7 +942,9 @@ public sealed partial class DownloadManager
             return;
         }
 
-        var cancelled = error is null || error is OperationCanceledException;
+        // Duraklat niyeti yokken gelen iptal beklenmeyendir (ör. motor içi bir zaman aşımı sızdı): sessizce Paused yapılmaz, görünür hata verilir.
+        var unexpectedCancel = run.Intent == StopIntent.None && error is OperationCanceledException;
+        var cancelled = error is null || (error is OperationCanceledException && !unexpectedCancel);
         var code = (error as BoltFetchException)?.Code ?? BoltFetchErrorCode.Unknown;
         int? httpStatus = (error as BoltFetchException)?.StatusCode is { } sc ? (int)sc : null;
         switch (run.Intent)
@@ -967,7 +969,9 @@ public sealed partial class DownloadManager
                 ReplaceSourceTicks = null,
                 ErrorCode = code,
                 HttpStatus = httpStatus,
-                ErrorMessage = Redact(e, error!.Message),
+                ErrorMessage = unexpectedCancel
+                    ? "Sunucuya ulaşılamadı: bağlantı beklenmedik biçimde kesildi. İndirilen bölüm korundu; Devam'a basarak sürdürebilirsiniz."
+                    : Redact(e, error!.Message),
                 FinishedAt = now,
                 // Motor hedefi seçtikten sonra hata verdiyse (ör. ResumeNotSafe) hedef kesin bilinir: "Baştan indir" yalnız bu yolla çalışır.
                 FinalPath = item.FinalPath ?? (error as BoltFetchException)?.TargetPath,

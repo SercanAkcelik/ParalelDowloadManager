@@ -320,7 +320,7 @@ public sealed class Phase28Tests : IDisposable
 
     // ---- 28.4 (yönetici + gösterim) ----
 
-    private DownloadManager NewManager(int maxRetries = 5)
+    private DownloadManager NewManager(int maxRetries = 5, TimeSpan? connectTimeout = null, Action<System.Net.Http.SocketsHttpHandler>? configure = null)
     {
         var manager = new DownloadManager(new DownloadManagerOptions
         {
@@ -335,6 +335,9 @@ public sealed class Phase28Tests : IDisposable
                 StallTimeout = TimeSpan.FromMilliseconds(300),
                 MaxRetries = maxRetries,
                 SharedBucket = bucket,
+                ConnectTimeout = connectTimeout ?? TimeSpan.FromSeconds(10),
+                ConfigureHandler = configure,
+                ProbeRetryDelays = [TimeSpan.FromMilliseconds(20)],
             },
         });
         manager.Start();
@@ -1020,6 +1023,101 @@ public sealed class Phase28Tests : IDisposable
         Assert.Equal(BoltFetchErrorCode.AllStalled, ex.Code);
         Assert.True(Volatile.Read(ref connects) >= 5, $"Birden çok gövde başlık almadan önce kurulmalıydı: {connects}");
         Assert.True(Volatile.Read(ref connectTimeouts) >= 1, $"ConnectTimeout dalına girilmedi: {connectTimeouts}");
+    }
+
+    // ---- Faz 28b: sessiz Paused ----
+
+    private static Func<System.Net.Http.SocketsHttpConnectionContext, CancellationToken, ValueTask<Stream>> BlockingConnect(int port, Func<bool> blocked) =>
+        async (ctx, ct) =>
+        {
+            if (ctx.DnsEndPoint.Port == port && blocked())
+            {
+                await Task.Delay(Timeout.Infinite, ct); // IP'yi düşüren uç: yalnız handler'ın ConnectTimeout'u iptal eder
+            }
+
+            var socket = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(ctx.DnsEndPoint, ct);
+                return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        };
+
+    [Fact]
+    public async Task R28b_connect_timeout_on_resume_fails_visibly_instead_of_silent_pause_and_later_resume_completes()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions { Size = 2 * 1024 * 1024, BytesPerSecond = 400 * 1024 });
+        var block = false;
+        var port = server.BaseUri.Port;
+        var manager = NewManager(
+            connectTimeout: TimeSpan.FromMilliseconds(250),
+            configure: handler => handler.ConnectCallback = BlockingConnect(port, () => Volatile.Read(ref block)));
+        var seen = new List<DownloadState>();
+        manager.ItemChanged += item => { lock (seen) { seen.Add(item.State); } };
+
+        var id = manager.Add(AddReq(server)).Id;
+        await WaitUntilAsync(() => manager.Get(id) is { State: DownloadState.Downloading, PersistedBytes: > 0 }, "ilk bayt");
+        Assert.Equal(PauseResult.Paused, await manager.PauseAsync(id));
+        Volatile.Write(ref block, true);
+        lock (seen) { seen.Clear(); }
+
+        Assert.True(manager.Resume(id));
+        await WaitUntilAsync(() => manager.Get(id)?.State is DownloadState.Failed or DownloadState.Completed, "Devam sonucu");
+
+        var failed = manager.Get(id)!;
+        Assert.Equal(DownloadState.Failed, failed.State);
+        Assert.Equal(BoltFetchErrorCode.ProbeTimeout, failed.ErrorCode);
+        Assert.False(string.IsNullOrWhiteSpace(failed.ErrorMessage));
+        lock (seen) { Assert.DoesNotContain(DownloadState.Paused, seen); }
+        Assert.True(File.Exists(Path.Combine(_dir, "dl", "out.bin") + BoltFetch.Storage.ResumeJournal.MetaSuffix), "journal korunmalı");
+
+        Volatile.Write(ref block, false);
+        Assert.True(manager.Retry(id));
+        await WaitUntilAsync(() => manager.Get(id)?.State is DownloadState.Completed or DownloadState.Failed, "ikinci Devam sonucu");
+        Assert.Equal(DownloadState.Completed, manager.Get(id)!.State);
+    }
+
+    [Fact]
+    public async Task R28b_unexpected_cancellation_without_pause_intent_is_failed_not_paused()
+    {
+        await using var server = await MockDownloadServer.StartAsync(new MockServerOptions { Size = 256 * 1024 });
+        var port = server.BaseUri.Port;
+        // Hiçbir token iptal edilmeden bağlantı kurulumu OperationCanceledException fırlatır (beklenmeyen iç iptal).
+        var manager = NewManager(configure: handler => handler.ConnectCallback = (ctx, ct) =>
+            ctx.DnsEndPoint.Port == port ? throw new OperationCanceledException("beklenmeyen") : throw new InvalidOperationException());
+        var id = manager.Add(AddReq(server)).Id;
+
+        await WaitUntilAsync(() => manager.Get(id)?.State is DownloadState.Failed or DownloadState.Paused, "sonuç");
+
+        var item = manager.Get(id)!;
+        Assert.Equal(DownloadState.Failed, item.State);
+        Assert.False(string.IsNullOrWhiteSpace(item.ErrorMessage));
+    }
+
+    public class NullDialogProxy : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod?.ReturnType is { IsValueType: true } t && t != typeof(void) ? Activator.CreateInstance(t) : null;
+    }
+
+    [Fact]
+    public void Settings_global_limit_stored_in_kb_round_trips_as_kb_not_mb()
+    {
+        var dialogs = System.Reflection.DispatchProxy.Create<IDialogService, NullDialogProxy>();
+        var vm = new BoltFetch.Desktop.ViewModels.SettingsViewModel(
+            new BoltFetch.Settings.AppSettings { GlobalSpeedLimitEnabled = true, GlobalSpeedLimitBytesPerSecond = 200 * 1024 }, dialogs);
+
+        Assert.Equal(0, vm.GlobalLimitUnit); // KB/sn
+        Assert.Equal(200, double.Parse(vm.GlobalLimitValue, System.Globalization.CultureInfo.CurrentCulture));
+
+        vm.SaveCommand.Execute(null);
+
+        Assert.Equal(200 * 1024, vm.Result?.GlobalSpeedLimitBytesPerSecond);
     }
 
     private sealed record Capture(string Name, bool Confirm);

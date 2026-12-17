@@ -475,6 +475,13 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                     BoltFetchErrorCode.ProbeTimeout,
                     $"Sunucu {budget.TotalSeconds:0.#} sn içinde yanıt vermedi (ilk probe).");
             }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && HasConnectTimeout(ex))
+            {
+                // Handler'ın ConnectTimeout'u (iç TimeoutException) probe CTS'inden önce doldu: kullanıcı iptali değil, geçici bağlantı hatası.
+                failure = new BoltFetchException(
+                    BoltFetchErrorCode.ProbeTimeout,
+                    $"Sunucuya bağlanılamadı: bağlantı {_options.ConnectTimeout.TotalSeconds:0.#} sn içinde kurulamadı.", inner: ex);
+            }
             catch (BoltFetchException ex) when (attempts > 1 && ex.Code == BoltFetchErrorCode.HttpStatus && HttpProbe.IsThrottleStatus(ex.StatusCode))
             {
                 failure = ex;
@@ -516,6 +523,20 @@ public sealed class DownloadEngine(DownloadEngineOptions? options = null)
                 ("attempt", attempt), ("delay_ms", delay.TotalMilliseconds), ("server_busy", throttled), ("error", TraceError.From(failure).Type));
             await Task.Delay(delay, time, ct).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>İptal istisnasının iç zincirinde bağlantı zaman aşımı (<see cref="TimeoutException"/>) var mı (SocketsHttpHandler.ConnectTimeout).</summary>
+    internal static bool HasConnectTimeout(Exception ex)
+    {
+        for (var e = ex.InnerException; e is not null; e = e.InnerException)
+        {
+            if (e is TimeoutException)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Probe'u yeniden denemeye değer, geçici bağlantı hatası mı (DNS/TLS/proxy hataları değil).</summary>

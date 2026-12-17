@@ -50,6 +50,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
             else
             {
+                _globalLimitUnit = 0; // alan varsayılanı MB/sn; KB değeri MB birimiyle gösterilip kaydedilince 1024 katına çıkıyordu
                 _globalLimitValue = Math.Max(1, bps / 1024).ToString(CultureInfo.CurrentCulture);
             }
         }

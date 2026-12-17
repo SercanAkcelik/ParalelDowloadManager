@@ -516,3 +516,4 @@ Temiz klondan: build uyarısız, 253/253 test, AOT publish uyarısız (9,2 MB). 
 - 28.5 Tek onay penceresi: yeni yakalama açık onayı iptal eder (PendingRequestPump + SupersedingQueue).
 - 28.6 Geçmiş: yeniden açılışta önceki Completed'lar Archived; İndirmeler/Geçmiş geçişi, arama, aç/klasör/kaldır/sil.
 - Codex 4 tur inceleme (REVİZE 1-3 REVIEW-ARSIV'de). Testler 1305/1305. WPF görünümü (Geçmiş, tek onay) elle doğrulanmadı → rc6 testinde.
+- 28b (rc6 elle testi, 2026-12-17): açılışta ilk satır kendiliğinden seçili görünüp komutlar devre dışı (IsSynchronizedWithCurrentItem=False); küresel hız sınırı KB birimi yüklenmiyordu (MB görünüp 1024 katı kaydediliyordu); Devam sonrası ConnectTimeout OCE'si sızıp öğe sessizce Paused oluyordu → probe'da geçici hata + ProbeTimeout, yönetici StopIntent.None OCE'yi Failed yapar (Codex teşhisi docs/briefs/faz28b-teshis.md). Testler 1308/1308.
