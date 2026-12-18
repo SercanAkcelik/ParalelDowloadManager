@@ -55,8 +55,12 @@ Masaüstü uygulaması aynı indirme çekirdeğini WPF arayüzüyle sunar. `PDM.
 ### Temel kullanım
 
 - **Ekleme:** `+ Ekle` ile bir ya da birden çok URL girin; hedef klasörü, dosya adını ve isteğe bağlı SHA-256 özetini ön izlemeden sonra belirleyip "Hemen başlat" ya da "Kuyruğa ekle (duraklatılmış)" seçin.
-- **Duraklat / devam:** Başlat, Duraklat, Hepsini başlat ve Hepsini duraklat düğmeleri. Duraklatılan indirme `.part` ve journal sayesinde kaldığı yerden devam eder.
-- **Ayrıntı paneli:** Listeden bir öğe seçildiğinde kaynak ve nihai URL, doğrulayıcı, segment haritası, sayaçlar ve hata açıklaması alt panelde görünür.
+- **Araç çubuğu:** `+ Ekle`, **Devam**, **Duraklat** ve **Kaldır** (seçilenleri listeden kaldırır, dosyalar silinmez). Sağda **İndirmeler / Geçmiş** geçişi, **Ayrıntılar**, Ayarlar (dişli) ve **Diğer** (⋯) menüsü bulunur.
+- **Duraklat / devam:** Duraklatılan indirme `.part` ve journal sayesinde, PDM kapatılıp açılsa da kaldığı yerden devam eder.
+- **Diğer menüsü (⋯):** Hepsini başlat, Hepsini duraklat, Kuyruk bitince (Hiçbiri / Çık / Uyku / Kapat), küresel hız sınırı, Zamanlayıcı ve Ayarlar.
+- **Sağ tık menüsü:** Devam, Duraklat, Dosyayı aç, Klasörde göster, Ayrıntılar, Adresi değiştir, Kimlik bilgisi, Listeden kaldır ve Dosyayla birlikte sil.
+- **Ayrıntı paneli:** **Ayrıntılar** düğmesiyle açılıp kapanır. Seçili indirmenin segment haritası, bağlantı sayısı ve hız sınırı, kaynak ve nihai URL, doğrulayıcı, sayaçlar ve hata açıklaması burada görünür.
+- **Geçmiş:** Tamamlanan indirmeler PDM yeniden açıldığında **Geçmiş** görünümüne taşınır ve ana liste sade kalır. Geçmiş'te ada ya da klasöre göre arama yapılabilir; sağ tıkla dosya veya klasör açılır, kayıt geçmişten ya da dosyasıyla birlikte silinir.
 - **Sürükle-bırak:** Explorer'dan bir `.url` dosyası, tarayıcıdan bir bağlantı ya da seçili metin ana pencereye bırakıldığında URL ekle penceresi dolu açılır.
 - **Pano izleme:** Varsayılan kapalıdır; Ayarlar'dan açılır. Açıkken panoya kopyalanan indirme URL'si bildirim ya da öneri olarak sunulur.
 - **Tepsi:** Pencereyi kapatmak (X / Alt+F4) ya da küçültmek uygulamayı tepsiye gönderir; indirmeler ve tarayıcı yakalamaları arka planda sürer, ilk seferde bir kez bilgi balonu çıkar. Simgeye tıklayınca (ya da sağ tık > "PDM'yi aç") pencere geri gelir. Uygulamadan çıkmak için tepsi simgesine sağ tık > **Çık**; indirme sürüyorsa onay sorulur ve indirmeler sonraki açılışta kaldığı yerden sürer. Ayarlar > Genel > "Kapat düğmesi PDM'yi tepsiye küçültsün" kapatılırsa X doğrudan çıkar. Windows yeni simgeleri gizli simgeler alanına koyar; görev çubuğunda kalıcı görünmesi için oradan sürükleyin.
@@ -80,7 +84,7 @@ PDM.exe --add URL --start
 
 Ayarlar penceresinden şunlar yönetilir:
 
-- İndirme klasörü, eşzamanlı indirme sayısı, öğe başına bağlantı sayısı (varsayılan 4) ve host başına bağlantı bütçesi.
+- İndirme klasörü, eşzamanlı indirme sayısı, öğe başına bağlantı sayısı (varsayılan 8) ve host başına bağlantı bütçesi.
 - Hız sınırı (öğe ve küresel).
 - Proxy: sistem proxy'si, kapalı (`none`) ya da elle adres. Proxy parolası DPAPI ile şifrelenir; `settings.json` içinde düz metin yoktur.
 - User-Agent (varsayılan `PDM/{sürüm}`) ve SHA-256 doğrulama.
